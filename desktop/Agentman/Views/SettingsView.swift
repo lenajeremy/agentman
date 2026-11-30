@@ -1409,7 +1409,6 @@ private struct WelcomeAgainSection: View {
                 Button("Show") {
                     store.onboarding.begin(replaying: true)
                     openWindow(id: "main")
-                    NSApp.keyWindow?.performClose(nil)
                 }
                 .buttonStyle(.brandSecondary)
             }

@@ -311,6 +311,7 @@ struct NewAgentView: View {
         }
         Task {
             var target = folder
+            var madeCopy = false
             switch place {
             case .folder:
                 break
@@ -320,7 +321,11 @@ struct NewAgentView: View {
                 do {
                     let made = try await store.createWorktree(in: folder, name: name)
                     target = made.path
+                    madeCopy = true
                     await loadWorktrees()
+                    // Kept chosen: a retry after a failed start uses this
+                    // copy rather than making another.
+                    if let listed = worktrees.first(where: { $0.path == made.path }) { place = .worktree(listed) }
                 } catch {
                     problem = error.localizedDescription
                     place = .folder
@@ -330,9 +335,12 @@ struct NewAgentView: View {
             }
             problem = await store.startAgent(kind: kind, folder: target, message: message)
             starting = false
-            // The next task starts as this one was set up, on a fresh copy.
-            if case .newWorktree = place { place = .folder }
-            if problem == nil { message = "" }
+            // Started: the next task starts as this one was set up, on a
+            // fresh copy.
+            if problem == nil {
+                message = ""
+                if madeCopy { place = .folder }
+            }
         }
     }
 

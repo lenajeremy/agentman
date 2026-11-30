@@ -55,7 +55,7 @@ struct AgentPanel: View {
         // Images open full size over the editor, not Agentman's window.
         .environment(\.lightboxPlace, editor.root.path)
         // Lines picked in the code: to the agent shown, or the folder's.
-        .onChange(of: editor.linesForAgent) { _, lines in
+        .onChange(of: editor.linesForAgent, initial: true) { _, lines in
             guard let lines else { return }
             editor.linesForAgent = nil
             var id: String?

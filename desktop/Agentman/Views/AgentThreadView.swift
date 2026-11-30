@@ -122,7 +122,13 @@ struct AgentThreadView: View {
 
     /// "Ask for changes": the box, ready for what to change.
     private func askForChanges() {
-        composer.focusTick += 1
+        // Filling the window, the panel hides the conversation and its box.
+        if panelMaximised {
+            panelMaximised = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { composer.focusTick += 1 }
+        } else {
+            composer.focusTick += 1
+        }
     }
 
     static func showsBottomTerminal(kept: Bool, folder: String) -> Bool {
