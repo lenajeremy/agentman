@@ -613,13 +613,6 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid device token", http.StatusUnauthorized)
 		return
 	}
-	// Removed by its computer: refused before anything is held for it. The
-	// hub checks again as it registers the connection, for a removal that
-	// lands in between.
-	if s.hub.Removed(account, tokenID) {
-		http.Error(w, deviceRemovedMessage, http.StatusUnauthorized)
-		return
-	}
 	client := s.clientKey(r)
 	if !s.acquireConnection(w, client) {
 		return
@@ -635,6 +628,17 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(maxAppFrame)
 	conn := newWSConn(ws)
 	defer conn.Close()
+
+	// Removed by its computer: told so and closed, before it is registered
+	// or hears anything. Told over the socket rather than refused with a
+	// status, which a phone's WebSocket never sees: it would only know it
+	// was offline, and keep trying. The hub checks again as it registers the
+	// connection, for a removal that lands in between.
+	if s.hub.Removed(account, tokenID) {
+		sendFinalControl(conn, "", protocol.Version, protocol.Control{Type: protocol.CtlDeviceRemoved, Message: deviceRemovedMessage})
+		_ = ws.Close(websocket.StatusPolicyViolation, "device removed")
+		return
+	}
 
 	// One connection's name: unique, as the hub keys sockets by it. The
 	// pairing in the middle is the same each time this phone connects, which

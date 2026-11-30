@@ -154,11 +154,27 @@ func TestRemovingADeviceEndToEnd(t *testing.T) {
 	if !removedSeen {
 		t.Fatal("the removed phone was never told")
 	}
-	// And refused coming back.
-	if _, resp, err := websocket.Dial(ctx, ws+"/ws/app", &websocket.DialOptions{
+	// And told again, and closed, coming back.
+	back, _, err := websocket.Dial(ctx, ws+"/ws/app", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + lostToken}},
-	}); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatal("the removed phone connected again")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.CloseNow()
+	toldAgain := false
+	for {
+		_, data, err := back.Read(ctx)
+		if err != nil {
+			break
+		}
+		toldAgain = toldAgain || strings.Contains(string(data), string(protocol.CtlDeviceRemoved))
+		if strings.Contains(string(data), "sessions") {
+			t.Fatal("the removed phone heard from the Mac")
+		}
+	}
+	if !toldAgain {
+		t.Fatal("the removed phone wasn't told, coming back")
 	}
 	// The other phone still talks to the Mac.
 	envelope, _ := protocol.NewEnvelope("still-there", protocol.PeerDaemon, protocol.Request{Type: protocol.ReqListSessions})

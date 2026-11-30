@@ -115,13 +115,21 @@ func TestARemovedDeviceIsDroppedAndRefused(t *testing.T) {
 		t.Fatal("the removed device's socket stayed open")
 	}
 
-	// Back with the same token: refused before a socket is opened.
-	if _, resp, err := dialApp(ctx, ts.URL, lost); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		status := 0
-		if resp != nil {
-			status = resp.StatusCode
-		}
-		t.Fatalf("the removed token connected again (HTTP %d, %v)", status, err)
+	// Back with the same token: told it was removed and closed, never
+	// registered.
+	back, _, err := dialApp(ctx, ts.URL, lost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.CloseNow()
+	if _, err := readControl(ctx, back, protocol.CtlDeviceRemoved); err != nil {
+		t.Fatalf("coming back, the removed device wasn't told: %v", err)
+	}
+	if _, _, err := back.Read(ctx); err == nil {
+		t.Fatal("the removed device's new socket stayed open")
+	}
+	if n := len(server.hub.apps[DeriveAccount(daemonToken)]); n != 1 {
+		t.Fatalf("%d devices registered, want only the kept one", n)
 	}
 
 	// The other device still reaches the daemon and hears from it.
