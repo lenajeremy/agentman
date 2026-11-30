@@ -329,6 +329,17 @@ func (d *Daemon) ForgetPushOf(tokens []string) {
 	}
 }
 
+// ForgetAllPush stops every phone's notifications: after the pairings are
+// all reset.
+func (d *Daemon) ForgetAllPush() {
+	d.mu.Lock()
+	sender := d.push
+	d.mu.Unlock()
+	if sender != nil && sender.Store != nil {
+		sender.Store.Clear()
+	}
+}
+
 // AlertDevicePaired tells the user's phones that a device has just paired
 // with this Mac, so one paired by someone else doesn't go unnoticed. Every
 // phone hears it, whatever alerts it chose.

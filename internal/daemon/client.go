@@ -76,10 +76,48 @@ func NewClient(relayURL, daemonToken string) *Client {
 	return &Client{url: normalizeWS(relayURL), token: daemonToken}
 }
 
+// Drain waits, up to timeout, for what has been sent to leave for the
+// relay: before the connection is closed on purpose, so a last word isn't
+// lost with it.
+func (c *Client) Drain(timeout time.Duration) {
+	c.mu.Lock()
+	conn := c.ws
+	c.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		conn.queueMu.Lock()
+		left := conn.queuedBytes
+		conn.queueMu.Unlock()
+		if left == 0 {
+			// Taken off the queue is not yet written: a moment more for it.
+			time.Sleep(50 * time.Millisecond)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// SetToken connects as another account from now on: the live connection
+// closes, and Run reconnects with the new token.
+func (c *Client) SetToken(token string) {
+	c.mu.Lock()
+	c.token = token
+	conn := c.ws
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
 // Account returns the account this daemon's token maps to, which is what the
 // relay derives independently. Useful for showing the user which account their
 // devices will pair against.
 func (c *Client) Account() relay.AccountID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return relay.DeriveAccount(c.token)
 }
 
@@ -245,8 +283,11 @@ func (c *Client) connectOnce(
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
+	c.mu.Lock()
+	token := c.token
+	c.mu.Unlock()
 	ws, _, err := websocket.Dial(dialCtx, c.url+"/ws/daemon", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + c.token}},
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
 	})
 	if err != nil {
 		return err

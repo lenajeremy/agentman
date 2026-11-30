@@ -39,7 +39,7 @@ func runExpose(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := hook.LoadConfig("")
+	relayToken, err := hook.RelayToken("")
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func runExpose(ctx context.Context, args []string) error {
 	announced := false
 	client := &tunnel.Client{
 		RelayURL: relayURL,
-		Token:    cfg.Token,
+		Token:    relayToken,
 		Port:     port,
 		// A link is derived from the account and this nonce, so supplying one
 		// keeps the same address across restarts. Reconnecting already keeps

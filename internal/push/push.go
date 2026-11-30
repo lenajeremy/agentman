@@ -262,6 +262,15 @@ func (s *Store) ForgetOwners(owners []string) int {
 	return dropped
 }
 
+// Clear drops every registration: after the Mac's pairings are all reset,
+// no phone should hear from it until it pairs again.
+func (s *Store) Clear() {
+	s.mu.Lock()
+	s.tokens = map[string]device{}
+	s.mu.Unlock()
+	_ = s.save()
+}
+
 // Forget drops a token Expo has told us is dead.
 func (s *Store) Forget(value string) {
 	s.mu.Lock()

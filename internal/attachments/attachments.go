@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,8 +54,17 @@ type Store struct {
 	dir      string
 	files    string
 	relayURL string
+	tokenMu  sync.Mutex
 	token    string
 	client   *http.Client
+}
+
+// SetToken collects as another account from now on: after the Mac takes a
+// new relay identity.
+func (s *Store) SetToken(token string) {
+	s.tokenMu.Lock()
+	s.token = token
+	s.tokenMu.Unlock()
 }
 
 // New returns a store writing beneath dir, which should be agentman's own
@@ -184,7 +194,10 @@ func (s *Store) fetch(ctx context.Context, uploadID string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
+	s.tokenMu.Lock()
+	token := s.token
+	s.tokenMu.Unlock()
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("attachments: could not reach the relay: %w", err)

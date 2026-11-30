@@ -17,6 +17,10 @@ const (
 	// refuses it from then on, and its notifications stop. Answered with an
 	// EvtDevices. Pairing again is the way back.
 	ReqRemoveDevice RequestType = "remove_device"
+	// ReqResetPairings gives this Mac a new identity on the relay: every
+	// device paired with it loses access, those it has lost track of too,
+	// and its notifications stop. Answered with an EvtDevices, empty.
+	ReqResetPairings RequestType = "reset_pairings"
 	// EvtDevicePaired tells the Mac app that a device has just paired, in
 	// Device, so it can say so: one paired by someone else should not go
 	// unnoticed.

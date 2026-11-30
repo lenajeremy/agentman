@@ -214,7 +214,9 @@ func runServe(ctx context.Context, args []string) error {
 		}
 	}
 
-	cfg, err := hook.LoadConfig(*configHome)
+	// The relay identity apart from the hooks' token, once; see
+	// hook.EnsureRelayIdentity.
+	cfg, relayToken, err := hook.EnsureRelayIdentity(*configHome)
 	if err != nil {
 		return err
 	}
@@ -298,7 +300,7 @@ func runServe(ctx context.Context, args []string) error {
 
 	var client *daemon.Client
 	if relayURL != "" {
-		client = daemon.NewClient(relayURL, cfg.Token)
+		client = daemon.NewClient(relayURL, relayToken)
 		client.OnStatus = func(connected bool, detail string) {
 			if connected {
 				fmt.Printf("%s %s\n", stamp(), dim("relay      connected to "+detail))
@@ -368,11 +370,18 @@ func runServe(ctx context.Context, args []string) error {
 		devicesPath = filepath.Join(dir, "devices.json")
 	}
 	devices := daemon.NewDevices(devicesPath)
+	// What removing a device and resetting pairings reach: notifications,
+	// and each user of the relay identity, added as they are made below.
+	relayUsers := &deviceHooks{
+		forgetPush:    agent.ForgetPushOf,
+		forgetAllPush: agent.ForgetAllPush,
+		newIdentity:   func() (string, error) { return hook.NewRelayIdentity(*configHome) },
+	}
 	if local != nil {
 		devices.OnChange(func(list []protocol.Device) {
 			_ = local.Send(protocol.Event{Type: protocol.EvtDevices, Devices: list})
 		})
-		requests := deviceRequests(appRequests(agent.HandleFrom, languages, *configHome, agent.PaneFor), client, devices, relayURL, agent.ForgetPushOf)
+		requests := deviceRequests(appRequests(agent.HandleFrom, languages, *configHome, agent.PaneFor), client, devices, relayURL, relayUsers)
 		// A device that has just paired: said on this Mac, and on the user's
 		// phones.
 		devices.OnPaired(func(device protocol.Device) {
@@ -475,19 +484,27 @@ func runServe(ctx context.Context, args []string) error {
 	// Servers agents start are found either way; sharing one as a preview
 	// link needs the relay.
 	var sharer daemon.ServerSharer
+	var relaySharer *servers.Sharer
 	if relayURL != "" {
-		sharer = servers.NewSharer(relayURL, cfg.Token)
+		relaySharer = servers.NewSharer(relayURL, relayToken)
+		sharer = relaySharer
+	}
+	if relaySharer != nil {
+		relayUsers.switchTo = append(relayUsers.switchTo, relaySharer.SetToken)
 	}
 	watcher := servers.NewWatcher()
 	ignoreHookPort(watcher)
 	agent.SetServers(watcher, sharer)
 
+	var images *attachments.Store
 	// Images sent with a message are written here: a phone's arrive through
 	// the relay, the Mac app's with the message itself, so a daemon without a
 	// relay still keeps the Mac's.
 	{
 		if dir, dirErr := hook.ConfigDir(*configHome); dirErr == nil {
-			store := attachments.New(dir, relayURL, cfg.Token)
+			store := attachments.New(dir, relayURL, relayToken)
+			images = store
+			relayUsers.switchTo = append(relayUsers.switchTo, images.SetToken)
 			agent.SetAttachments(store)
 			// At startup as well as on the hour: leave the daemon off for a
 			// fortnight and it should tidy up when it returns rather than wait.
@@ -602,7 +619,7 @@ func runPair(ctx context.Context, args []string) error {
 		return err
 	}
 
-	cfg, err := hook.LoadConfig(*configHome)
+	relayToken, err := hook.RelayToken(*configHome)
 	if err != nil {
 		return err
 	}
@@ -615,7 +632,7 @@ func runPair(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	req.Header.Set("Authorization", "Bearer "+relayToken)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

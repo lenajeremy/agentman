@@ -170,6 +170,110 @@ func SaveConfig(home string, cfg Config) error {
 	return writeFileAtomic(filepath.Join(dir, "config.json"), body, 0o600)
 }
 
+// The relay identity: the token this Mac is known by on the relay, which
+// the relay derives the account from. Every paired device belongs to that
+// account, and the token can ask for pairing codes. It was once the hooks'
+// token itself, so the hooks' token could pair a phone. It lives in
+// relay.json, apart from config.json, so a copy of am from before it, which
+// rewrites config.json without it, can never take it away and with it
+// every pairing.
+
+// relayIdentityFile holds the relay identity, readable by the user only.
+const relayIdentityFile = "relay.json"
+
+type relayIdentity struct {
+	Token string `json:"token"`
+}
+
+// RelayToken is this Mac's relay identity: relay.json's, or, before there
+// was one, the hooks' token, which was that identity then.
+func RelayToken(home string) (string, error) {
+	dir, err := ConfigDir(home)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, relayIdentityFile))
+	if err == nil {
+		var identity relayIdentity
+		if json.Unmarshal(data, &identity) == nil && strings.TrimSpace(identity.Token) != "" {
+			return identity.Token, nil
+		}
+		return "", fmt.Errorf("hook: %s is unreadable; restore it, or Reset all pairings for a new identity", filepath.Join(dir, relayIdentityFile))
+	}
+	if !os.IsNotExist(err) {
+		return "", err
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil {
+		return "", err
+	}
+	return cfg.Token, nil
+}
+
+// EnsureRelayIdentity separates the relay identity from the hooks' token in
+// a config from before they were two. The identity keeps its value, so the
+// account and every device paired with it carry on; the hooks get a token
+// of their own. Only am serve calls it, as it starts: it reads the hooks'
+// token once, and every hook reads the file afresh each time it runs. Each
+// step can be repeated: stopped between the two, the next start finishes.
+func EnsureRelayIdentity(home string) (Config, string, error) {
+	relay, err := RelayToken(home)
+	if err != nil {
+		return Config{}, "", err
+	}
+	dir, err := ConfigDir(home)
+	if err != nil {
+		return Config{}, "", err
+	}
+	path := filepath.Join(dir, relayIdentityFile)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if err := writeRelayIdentity(path, relay); err != nil {
+			return Config{}, "", err
+		}
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil {
+		return Config{}, "", err
+	}
+	if cfg.Token == relay {
+		hooks, err := newToken()
+		if err != nil {
+			return Config{}, "", err
+		}
+		cfg.Token = hooks
+		if err := SaveConfig(home, cfg); err != nil {
+			return Config{}, "", err
+		}
+	}
+	return cfg, relay, nil
+}
+
+// NewRelayIdentity gives this Mac a new identity on the relay, and so a new
+// account: every device paired with the old one has nothing to reach. The
+// hooks' token is left as it is.
+func NewRelayIdentity(home string) (string, error) {
+	dir, err := ConfigDir(home)
+	if err != nil {
+		return "", err
+	}
+	token, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	if err := writeRelayIdentity(filepath.Join(dir, relayIdentityFile), token); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func writeRelayIdentity(path, token string) error {
+	body, err := json.MarshalIndent(relayIdentity{Token: token}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, body, 0o600)
+}
+
 func newToken() (string, error) {
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {

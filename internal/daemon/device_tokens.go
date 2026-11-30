@@ -214,6 +214,25 @@ func (d *Devices) Remove(id string) (tokens, all []string, err error) {
 	return tokens, all, nil
 }
 
+// AllTokens is every token known, removed or not.
+func (d *Devices) AllTokens() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]string, 0, len(d.tokens.owner)+len(d.tokens.removed))
+	seen := map[string]bool{}
+	for token := range d.tokens.owner {
+		seen[token] = true
+		out = append(out, token)
+	}
+	for token := range d.tokens.removed {
+		if !seen[token] {
+			out = append(out, token)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // RemovedTokens is every removed token, for the relay.
 func (d *Devices) RemovedTokens() []string {
 	d.mu.Lock()
