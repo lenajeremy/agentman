@@ -110,6 +110,8 @@ const light = {
      greys under a title, and the glass the tab bar and round buttons float
      in where Liquid Glass isn't. */
   page: "#FAFAFA",
+  /** A sheet over the page, with cards on it. */
+  sheet: "#F4F4F4",
   card: "#FFFFFF",
   cardEdge: "#E5E5E5",
   divider: "#EFEFEF",
@@ -185,6 +187,7 @@ const dark: Palette = {
   stickerSpot: "#F3E6D8",
   bubble: "#2A1F18",
   page: "#000000",
+  sheet: "#141414",
   card: "#0D0D0D",
   cardEdge: "#242424",
   divider: "#1C1C1C",

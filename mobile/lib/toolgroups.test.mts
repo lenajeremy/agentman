@@ -28,10 +28,10 @@ test("a run is finished when no call is running", () => {
 
 test("a run from an older Mac is told by what kinds of step it took", () => {
   const named = (id: string, name: string): Message => ({ id, sessionId: "s", role: "tool", ts: 1, tool: { name, status: "ok" } });
-  assert.equal(runCounts([named("1", "Bash"), named("2", "Bash"), named("3", "Read")]), "Ran 2 commands and read a file");
-  assert.equal(runCounts([named("1", "Edit"), named("2", "Grep"), named("3", "Bash")]), "Edited a file, searched once and ran a command");
+  assert.equal(runCounts([named("1", "Bash"), named("2", "Bash"), named("3", "Read")]), "Ran 2 commands, read a file");
+  assert.equal(runCounts([named("1", "Edit"), named("2", "Grep"), named("3", "Bash")]), "Edited a file, searched once, ran a command");
   const image: Message = { id: "4", sessionId: "s", role: "tool", ts: 1, tool: { name: "Read", summary: "/x/72v33m2m3pjbqp54.jpg", status: "ok" } };
-  assert.equal(runCounts([image, named("5", "Bash"), named("6", "Bash")]), "Looked at an image and ran 2 commands");
+  assert.equal(runCounts([image, named("5", "Bash"), named("6", "Bash")]), "Looked at an image, ran 2 commands");
 });
 
 test("a call that read a picture breaks the run around it", () => {

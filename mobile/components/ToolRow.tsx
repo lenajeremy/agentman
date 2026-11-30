@@ -352,6 +352,7 @@ export function ToolRow({
   standalone?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const router = useRouter();
   const styles = useStyles(makeStyles);
   const tool = message.tool;
   if (!tool) return null;
@@ -383,6 +384,12 @@ export function ToolRow({
       <MotionPressable
         onPress={() => {
           if (!canOpen) return;
+          // On its own in the conversation it opens in a sheet, as a run
+          // does, rather than unfolding and moving everything under it.
+          if (standalone) {
+            router.push({ pathname: "/step", params: { session: message.sessionId, ids: message.id, index: "0" } });
+            return;
+          }
           setExpanded((open) => !open);
         }}
         disabled={!canOpen}

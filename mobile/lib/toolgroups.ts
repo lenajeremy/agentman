@@ -157,8 +157,8 @@ export function runCounts(calls: readonly Message[]): string {
     const { verb, noun, n } = counts.get(id)!;
     const one = /^[aeiou]/.test(noun) ? `an ${noun}` : `a ${noun}`;
     const words = `${i === 0 ? verb : verb.toLowerCase()} ${n === 1 ? one : `${n} ${noun}s`}`;
-    return verb === "Searched" ? `${i === 0 ? "Searched" : "searched"} ${n === 1 ? "once" : `${n} times`}` : words;
+    return verb === "Searched" ? `${i === 0 ? "Searched" : "searched"} ${n === 1 ? "once" : n === 2 ? "twice" : `${n} times`}` : words;
   });
-  if (phrases.length <= 1) return phrases[0] ?? "Used tools";
-  return `${phrases.slice(0, -1).join(", ")} and ${phrases.at(-1)}`;
+  // Commas, as a line about work reads: "Read 4 files, searched twice".
+  return phrases.length === 0 ? "Used tools" : phrases.join(", ");
 }

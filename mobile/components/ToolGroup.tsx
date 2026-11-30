@@ -11,6 +11,7 @@ import { font, Palette, radius, size, space, scaled } from "../lib/theme";
 import { runCounts, runFinished, toolRunKey } from "../lib/toolgroups";
 import { MotionPressable } from "./MotionPressable";
 import { Loader } from "./Loader";
+import { toolIcon } from "../lib/tool-icon";
 import { SeenImage } from "./SeenImage";
 
 /** Titles already written, so scrolling back does not ask again. */
@@ -93,7 +94,7 @@ export function ToolGroup({
         accessibilityLabel={`${line}. ${calls.length} steps. Open`}
       >
         <View style={[styles.tile, running && styles.tileRunning]}>
-          {running ? <Loader size={11} /> : <Feather name="layers" size={12} color={color.muted} />}
+          {running ? <Loader size={11} /> : <Feather name={toolIcon(calls[0].tool?.name ?? "")} size={13} color={color.quiet} />}
         </View>
         <Text style={styles.line} numberOfLines={1}>
           {line}
@@ -124,15 +125,19 @@ const makeStyles = (c: Palette) =>
   StyleSheet.create({
     // The same soft grey pill as a single step: it holds its words, and
     // widens to the column when opened to show the steps.
+    // An outlined pill, as the board draws it: what the run did, and a
+    // chevron that opens its steps in a sheet.
     group: {
       alignSelf: "flex-start",
       maxWidth: "100%",
-      marginVertical: -4,
-      paddingLeft: 4,
-      paddingRight: 10,
-      paddingVertical: 1,
-      borderRadius: 16,
-      backgroundColor: c.toolCard,
+      marginVertical: -2,
+      paddingLeft: 6,
+      paddingRight: 12,
+      paddingVertical: 2,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.outline,
+      backgroundColor: c.card,
     },
     // As a single picture sits under its step: a little in from the pill's
     // edge, and the row scrolls sideways when the pictures run past it.

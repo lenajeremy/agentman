@@ -183,6 +183,20 @@ function ThemedApp({ fontsLoaded }: { fontsLoaded: boolean }) {
                   animation: "default",
                 }}
               />
+              {/* One step, full height, over its run's sheet. */}
+              <Stack.Screen
+                name="step"
+                options={{
+                  presentation: "formSheet",
+                  sheetAllowedDetents: [1],
+                  sheetGrabberVisible: true,
+                  sheetCornerRadius: 30,
+                  // Full height already: its list scrolls in its own place,
+                  // under the header, not as the sheet's own scroll.
+                  sheetExpandsWhenScrolledToEdge: false,
+                  animation: "default",
+                }}
+              />
             </Stack>
           </UpdatesProvider>
           </FleetProvider>
