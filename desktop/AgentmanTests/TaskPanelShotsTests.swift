@@ -75,5 +75,19 @@ extension SiteShotsTests {
         try shoot("task-panel-branch-menu", open: false)
         try shoot("task-panel-branch-menu-classic", open: false, look: .classic)
         AgentThreadView.pictureMenu = nil
+        // The terminal under the conversation: the editor's flat one.
+        UserDefaults.standard.set(true, forKey: RightPanel.bottomTerminalKey)
+        let terminal = try world(fresh: true)
+        let folder = try XCTUnwrap(terminal.store.session("a")).cwd
+        let shells = EditorRegistry.shared.store(for: folder)
+        editors.append(shells)
+        shells.showAgentTerminal(SessionTerminal(name: "shots", argv: ["/bin/sleep", "600"]), title: "zsh")
+        UserDefaults.standard.set(false, forKey: RightPanel.openKey)
+        terminal.store.selection = .agent("a")
+        try self.shoot(ContentView(), size: size, dark: false, store: terminal.store, wait: 2.5, prepare: { _ in
+            shells.terminals.first?.view.feed(text: Self.testRun)
+        }, to: shots.appendingPathComponent("task-terminal.png"))
+        for shell in shells.terminals { shells.closeTerminal(shell) }
+        UserDefaults.standard.set(false, forKey: RightPanel.bottomTerminalKey)
     }
 }
