@@ -88,6 +88,13 @@ struct AgentThreadView: View {
         scrollTarget = ScrollTarget(id: messageId)
     }
 
+    /// The last of the conversation when it is steps still running.
+    static func liveStep(_ items: [ThreadItem]) -> ThreadItem.ID? {
+        guard let last = items.last, case .tools(let calls, _) = last,
+              !calls.isEmpty, calls.allSatisfy({ $0.tool?.status == "running" }) else { return nil }
+        return last.id
+    }
+
     static func showsBottomTerminal(kept: Bool, folder: String) -> Bool {
         kept && FileManager.default.fileExists(atPath: folder) && !EditorRegistry.shared.store(for: folder).terminals.isEmpty
     }
@@ -315,7 +322,10 @@ struct AgentThreadView: View {
                                 if store.hasMore[session.id] == true {
                                     LoadingEarlier()
                                 }
-                                ForEach(items) { item in
+                                // A step still running at the end is the working
+                                // block's, under the rest: said once.
+                                let live = session.state == .busy ? Self.liveStep(items) : nil
+                                ForEach(items.filter { $0.id != live }) { item in
                                     Group {
                                         switch item {
                                         case .message(let message):
@@ -724,6 +734,9 @@ private struct ThreadComposerBar: View {
         }
         if session.inject == "hook" {
             return "Message \(session.name): it reads it when its turn ends (start it with am \(session.kind) to type in directly)"
+        }
+        if session.state == .busy {
+            return "Tell \(AskCard.shortName(session.kind)) something while it works"
         }
         return "Message \(session.name)"
     }
@@ -1616,13 +1629,65 @@ private struct LatestTurnLine: View {
     var body: some View {
         let turn = ThreadItem.latestTurn(in: store.messages[session.id] ?? [])
         if session.state == .busy, let start = turn.start {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let seconds = max(0, Int(context.date.timeIntervalSince(start.date)))
-                WorkedLine(seconds: seconds, live: true)
-            }
+            WorkingBlock(session: session, start: start.date)
         } else if session.state != .waitingInput, session.question == nil, let seconds = turn.seconds {
             WorkedLine(seconds: seconds, steps: turn.steps)
         }
+    }
+}
+
+/// While the agent works, under what it said last: what it's doing now (the
+/// step running, or Agentman's word for it), how far through its checklist
+/// when it keeps one, how long so far, and the command running. The steps
+/// before are in the conversation above; this is only now.
+struct WorkingBlock: View {
+    @Environment(AgentsStore.self) private var store
+    let session: Session
+    let start: Date
+
+    var body: some View {
+        let digest = BoardDigest.make(store.messages[session.id] ?? [])
+        let running = digest.steps.last { $0.state == .running }
+        let now = store.manager.briefs[session.id]?.now.flatMap { $0.isEmpty ? nil : $0 }
+        let title = running?.text ?? now ?? "Working"
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Loader(size: 11)
+                Text(title)
+                    .font(Fonts.sans(14, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                if let progress = digest.progress, progress.total > 0 {
+                    Text("\(progress.done) of \(progress.total) done")
+                        .font(Fonts.sans(13))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                Spacer(minLength: 8)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(WorkDuration.text(max(0, Int(context.date.timeIntervalSince(start)))))
+                        .font(Fonts.sans(12.5))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.faint)
+                }
+            }
+            if running != nil, let command = digest.command {
+                HStack(spacing: 8) {
+                    Text("$").foregroundStyle(Palette.faint)
+                    Text(command).foregroundStyle(Palette.textSecondary).lineLimit(1).truncationMode(.middle)
+                }
+                .font(Fonts.mono(12))
+                .padding(.leading, 21)
+                .help(command)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.fill.opacity(0.6)) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Working: \(title)")
     }
 }
 
@@ -2277,13 +2342,13 @@ struct Composer: View {
            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            attachments?.wrappedValue.isEmpty ?? true {
             Button { store.interrupt(session.id) } label: {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(.white)
-                    .frame(width: 9, height: 9)
-                    .frame(width: 28, height: 28)
-                    .background(Palette.error.opacity(0.9), in: Circle())
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .frame(width: 8, height: 8)
+                    Text("Stop")
+                }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.brandSecondary)
             .help("Stop the agent's turn")
             .accessibilityLabel("Stop the agent's turn")
         } else {

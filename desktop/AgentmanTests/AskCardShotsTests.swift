@@ -77,6 +77,24 @@ extension SiteShotsTests {
         watched.store.selection = .agent("c")
         try shoot(ContentView(), size: size, dark: false, store: watched.store, to: shots.appendingPathComponent("ask-watched.png"))
 
+        // At work: the step running, how long, Stop in the box.
+        let working = try world(fresh: true) { fixtures in
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            fixtures.sessions = fixtures.sessions.map { session in
+                var session = session
+                if session.id == "c" {
+                    session.state = .busy
+                    session.question = nil
+                }
+                return session
+            }
+            fixtures.messages["c", default: []].append(Message(id: "c7", sessionId: "c", role: .tool, ts: now - 48_000,
+                                                               tool: ToolCall(name: "Bash", summary: "git push origin main", status: "running",
+                                                                              title: "Pushing to main")))
+        }
+        working.store.selection = .agent("c")
+        try shoot(ContentView(), size: size, dark: false, store: working.store, to: shots.appendingPathComponent("task-working.png"))
+
         // Today with an agent's question and a permission at once.
         let today = try world(fresh: true) { fixtures in
             fixtures.sessions = fixtures.sessions.map { session in
