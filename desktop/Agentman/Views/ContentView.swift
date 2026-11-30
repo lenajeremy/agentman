@@ -19,7 +19,9 @@ struct ContentView: View {
             // like everything else now.)
             HStack(spacing: 0) {
                 if sidebarHidden {
+                    // Above the page: a project's agents show over it.
                     SidebarRail()
+                        .zIndex(1)
                         .transition(.move(edge: .leading))
                 } else {
                     Sidebar()

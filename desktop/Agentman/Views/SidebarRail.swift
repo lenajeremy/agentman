@@ -4,10 +4,13 @@ import SwiftUI
 /// buttons, then a column of tiles all one size: New task, Today with what
 /// waits on you, search; a tile for each project with how its agents
 /// stand; Settings at the foot. Resting the pointer on a project lists its
-/// agents. Dragging the rail's edge out opens the sidebar again.
+/// agents beside it, drawn in the window (a popover's own window took the
+/// pointer from the tile, and it flickered shut and open again). Dragging
+/// the rail's edge out opens the sidebar again.
 struct SidebarRail: View {
     @Environment(AgentsStore.self) private var store
     @Environment(\.openSettings) private var openSettings
+    @State private var hover = RailHover()
 
     /// Wide enough for the window's three buttons above it.
     static let width: CGFloat = 78
@@ -59,7 +62,7 @@ struct SidebarRail: View {
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach(groups) { group in
-                        ProjectRailTile(group: group)
+                        ProjectRailTile(group: group, hover: hover)
                     }
                 }
                 .padding(.vertical, 4)
@@ -74,7 +77,42 @@ struct SidebarRail: View {
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
         .background(Palette.sidebar)
+        .coordinateSpace(.named(RailHover.space))
+        .overlay(alignment: .topLeading) {
+            GeometryReader { rail in
+                if let id = hover.shown, let group = groups.first(where: { $0.id == id }), let tile = hover.frames[id] {
+                    ProjectPopover(group: group) { hover.close() }
+                        .background {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Palette.surface)
+                                .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
+                        }
+                        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AskInk.wellEdge) }
+                        .fixedSize()
+                        .background { GeometryReader { card in Color.clear
+                            .onAppear { hover.cardHeight = card.size.height }
+                            .onChange(of: card.size.height) { _, height in hover.cardHeight = height } } }
+                        .onHover { hover.overCard($0) }
+                        // Level with its tile, kept inside the window.
+                        .offset(x: Self.width + 6,
+                                y: max(8, min(tile.minY - 10, rail.size.height - hover.cardHeight - 8)))
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: hover.shown == nil)
+        }
+        .onChange(of: store.selection) { _, _ in hover.close() }
+        .onAppear {
+            #if DEBUG
+            if let id = Self.pictureProject { hover.show(id) }
+            #endif
+        }
     }
+
+    #if DEBUG
+    /// For pictures: a project's agents showing beside the rail.
+    nonisolated(unsafe) static var pictureProject: String?
+    #endif
 
     /// The agents asking, as Today lists them.
     private var waiting: Int { store.today.needsYou.count }
@@ -122,48 +160,97 @@ private struct RailTile<Label: View>: View {
     }
 }
 
+/// Which project's agents show beside the rail. The list opens a moment
+/// after the pointer rests on a tile, so passing over the rail opens
+/// nothing; going down the rail with it open moves it from project to
+/// project at once; it closes a moment after the pointer leaves both the
+/// tiles and the list, so crossing the gap to it keeps it.
+@MainActor @Observable
+final class RailHover {
+    static let space = "rail"
+    private(set) var shown: ProjectGroup.ID?
+    /// Each tile's place in the rail.
+    var frames: [ProjectGroup.ID: CGRect] = [:]
+    var cardHeight: CGFloat = 0
+    @ObservationIgnored private var overTile: ProjectGroup.ID?
+    @ObservationIgnored private var onCard = false
+    @ObservationIgnored private var change: Task<Void, Never>?
+
+    func overTile(_ id: ProjectGroup.ID, _ inside: Bool) {
+        if inside {
+            overTile = id
+            change?.cancel()
+            if shown != nil {
+                shown = id
+            } else {
+                later(.milliseconds(140)) { [weak self] in if self?.overTile == id { self?.shown = id } }
+            }
+        } else if overTile == id {
+            overTile = nil
+            closeLater()
+        }
+    }
+
+    func overCard(_ inside: Bool) {
+        onCard = inside
+        if inside { change?.cancel() } else { closeLater() }
+    }
+
+    /// At once: a click on the tile.
+    func show(_ id: ProjectGroup.ID) {
+        change?.cancel()
+        shown = id
+    }
+
+    func close() {
+        change?.cancel()
+        shown = nil
+        onCard = false
+    }
+
+    private func closeLater() {
+        later(.milliseconds(260)) { [weak self] in
+            guard let self, self.overTile == nil, !self.onCard else { return }
+            self.shown = nil
+        }
+    }
+
+    private func later(_ wait: Duration, _ then: @escaping @MainActor () -> Void) {
+        change?.cancel()
+        change = Task { @MainActor in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            then()
+        }
+    }
+}
+
 /// A project in the rail: its tile, with how its agents stand in a corner
 /// (the most pressing of them). Resting the pointer on it lists its agents
-/// beside it, and the list stays while the pointer goes across to it.
+/// beside it.
 private struct ProjectRailTile: View {
     @Environment(AgentsStore.self) private var store
     let group: ProjectGroup
-    @State private var open = false
+    let hover: RailHover
     @State private var overTile = false
-    @State private var overList = false
-    @State private var change: Task<Void, Never>?
 
     var body: some View {
-        Button { open = true } label: {
+        Button { hover.show(group.id) } label: {
             ProjectTile(group: group, size: SidebarRail.tile)
                 .overlay(alignment: .topTrailing) { badge.offset(x: 5, y: -5) }
                 .padding(3)
-                .background { SidebarHighlight(selected: holdsSelection, hovering: overTile || open, radius: 13) }
+                .background { SidebarHighlight(selected: holdsSelection, hovering: overTile || hover.shown == group.id, radius: 13) }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { overTile = $0; hoverChanged() }
+        .onHover { inside in
+            overTile = inside
+            hover.overTile(group.id, inside)
+        }
+        .background { GeometryReader { proxy in Color.clear
+            .onAppear { hover.frames[group.id] = proxy.frame(in: .named(RailHover.space)) }
+            .onChange(of: proxy.frame(in: .named(RailHover.space))) { _, frame in hover.frames[group.id] = frame } } }
         .accessibilityLabel("\(group.name), \(group.sessions.count) agents")
-        .popover(isPresented: $open, arrowEdge: .trailing) {
-            ProjectPopover(group: group) { open = false }
-                .environment(store)
-                .onHover { overList = $0; hoverChanged() }
-        }
-        .onDisappear { change?.cancel() }
-    }
-
-    /// Opens a moment after the pointer arrives, so passing over the rail
-    /// opens nothing; closes a moment after it leaves both the tile and the
-    /// list, so crossing the gap between them keeps it.
-    private func hoverChanged() {
-        change?.cancel()
-        let wanted = overTile || overList
-        guard wanted != open else { return }
-        change = Task {
-            try? await Task.sleep(for: .milliseconds(wanted ? 140 : 260))
-            guard !Task.isCancelled, (overTile || overList) == wanted else { return }
-            open = wanted
-        }
     }
 
     /// The project holds the agent that is open.
