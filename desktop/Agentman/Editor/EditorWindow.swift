@@ -712,6 +712,7 @@ private struct ChangedFiles: View {
         } else {
             let who = EditorChanger.find(path: paths[0], root: store.root.path, sessions: agents.sessions,
                                          briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
+            let _ = store.changeRevision
             let looked = paths.filter { store.isLooked($0) }.count
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {

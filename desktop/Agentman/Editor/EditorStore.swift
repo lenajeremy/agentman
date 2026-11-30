@@ -178,6 +178,11 @@ final class EditorStore {
 
     // MARK: - Reviewing what changed
 
+    /// Goes up when a changed file changes on disk again: views showing
+    /// whether one was looked at read it.
+    private(set) var changeRevision = 0
+    @ObservationIgnored private var changeStamps: [String: String] = [:]
+
     /// The changed file being reviewed, in place of the code; nil while not.
     var reviewPath: String?
     /// How many changes the file being reviewed has, for the status bar.
@@ -877,6 +882,13 @@ final class EditorStore {
             let status = await Git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: root) ?? ""
             let parsed = GitStatus.parse(status, prefix: prefix.trimmingCharacters(in: .whitespacesAndNewlines))
             if parsed.marks != marks { marks = parsed.marks }
+            // A changed file changed again (an agent editing it): the list
+            // of what to look at reads its ticks again.
+            let stamps = Dictionary(uniqueKeysWithValues: marks.keys.map { ($0, stamp($0)) })
+            if stamps != changeStamps {
+                changeStamps = stamps
+                changeRevision += 1
+            }
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }

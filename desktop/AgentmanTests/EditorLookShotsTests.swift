@@ -141,3 +141,21 @@ final class ReviewChangeTests: XCTestCase {
         XCTAssertNotNil(store.undo(changes[1], in: "a.ts"))
     }
 }
+
+@MainActor
+final class LookedTests: XCTestCase {
+    func testAFileChangedAgainIsToLookAtAgain() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("looked-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("a.ts")
+        try Data("one\n".utf8).write(to: file)
+        let store = EditorRegistry.shared.store(for: folder.path)
+        store.setLooked("a.ts", true)
+        XCTAssertTrue(store.isLooked("a.ts"))
+        try await Task.sleep(for: .milliseconds(20))
+        try Data("one\ntwo\n".utf8).write(to: file)
+        XCTAssertFalse(store.isLooked("a.ts"), "Changed again: to look at again")
+        store.setLooked("a.ts", false)
+    }
+}

@@ -188,6 +188,7 @@ struct ReviewDiff: View {
     private var footer: some View {
         let paths = store.marks.keys.sorted()
         let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
+        let _ = store.changeRevision
         let looked = store.isLooked(path)
         return HStack(spacing: 10) {
             Button {
