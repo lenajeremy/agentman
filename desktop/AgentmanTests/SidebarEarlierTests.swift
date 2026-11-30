@@ -78,9 +78,28 @@ final class ProjectFilterTests: XCTestCase {
         XCTAssertEqual(choices[2].group.folder, "/r/blog")
     }
 
+    func testAProjectWithOnlyArchivedAgentsIsOffered() {
+        func group(_ path: String) -> ProjectGroup {
+            ProjectGroup(id: path, name: (path as NSString).lastPathComponent, folder: path,
+                         sessions: [Session(id: path, kind: "claude", name: "", cwd: path, state: .idle)], colour: 0)
+        }
+        // Not among the daemon's recent folders, and once with agents at work.
+        let choices = FilterChoice.make(live: [group("/r/api")], archived: [group("/r/old"), group("/r/api")],
+                                        past: [("/r/old", "old", ["/r/old"], 1), ("/r/blog", "blog", ["/r/blog"], 3)], hidden: [])
+        XCTAssertEqual(choices.map(\.id), ["/r/api", "/r/old", "/r/blog"])
+        XCTAssertEqual(choices.map(\.active), [1, 0, 0])
+    }
+
     func testAFilterIsTheFoldersProject() {
         let filter = ProjectFilter(folder: "/Users/someone/code/storefront")
         XCTAssertEqual(filter.id, ProjectGroups.project(of: "/Users/someone/code/storefront").id)
         XCTAssertEqual(filter.folder, "/Users/someone/code/storefront")
+    }
+
+    func testAFolderInsideARepositoryReadsTheWholeRepository() {
+        let root: (String) -> String = { $0.hasPrefix("/code/shop") ? "/code/shop" : $0 }
+        let filter = ProjectFilter(folder: "/code/shop/web/src", root: root)
+        XCTAssertEqual(filter.id, "/code/shop")
+        XCTAssertEqual(filter.folder, "/code/shop", "the history is read from the repository, not only the subfolder")
     }
 }

@@ -109,8 +109,11 @@ struct Sidebar: View {
                 TodayRow()
                     .padding(.horizontal, SidebarMetrics.margin)
                 // Above the list, so its menu opens over it.
-                if !live.isEmpty || filter != nil || !store.folders.isEmpty {
-                    ProjectsHeading(choices: FilterChoice.make(live: live, past: store.pastProjects(besides: Set(live.map(\.id))), hidden: prefs.hidden)) {
+                if !live.isEmpty || !sections.archived.isEmpty || filter != nil || !store.folders.isEmpty {
+                    // Projects whose agents are all archived too: their
+                    // folders may be past the daemon's recent ones.
+                    ProjectsHeading(choices: FilterChoice.make(live: live, archived: ProjectGroups.make(sections.archived),
+                                                               past: store.pastProjects(besides: Set(live.map(\.id))), hidden: prefs.hidden)) {
                         startInAnotherProject()
                     }
                     .padding(.horizontal, SidebarMetrics.margin)
