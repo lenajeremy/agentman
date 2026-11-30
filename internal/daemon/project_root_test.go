@@ -7,7 +7,10 @@ import (
 )
 
 func TestAFoldersProjectIsItsMainCheckout(t *testing.T) {
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	home := filepath.Join(base, "home")
 	repo := filepath.Join(home, "code", "agentman")
 	worktree := filepath.Join(home, "Agentman", "Worktrees", "agentman", "redesign")
@@ -50,5 +53,13 @@ func TestAFoldersProjectIsItsMainCheckout(t *testing.T) {
 	}
 	if roots.found[worktree] != repo {
 		t.Fatalf("kept: %v", roots.found)
+	}
+	// Through a link to the same folder, the same project.
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := roots.lookup(filepath.Join(link, "mobile")); got != repo {
+		t.Fatalf("through a link: %q, want %q", got, repo)
 	}
 }

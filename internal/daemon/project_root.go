@@ -37,6 +37,11 @@ func (p *projectRoots) lookup(cwd string) string {
 		return root
 	}
 	root = findProjectRoot(cwd, p.home)
+	// One folder by one name: a worktree's .git file names its checkout
+	// by the real path (/private/var), the agent by the one it was given.
+	if real, err := filepath.EvalSymlinks(root); root != "" && err == nil {
+		root = real
+	}
 	p.mu.Lock()
 	p.found[cwd] = root
 	p.mu.Unlock()
