@@ -293,9 +293,16 @@ func (c *Client) connectOnce(
 		return err
 	}
 	ws.SetReadLimit(maxFrame)
-	conn := newDaemonRelayConn(ws)
 
+	// Reset all pairings may have given this Mac a new identity while it
+	// dialed: a connection as the old one would let the old devices back.
 	c.mu.Lock()
+	if c.token != token {
+		c.mu.Unlock()
+		_ = ws.Close(websocket.StatusNormalClosure, "identity changed")
+		return errors.New("daemon: relay identity changed while connecting")
+	}
+	conn := newDaemonRelayConn(ws)
 	c.ws = conn
 	c.mu.Unlock()
 	connectionCtx, stopConnection := context.WithCancel(ctx)
