@@ -228,14 +228,14 @@ final class RailHover {
 /// A project in the rail: its tile, with how its agents stand in a corner
 /// (the most pressing of them). Resting the pointer on it lists its agents
 /// beside it.
-private struct ProjectRailTile: View {
+struct ProjectRailTile: View {
     @Environment(AgentsStore.self) private var store
     let group: ProjectGroup
     let hover: RailHover
     @State private var overTile = false
 
     var body: some View {
-        Button { hover.show(group.id) } label: {
+        Button { click() } label: {
             ProjectTile(group: group, size: SidebarRail.tile)
                 .overlay(alignment: .topTrailing) { badge.offset(x: 5, y: -5) }
                 .padding(3)
@@ -251,6 +251,20 @@ private struct ProjectRailTile: View {
             .onAppear { hover.frames[group.id] = proxy.frame(in: .named(RailHover.space)) }
             .onChange(of: proxy.frame(in: .named(RailHover.space))) { _, frame in hover.frames[group.id] = frame } } }
         .accessibilityLabel("\(group.name), \(group.sessions.count) agents")
+    }
+
+    /// A project with one task opens it; with more, the list shows.
+    private func click() {
+        if let only = Self.onlyTask(group) {
+            hover.close()
+            store.selection = .agent(only)
+        } else {
+            hover.show(group.id)
+        }
+    }
+
+    nonisolated static func onlyTask(_ group: ProjectGroup) -> String? {
+        group.sessions.count == 1 ? group.sessions.first?.id : nil
     }
 
     /// The project holds the agent that is open.

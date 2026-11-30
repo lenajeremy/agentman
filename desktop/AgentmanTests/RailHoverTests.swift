@@ -71,3 +71,12 @@ extension SiteShotsTests {
         }
     }
 }
+
+final class RailClickTests: XCTestCase {
+    func testAProjectWithOneTaskOpensIt() {
+        let one = Session(id: "a", kind: "claude", name: "Fix it", cwd: "/tmp/site", state: .idle, inject: "tmux", startedAt: 0, lastActivityAt: 0)
+        let two = Session(id: "b", kind: "codex", name: "Other", cwd: "/tmp/site", state: .idle, inject: "tmux", startedAt: 0, lastActivityAt: 0)
+        XCTAssertEqual(ProjectRailTile.onlyTask(ProjectGroups.make([one]).first!), "a")
+        XCTAssertNil(ProjectRailTile.onlyTask(ProjectGroups.make([one, two]).first!), "Two tasks: the list")
+    }
+}
