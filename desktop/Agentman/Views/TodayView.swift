@@ -98,7 +98,15 @@ struct TodayView: View {
             heading(today, connected: connected, loaded: loaded)
                 .padding(.bottom, 10)
             ForEach(today.needsYou) { session in
-                BoardCard(session: session, kind: .needsYou, outlined: false)
+                // An agent's own question, as in its task; what else needs
+                // you (Agentman's question about it, or its last words) on
+                // its card.
+                if let question = session.question {
+                    AskCard(session: session, question: question, place: .today)
+                        .id("\(session.id)/\(question.id ?? question.prompt)")
+                } else {
+                    BoardCard(session: session, kind: .needsYou, outlined: false)
+                }
             }
             if !today.ready.isEmpty {
                 TodayLabel(title: "Ready to review", tint: Palette.ok)
@@ -283,7 +291,7 @@ private struct TodayReviewRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .frame(minHeight: 56)
-        .background(Color.primary.opacity(hovering ? 0.03 : 0))
+        .background { Rectangle().fill(Color.primary.opacity(hovering ? 0.03 : 0)) }
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onHover { hovering = $0 }
@@ -341,7 +349,7 @@ private struct TodayListRow: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 42)
-            .background(Color.primary.opacity(hovering ? 0.03 : 0))
+            .background { Rectangle().fill(Color.primary.opacity(hovering ? 0.03 : 0)) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

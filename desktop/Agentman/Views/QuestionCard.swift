@@ -1,134 +1,12 @@
 import SwiftUI
 
-/// The decision an agent is blocked on, answerable in place: a permission
-/// prompt, a multiple-choice question, a typed answer, or one of Claude
-/// Code's own dialogs.
-///
-/// A question the agent asked reads as Claude's own app shows one: the
-/// question as the heading, the choices under it, a row to write your own,
-/// and a ✕ to close it unanswered. A form of several questions names each
-/// one along the top, ticked once answered, with ‹ › to move between them.
-/// A permission prompt keeps its command first and its question under it.
-struct QuestionCard: View {
-    @Environment(AgentsStore.self) private var store
-    let session: Session
-    let question: Question
-    /// The question a move was asked for, until the form shows it.
-    @State private var moving: Int?
-    @State private var closing = false
-
-    /// The agent's own question, not a permission prompt: its words are the
-    /// heading.
-    private var asked: Bool {
-        question.isReview || (!question.isApproval && (question.detail ?? "").isEmpty && !question.prompt.isEmpty)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: asked ? 12 : 14) {
-            header
-            if asked {
-                Text(inlineMarkdown(question.prompt))
-                    .font(Fonts.heading(17, classic: Fonts.sans(17, .semibold)))
-                    .foregroundStyle(Palette.text)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            if let detail = question.detail, !detail.isEmpty {
-                if question.isReview, let answers = ReviewAnswers(detail: detail) {
-                    answers
-                } else {
-                    CodeBox(text: detail)
-                }
-            }
-            QuestionNotice(question: question)
-            if !asked, !question.prompt.isEmpty, !question.promptRepeatsDetail {
-                Text(inlineMarkdown(question.prompt))
-                    .font(TextStyle.body)
-                    .foregroundStyle(Palette.textSecondary)
-            }
-            QuestionChoices(question: question, typedPrompt: "Write your own answer") { reply in
-                await store.answer(session.id, question: question, reply: reply)
-            }
-            // A new question starts with nothing typed or ticked.
-            .id(question.id)
-            // The form is moving to another question: these are going.
-            .opacity(moving == nil && !closing ? 1 : 0.45)
-            .disabled(moving != nil || closing)
-        }
-        .modifier(DecisionPanel())
-        .onChange(of: question.id) {
-            moving = nil
-            closing = false
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 7) {
-            Circle().fill(Palette.needsYou).frame(width: 7, height: 7)
-            if question.isForm, question.namesSteps, let steps = question.steps {
-                // Every question's name, or, too many for the width, the one
-                // on screen.
-                ViewThatFits(in: .horizontal) {
-                    QuestionSteps(steps: steps, review: question.reviewStep == true, current: moving ?? question.step ?? 0, move: move)
-                    stepTitle(steps)
-                }
-            } else {
-                Text(question.title ?? "Needs your answer")
-                    .font(asked ? TextStyle.captionMedium : TextStyle.bodyMedium)
-                    .foregroundStyle(asked ? Palette.muted : Palette.text)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if question.isForm, let steps = question.steps {
-                StepPager(current: moving ?? question.step ?? 1, count: steps.count, last: question.lastStep, move: move)
-                    .disabled(moving != nil || closing)
-            }
-            if question.closable == true {
-                HeaderButton(systemImage: "xmark", help: "Close the question unanswered: \(session.name) waits for your message") {
-                    close()
-                }
-                .disabled(closing)
-            }
-        }
-    }
-
-    private func stepTitle(_ steps: [QuestionStep]) -> some View {
-        let step = moving ?? question.step ?? 0
-        let title = step >= 1 && step <= steps.count ? steps[step - 1].title : "Review"
-        return Text(title)
-            .font(TextStyle.captionMedium)
-            .foregroundStyle(Palette.muted)
-            .lineLimit(1)
-    }
-
-    private func move(to step: Int) {
-        guard moving == nil, step != question.step else { return }
-        moving = step
-        let shown = question.id
-        Task {
-            let moved = await store.moveQuestion(session.id, question: question, to: step)
-            // The next look at the agent shows where it went; if it never
-            // does, the choices come back rather than staying greyed.
-            try? await Task.sleep(for: .seconds(moved ? 4 : 0))
-            if question.id == shown { moving = nil }
-        }
-    }
-
-    private func close() {
-        closing = true
-        let shown = question.id
-        Task {
-            let closed = await store.closeQuestion(session.id, question: question)
-            try? await Task.sleep(for: .seconds(closed ? 4 : 0))
-            if question.id == shown { closing = false }
-        }
-    }
-}
+/// The pieces of a question shared by the ask card (AskCard) and
+/// Agentman's own cards: a form's steps and pager, a review's answers, the
+/// choices as buttons, and the box a command is shown in.
 
 /// A form's questions by name along the top of its card: the one on screen
 /// in full colour, a tick on each answered, and a click on one goes to it.
-private struct QuestionSteps: View {
+struct QuestionSteps: View {
     let steps: [QuestionStep]
     /// A review after the last question, with a tab of its own.
     let review: Bool
@@ -187,7 +65,7 @@ private struct StepTab: View {
 
 /// ‹ 2 of 3 ›: back and on through a form, one question at a time. Past the
 /// last question is the review of the answers.
-private struct StepPager: View {
+struct StepPager: View {
     let current: Int
     let count: Int
     /// The furthest it goes: the review, or the last question.
@@ -236,7 +114,7 @@ private struct HeaderButton: View {
 /// The answers a form's review lists ("● Which shape?" over "→ Square"), as
 /// rows to read rather than terminal text, with its warning when some are
 /// unanswered. Nil when the text is not in that shape.
-private struct ReviewAnswers: View {
+struct ReviewAnswers: View {
     let warning: String?
     let answers: [(question: String, answer: String)]
 

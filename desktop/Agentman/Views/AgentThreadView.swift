@@ -331,12 +331,6 @@ struct AgentThreadView: View {
                                 ForEach(Array((store.queued[session.id] ?? []).enumerated()), id: \.offset) { _, message in
                                     QueuedBubble(text: message.label, note: "Queued: it reaches the agent when its turn ends")
                                 }
-                                // The question is part of the conversation, so it
-                                // scrolls with it and is never squeezed to fit.
-                                if let question = session.question {
-                                    QuestionCard(session: session, question: question)
-                                        .id("question")
-                                }
                                 // Below the last message, so following the thread
                                 // keeps room above the composer.
                                 Color.clear.frame(height: 1).id("end")
@@ -441,6 +435,16 @@ struct AgentThreadView: View {
             }
 
             VStack(spacing: 0) {
+                if let question = session.question {
+                    // What the agent is blocked on takes the message box's
+                    // place, docked where the answer is typed, until it is
+                    // answered. A long command scrolls inside it. Above the
+                    // bar to take over an agent run in a terminal, too.
+                    AskCard(session: session, question: question)
+                        .id(question.id ?? question.prompt)
+                        .transition(.opacity)
+                        .padding(.bottom, Self.offersTakeOver(session) || Self.resumable(session) ? 10 : 0)
+                }
                 if Self.resumable(session) {
                     ResumeBar(session: session, resuming: resuming, stillRunning: store.stillRunning.contains(session.id)) {
                         resuming = true
@@ -452,7 +456,7 @@ struct AgentThreadView: View {
                 } else if Self.offersTakeOver(session) {
                     // Started in a terminal: taken over, it is messaged here.
                     TakeOverBar(session: session, moving: moving) { confirmTakeOver = true }
-                } else {
+                } else if session.question == nil {
                     ThreadComposerBar(
                         composer: composer,
                         session: session,
