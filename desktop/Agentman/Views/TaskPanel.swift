@@ -32,9 +32,39 @@ struct TaskPanel: View {
         }
     }
 
+    /// Filling the window, Review sits beside the file it's on.
+    private var sideBySide: Bool {
+        guard maximised, shown == .review, !work.changes.isEmpty else { return false }
+        switch route {
+        case nil, .diff?: return true
+        default: return false
+        }
+    }
+
+    /// The file whose changes show beside the review: the one picked, or
+    /// the first.
+    private var fileInView: String? {
+        let paths = work.changes.map(\.path)
+        if case .diff(let path)? = route, paths.contains(path) { return path }
+        return paths.first
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            if let route {
+            if sideBySide, let path = fileInView {
+                tabs
+                Rectangle().fill(AskInk.hairline).frame(height: 1)
+                HStack(spacing: 0) {
+                    review.frame(width: 420)
+                    Rectangle().fill(AskInk.hairline).frame(width: 1)
+                    VStack(spacing: 0) {
+                        routeHeader(.diff(path), back: false)
+                        Rectangle().fill(AskInk.hairline).frame(height: 1)
+                        diffBody(path, beside: true)
+                    }
+                    .background(Palette.surface)
+                }
+            } else if let route {
                 routeHeader(route)
                 Rectangle().fill(AskInk.hairline).frame(height: 1)
                 routeView(route)
@@ -81,7 +111,7 @@ struct TaskPanel: View {
         }
         .padding(.leading, 20)
         .padding(.trailing, 10)
-        .frame(height: 44)
+        .frame(height: 44, alignment: .bottom)
     }
 
     private func tabButton(_ title: String, _ tab: RightPanelTab, mark: Bool = false) -> some View {
@@ -114,7 +144,7 @@ struct TaskPanel: View {
                         CheckLine(check: check)
                     }
                     if !changes.isEmpty {
-                        ChangedFiles(changes: changes, hidden: work.hidden) { route = .diff($0) }
+                        ChangedFiles(changes: changes, hidden: work.hidden, selected: sideBySide ? fileInView : nil) { route = .diff($0) }
                             .padding(.top, 4)
                     }
                     if (session.artifacts ?? 0) > 0 {
@@ -270,9 +300,10 @@ struct TaskPanel: View {
 
     // MARK: - A file, a document
 
-    private func routeHeader(_ route: WorkspaceRoute) -> some View {
+    private func routeHeader(_ route: WorkspaceRoute, back: Bool = true) -> some View {
         let paths = work.changes.map(\.path)
         return HStack(spacing: 10) {
+            if back {
             Button { self.route = nil } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
@@ -286,6 +317,7 @@ struct TaskPanel: View {
             .buttonStyle(.plain)
             .keyboardShortcut("[", modifiers: .command)
             .help("Back to Review (⌘[)")
+            }
             switch route {
             case .diff(let path):
                 let change = work.changes.first { $0.path == path }
@@ -321,21 +353,27 @@ struct TaskPanel: View {
                 Spacer()
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, back ? 12 : 18)
         .padding(.trailing, 12)
         .frame(height: 44)
+    }
+
+    /// A file's changes, and the next file under them. Beside the review,
+    /// the last file has nowhere further to go.
+    private func diffBody(_ path: String, beside: Bool = false) -> some View {
+        let paths = work.changes.map(\.path)
+        let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
+        return VStack(spacing: 0) {
+            FoldedDiff(session: session, path: path).id(path)
+            Rectangle().fill(AskInk.hairline).frame(height: 1)
+            NextFileBar(next: next, count: paths.count, beside: beside) { self.route = next.map { .diff($0) } }
+        }
     }
 
     @ViewBuilder private func routeView(_ route: WorkspaceRoute) -> some View {
         switch route {
         case .diff(let path):
-            let paths = work.changes.map(\.path)
-            let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
-            VStack(spacing: 0) {
-                FoldedDiff(session: session, path: path).id(path)
-                Rectangle().fill(AskInk.hairline).frame(height: 1)
-                NextFileBar(next: next, count: paths.count) { self.route = next.map { .diff($0) } }
-            }
+            diffBody(path)
         case .file(let path):
             FileLoader(session: session, path: path)
         case .folder:
@@ -372,6 +410,8 @@ struct FoldedDiff: View {
 private struct NextFileBar: View {
     let next: String?
     let count: Int
+    /// Beside the review, which stays in view.
+    var beside = false
     let go: () -> Void
     @State private var hovering = false
 
@@ -383,7 +423,9 @@ private struct NextFileBar: View {
                     Text(next).font(Fonts.mono(12.5, .medium)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.head)
                 } else {
                     Text(count == 1 ? "The only file" : "The last of \(count) files").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
-                    Text("Back to Review").font(Fonts.sans(12.5, .medium)).foregroundStyle(Palette.text)
+                    if !beside {
+                        Text("Back to Review").font(Fonts.sans(12.5, .medium)).foregroundStyle(Palette.text)
+                    }
                 }
                 Spacer(minLength: 8)
                 if count > 1 {
@@ -397,6 +439,7 @@ private struct NextFileBar: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .disabled(beside && next == nil)
     }
 }
 
@@ -561,6 +604,8 @@ private struct CommitCardRow: View {
 private struct ChangedFiles: View {
     let changes: [WorkspaceChange]
     let hidden: Int
+    /// The file whose changes show beside the list.
+    var selected: String?
     let open: (String) -> Void
 
     var body: some View {
@@ -580,7 +625,7 @@ private struct ChangedFiles: View {
             VStack(spacing: 0) {
                 ForEach(Array(changes.enumerated()), id: \.element.id) { index, change in
                     if index > 0 { Rectangle().fill(AskInk.hairline).frame(height: 1) }
-                    FileChangeRow(change: change) { open(change.path) }
+                    FileChangeRow(change: change, selected: change.path == selected) { open(change.path) }
                 }
             }
             .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface) }
@@ -592,6 +637,7 @@ private struct ChangedFiles: View {
 
 private struct FileChangeRow: View {
     let change: WorkspaceChange
+    var selected = false
     let open: () -> Void
     @State private var hovering = false
 
@@ -616,12 +662,16 @@ private struct FileChangeRow: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background { Rectangle().fill(hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .background { Rectangle().fill(selected ? AskInk.chip : hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .overlay(alignment: .leading) {
+                if selected { Rectangle().fill(Palette.text).frame(width: 3) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(change.path)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

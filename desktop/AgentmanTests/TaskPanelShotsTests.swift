@@ -13,6 +13,7 @@ extension SiteShotsTests {
         defer {
             ThemeChoice.shared.theme = theme
             AgentThreadView.pictureRoute = nil
+            AgentThreadView.pictureMaximised = false
             for (key, value) in saved { if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
         }
         UserDefaults.standard.set(false, forKey: RightPanel.bottomTerminalKey)
@@ -61,6 +62,10 @@ extension SiteShotsTests {
         try shoot("task-panel-working", open: true, session: "d")
         AgentThreadView.pictureRoute = .diff("src/checkout/CheckoutSheet.tsx")
         try shoot("task-panel-file", open: true)
+        AgentThreadView.pictureMaximised = true
+        try shoot("task-panel-file-expanded", open: true)
         AgentThreadView.pictureRoute = nil
+        try shoot("task-panel-expanded", open: true)
+        AgentThreadView.pictureMaximised = false
     }
 }

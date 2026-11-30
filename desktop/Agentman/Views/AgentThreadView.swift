@@ -103,6 +103,8 @@ struct AgentThreadView: View {
     #if DEBUG
     /// For pictures: a file's changes open in the panel.
     nonisolated(unsafe) static var pictureRoute: WorkspaceRoute?
+    /// For pictures: the panel filling the window.
+    nonisolated(unsafe) static var pictureMaximised = false
     #endif
 
     /// What brings the task's branch and changes up to date.
@@ -227,6 +229,7 @@ struct AgentThreadView: View {
                 if open.hasPrefix("file:") { panelRoute = .file(String(open.dropFirst(5))); panelOpen = true }
                 #if DEBUG
                 if let route = Self.pictureRoute { panelRoute = route }
+                if Self.pictureMaximised { panelMaximised = true }
                 #endif
             }
             .onChange(of: panelOpen) { _, open in if !open { panelRoute = nil } }
