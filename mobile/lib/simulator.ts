@@ -15,6 +15,16 @@ export function simulatorRoute(): string | null {
 }
 
 /**
+ * A second route, `-AGENTMAN_THEN <route>`, opened over the first once it has
+ * loaded: a sheet over a screen, such as a run of steps over its task.
+ */
+export function simulatorThen(): string | null {
+  if (simulatorRoute() === null) return null;
+  const route = Settings.get("AGENTMAN_THEN");
+  return typeof route === "string" && route.startsWith("/") ? route : null;
+}
+
+/**
  * The appearance a simulator was started in with `-AGENTMAN_APPEARANCE
  * light|dark`, for screenshots of both themes; null otherwise. The app keeps
  * its own setting, so the simulator's appearance alone does not change it.
