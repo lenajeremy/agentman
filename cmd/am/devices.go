@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/daemon"
@@ -28,6 +29,12 @@ type deviceHooks struct {
 	// secure seals for this Mac: its key goes in a QR code, its group key
 	// is replaced when a device goes, and its key when every pairing does.
 	secure *daemon.Secure
+	// relayFixedBy names the flag or variable that chose the relay, when
+	// the Mac app can't change it; saveRelay keeps the one it chooses.
+	relayFixedBy string
+	saveRelay    func(string) error
+	// checkRelay asks a relay whether it answers; nil asks over HTTP.
+	checkRelay func(string) protocol.RelayInfo
 }
 
 func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices, relayURL string, hooks *deviceHooks) handler {
@@ -63,6 +70,17 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 			return removeDevice(req.DeviceID, client, devices, hooks)
 		case protocol.ReqResetPairings:
 			return resetPairings(client, devices, hooks)
+		case protocol.ReqRelay:
+			return relayInfo(relayURL, hooks.relayFixedBy)
+		case protocol.ReqCheckRelay:
+			info := check(ctx, hooks, req.RelayURL)
+			return protocol.Event{Type: protocol.EvtRelay, Relay: &info}
+		case protocol.ReqSetRelay:
+			if hooks.saveRelay == nil {
+				return protocol.Event{Type: protocol.EvtError, Error: "Switching the relay needs am serve to be this Mac's own."}
+			}
+			return setRelay(ctx, req, relayURL, hooks.relayFixedBy, func(url string) protocol.RelayInfo { return check(ctx, hooks, url) },
+				hooks.saveRelay, client, devices, hooks)
 		}
 		return next(ctx, from, req)
 	}
@@ -143,4 +161,12 @@ func resetPairings(client *daemon.Client, devices *daemon.Devices, hooks *device
 		client.SetToken(token)
 	}
 	return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
+}
+
+// check asks a relay whether it answers, as the hooks say to.
+func check(ctx context.Context, hooks *deviceHooks, url string) protocol.RelayInfo {
+	if hooks.checkRelay != nil {
+		return hooks.checkRelay(url)
+	}
+	return checkRelay(ctx, http.DefaultClient, url)
 }
