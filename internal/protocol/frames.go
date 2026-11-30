@@ -32,9 +32,10 @@ const (
 // Envelope wraps every frame on the wire.
 //
 // The relay routes on this and does not interpret Payload for daemon/app
-// traffic, but the bytes are not encrypted end to end: a relay operator can
-// inspect them. Keeping the body in one field leaves room for a future sealed
-// payload. Relay control frames necessarily remain relay-readable.
+// traffic. Between a Mac and a phone that have opened a session (see
+// package e2e) the body travels in Sealed instead, which the relay can
+// neither read nor change. Relay control frames necessarily remain
+// relay-readable.
 type Envelope struct {
 	V  int    `json:"v"`
 	ID string `json:"id"`
@@ -46,6 +47,8 @@ type Envelope struct {
 	ReplyTo string          `json:"replyTo,omitempty"`
 	To      Peer            `json:"to"`
 	Payload json.RawMessage `json:"payload"`
+	// Sealed is the body sealed end to end, in place of Payload.
+	Sealed *Sealed `json:"sealed,omitempty"`
 }
 
 /* ----------------------------- app → daemon ------------------------------ */
@@ -237,6 +240,8 @@ const (
 type Request struct {
 	Type      RequestType `json:"type"`
 	SessionID string      `json:"sessionId,omitempty"`
+	// E2E asks for a sealed session: ReqE2EOpen.
+	E2E *E2EOpen `json:"e2e,omitempty"`
 	// Before is a cursor from a previous page; empty means newest.
 	Before string `json:"before,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
@@ -403,10 +408,12 @@ const (
 type Event struct {
 	Type      EventType `json:"type"`
 	SessionID string    `json:"sessionId,omitempty"`
-	Sessions  []Session `json:"sessions,omitzero"` // empty travels as []; the app requires the array
-	Session   *Session  `json:"session,omitempty"`
-	Messages  []Message `json:"messages,omitempty"`
-	Page      *Page     `json:"page,omitempty"`
+	// E2E answers a ReqE2EOpen: EvtE2ESession.
+	E2E      *E2ESession `json:"e2e,omitempty"`
+	Sessions []Session   `json:"sessions,omitzero"` // empty travels as []; the app requires the array
+	Session  *Session    `json:"session,omitempty"`
+	Messages []Message   `json:"messages,omitempty"`
+	Page     *Page       `json:"page,omitempty"`
 
 	// Turn completion — the signal that rings the phone.
 	SessionName string `json:"sessionName,omitempty"`

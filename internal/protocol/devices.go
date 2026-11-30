@@ -59,4 +59,7 @@ type Device struct {
 	LastSeen  int64 `json:"lastSeen"`
 	// Connected is true while it is connected through the relay.
 	Connected bool `json:"connected,omitempty"`
+	// Encrypted is true once it has opened a sealed session with this Mac:
+	// what it and the Mac say to each other, the relay can't read.
+	Encrypted bool `json:"encrypted,omitempty"`
 }
