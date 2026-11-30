@@ -27,6 +27,7 @@ import { MotionPressable } from "../components/MotionPressable";
 import { useStyles, useTheme } from "../lib/appearance";
 import { pair, pairWithToken } from "../lib/client";
 import { CODE_SCREEN_RELAY, DEFAULT_RELAY, linkSealing } from "../lib/pairing";
+import { simulatorPairs } from "../lib/simulator";
 import { PRIVACY_POLICY_URL } from "../lib/privacy";
 import { SETUP_GUIDE_URL, SETUP_STEPS } from "../lib/setup-guide";
 import { useStore } from "../lib/store";
@@ -103,6 +104,7 @@ export default function Pair() {
     </View>
   );
   if (token) return <SettingsPage title="Pair device" intro="Choose a name to recognize this computer on your phone.">
+    <SimulatorPairs ready={store.ready} submit={submit} />
     {nameField}
     <MotionPressable style={styles.primaryButton} disabled={busy} onPress={submit} accessibilityRole="button">
       <Text style={styles.primaryButtonText}>{busy ? "Pairing…" : "Pair device"}</Text>
@@ -363,6 +365,17 @@ function ErrorBox({ message }: { message: string }) {
       <Text style={styles.error}>{message}</Text>
     </View>
   );
+}
+
+/** Pairs at once in a simulator started to (lib/simulator.ts). */
+function SimulatorPairs({ ready, submit }: { ready: boolean; submit(): Promise<void> }) {
+  const started = useRef(false);
+  useEffect(() => {
+    if (!ready || started.current || !simulatorPairs()) return;
+    started.current = true;
+    void submit();
+  }, [ready, submit]);
+  return null;
 }
 
 function firstParam(value: string | string[] | undefined): string {
