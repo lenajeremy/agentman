@@ -108,6 +108,16 @@ struct ReviewDiff: View {
         }
         .background(EditorInk.code)
         .task(id: "\(path)·\(reread)·\(store.marks[path].map { "\($0)" } ?? "")") { await load() }
+        // An agent changing the file again: read it again, so what's
+        // committed is what was shown.
+        .task(id: path) {
+            var seen = store.stamp(path)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                let now = store.stamp(path)
+                if now != seen { seen = now; reread += 1 }
+            }
+        }
         .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) { problem = nil }
         }
@@ -125,7 +135,8 @@ struct ReviewDiff: View {
         store.reviewChangeCount = found.count
         store.loadLooked()
         titles = Array(repeating: "", count: found.count)
-        guard !found.isEmpty, let written = await agents.changeTitles(path: path, diff: text) else { return }
+        guard !found.isEmpty, !PrivatePaths.isPrivate(path),
+              let written = await agents.changeTitles(path: path, diff: text) else { return }
         if diff == text { titles = written }
     }
 
@@ -177,10 +188,10 @@ struct ReviewDiff: View {
     private var footer: some View {
         let paths = store.marks.keys.sorted()
         let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
-        let looked = store.isLooked(path, diff: diff)
+        let looked = store.isLooked(path)
         return HStack(spacing: 10) {
             Button {
-                if let diff { store.setLooked(path, !looked, diff: diff) }
+                store.setLooked(path, !looked)
             } label: {
                 HStack(spacing: 8) {
                     LookedBox(on: looked)
@@ -293,11 +304,14 @@ private struct Inline: View {
                         .frame(width: 44, alignment: .trailing)
                         .foregroundStyle(ReviewInk.number(row.kind))
                     Text(ReviewInk.marker(row.kind)).frame(width: 22).foregroundStyle(ReviewInk.number(row.kind))
-                    Text(row.text.isEmpty ? " " : row.text).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(row.text.isEmpty ? " " : row.text)
+                        .foregroundStyle(Palette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 2)
                     Spacer(minLength: 0)
                 }
                 .font(Fonts.mono(12.5))
-                .frame(height: 21)
+                .frame(minHeight: 21)
                 .background(ReviewInk.ground(row.kind))
             }
         }
@@ -317,7 +331,8 @@ private struct SideBySide: View {
                     Rectangle().fill(EditorInk.line).frame(width: 1)
                     half(pair.1, number: pair.1?.newNumber)
                 }
-                .frame(height: 21)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 21)
             }
         }
     }
@@ -327,11 +342,11 @@ private struct SideBySide: View {
             Text(number.map(String.init) ?? "").frame(width: 40, alignment: .trailing)
                 .foregroundStyle(row.map { ReviewInk.number($0.kind) } ?? Palette.faint)
             Text(row.map { ReviewInk.marker($0.kind) } ?? "").frame(width: 18).foregroundStyle(row.map { ReviewInk.number($0.kind) } ?? Palette.faint)
-            Text(row?.text ?? " ").foregroundStyle(Palette.text).lineLimit(1)
+            Text(row?.text ?? " ").foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
             Spacer(minLength: 0)
         }
         .font(Fonts.mono(12.5))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(row.map { ReviewInk.ground($0.kind) } ?? EditorInk.side.opacity(0.5))
     }
 
@@ -462,5 +477,24 @@ struct ReviewSummary: View {
         .onChange(of: work.changes.isEmpty) { _, empty in
             if empty, work.loaded, work.outcome?.failed == false { editor.reviewPath = nil }
         }
+    }
+}
+
+/// The files whose contents never leave the Mac, as the daemon decides
+/// (internal/secrets.PrivatePart): keys, credential stores, .env files.
+enum PrivatePaths {
+    static func isPrivate(_ path: String) -> Bool {
+        path.split(separator: "/").contains { part(String($0)) }
+    }
+
+    static func part(_ part: String) -> Bool {
+        let lower = part.lowercased()
+        let named: Set<String> = [".git", ".hg", ".svn", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
+                                  ".npmrc", ".netrc", ".pypirc", ".pgpass", ".my.cnf", ".git-credentials", ".terraformrc",
+                                  ".htpasswd", "credentials", "credentials.json", ".agentman", "node_modules"]
+        if named.contains(lower) { return true }
+        return lower.hasPrefix(".env") || lower.hasPrefix("id_rsa") || lower.hasPrefix("id_ed25519")
+            || [".pem", ".key", ".p12", ".pfx", ".keystore"].contains { lower.hasSuffix($0) }
+            || lower.contains("secret") || lower.contains("credential")
     }
 }

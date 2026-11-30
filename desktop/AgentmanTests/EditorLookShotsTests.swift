@@ -59,7 +59,7 @@ extension SiteShotsTests {
                       }
                       if review {
                           editor.showTerminal = false
-                          editor.setLooked("src/checkout/ApplePayButton.tsx", true, diff: "")
+                          editor.setLooked("src/checkout/ApplePayButton.tsx", true)
                           editor.review("src/checkout/CheckoutSheet.tsx")
                           return
                       }

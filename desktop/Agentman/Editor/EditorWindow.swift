@@ -712,7 +712,7 @@ private struct ChangedFiles: View {
         } else {
             let who = EditorChanger.find(path: paths[0], root: store.root.path, sessions: agents.sessions,
                                          briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
-            let looked = paths.filter { store.isLooked($0, diff: nil) }.count
+            let looked = paths.filter { store.isLooked($0) }.count
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(who ?? "The agents") changed \(paths.count == 1 ? "1 file" : "\(paths.count) files"). Tick each one once you've looked.")
@@ -768,8 +768,8 @@ private struct ChangedFileRow: View {
         Button { store.review(path) } label: {
             HStack(spacing: 8) {
                 Button {
-                    Task { store.setLooked(path, !store.isLooked(path, diff: nil), diff: await store.diff(of: path)) }
-                } label: { LookedBox(on: store.isLooked(path, diff: nil)) }
+                    store.setLooked(path, !store.isLooked(path))
+                } label: { LookedBox(on: store.isLooked(path)) }
                 .buttonStyle(.plain)
                 .help("Looked at")
                 VStack(alignment: .leading, spacing: 1) {

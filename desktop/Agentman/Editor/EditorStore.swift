@@ -190,7 +190,7 @@ final class EditorStore {
     /// Starts reviewing a file, or the first changed one not looked at yet.
     func review(_ path: String? = nil) {
         let paths = marks.keys.sorted()
-        guard let path = path ?? paths.first(where: { looked[$0] == nil }) ?? paths.first else { return }
+        guard let path = path ?? paths.first(where: { !isLooked($0) }) ?? paths.first else { return }
         UserDefaults.standard.set("changes", forKey: "editorLeftTab")
         reviewPath = path
     }
@@ -201,14 +201,16 @@ final class EditorStore {
         reviewPath = nil
     }
 
-    func isLooked(_ path: String, diff: String?) -> Bool {
+    /// Whether the file was looked at as it is now: its size and time on
+    /// disk then, still. Changed again since, it's to look at again.
+    func isLooked(_ path: String) -> Bool {
         guard let seen = looked[path] else { return false }
-        return diff == nil || seen == Self.diffHash(diff ?? "")
+        return seen == stamp(path)
     }
 
-    func setLooked(_ path: String, _ on: Bool, diff: String) {
+    func setLooked(_ path: String, _ on: Bool) {
         if looked.isEmpty, let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
-        looked[path] = on ? Self.diffHash(diff) : nil
+        looked[path] = on ? stamp(path) : nil
         UserDefaults.standard.set(looked, forKey: lookedKey)
     }
 
@@ -216,7 +218,13 @@ final class EditorStore {
         if let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
     }
 
-    nonisolated static func diffHash(_ diff: String) -> String { String(diff.hashValue, radix: 36) }
+    /// The file's size and when it last changed; "gone" once deleted.
+    func stamp(_ path: String) -> String {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(path).path) else { return "gone" }
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        let time = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(size):\(Int64(time * 1000))"
+    }
 
     /// A file's changes since the last commit, as a unified diff: a new file
     /// whole, as added lines.
