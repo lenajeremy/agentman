@@ -14,46 +14,46 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // The Board takes the whole window; the sidebar is back the
-            // moment the user leaves it.
-            let sidebarGone = sidebarHidden || (store.showingBoard && !store.boardShowsSidebar)
+            // The sidebar, or folded, the rail; beside it the page, raised.
+            // (The Board used to take the whole window; it sits in the page
+            // like everything else now.)
             HStack(spacing: 0) {
-                if !sidebarGone {
+                if sidebarHidden {
+                    SidebarRail()
+                        .transition(.move(edge: .leading))
+                } else {
                     Sidebar()
                         .frame(width: Sidebar.clamp(sidebarWidth, window: geometry.size.width))
                         .overlay(alignment: .trailing) {
-                            PaneResizeHandle(width: $sidebarWidth, clamp: { Sidebar.clamp($0, window: geometry.size.width) }, reset: Sidebar.defaultWidth)
+                            PaneResizeHandle(width: $sidebarWidth, line: false, clamp: { Sidebar.clamp($0, window: geometry.size.width) },
+                                             reset: Sidebar.defaultWidth)
                         }
                         .transition(.move(edge: .leading))
                 }
                 Detail()
-                    // With the sidebar hidden, the headers make room for the
-                    // window's buttons and the one that brings it back.
-                    .environment(\.detailHeaderLeading, sidebarGone ? headerLeading + 34 : 0)
+                    .environment(\.detailHeaderLeading, 0)
+                    .modifier(MainPanel())
                     // Under the page's top bar while am serve can't be reached.
                     .overlay(alignment: .top) {
                         ConnectionBanner()
                             .padding(.top, 44)
                     }
                     .animation(.easeOut(duration: 0.2), value: store.status)
-                    .overlay(alignment: .topLeading) {
-                        if sidebarGone {
-                            ChromeButton(symbol: "sidebar.left", help: "Show the sidebar (⌃⌘S)") {
-                                sidebarHidden = false
-                                if store.showingBoard { store.boardShowsSidebar = true }
-                            }
-                                .padding(.leading, headerLeading)
-                                .padding(.top, 2)
-                        }
-                    }
             }
-            .animation(.easeOut(duration: 0.18), value: sidebarGone)
+            .animation(.easeOut(duration: 0.18), value: sidebarHidden)
             .confirmationDialog("End this session?", isPresented: Binding(get: { store.confirmEnd != nil }, set: { if !$0 { store.confirmEnd = nil } }),
                                 presenting: store.confirmEnd.flatMap { store.session($0) }) { session in
                 Button("End Session") { Task { store.actionError[session.id] = await store.end(session.id) } }
                 Button("Cancel", role: .cancel) {}
             } message: { session in
                 Text(AgentThreadView.endNote(session))
+            }
+        }
+        // What the open agent does while it is on screen is seen as it
+        // happens: no tick for it in the sidebar afterwards.
+        .onChange(of: openActivity) { _, _ in
+            if case .agent(let id) = store.selection, let session = store.session(id) {
+                SeenAgents.shared.mark(session)
             }
         }
         // A Settings page a notification asked for.
@@ -70,7 +70,7 @@ struct ContentView: View {
             }
         }
         .environment(\.windowHeaderLeading, headerLeading)
-        .background(Palette.paper)
+        .background(Palette.sidebar)
         .background(WindowReader { window in
             WindowChrome.configure(window)
             headerLeading = WindowChrome.leading(window)
@@ -136,6 +136,12 @@ struct ContentView: View {
         }
     }
 
+    /// The open agent's last activity, to see what it does as it does it.
+    private var openActivity: Int64? {
+        guard case .agent(let id) = store.selection else { return nil }
+        return store.session(id)?.lastActivityAt
+    }
+
     /// Files from Finder and the editor's links open an editor;
     /// agentman://settings opens Settings, at a tab with
     /// agentman://settings/keys; the rest are the store's to open.
@@ -180,6 +186,25 @@ private struct Detail: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.paper)
+    }
+}
+
+/// The page raised on the sidebar's ground: kept off the window's edges,
+/// rounded, and edged, in New with the warm ink edge and a hard shadow, in
+/// Classic with a hairline and a soft one.
+private struct MainPanel: ViewModifier {
+    static let radius: CGFloat = 12
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        content
+            .clipShape(shape)
+            .background(shape.hardShadowFill(Palette.paper, shadow: Palette.edge, depth: 3))
+            .overlay(shape.strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
+            .classicShadow(color: .black.opacity(0.07), radius: 3, y: 1)
+            .padding(.top, 8)
+            .padding(.trailing, 8)
+            .padding(.bottom, Look.site ? 11 : 8)
     }
 }
 

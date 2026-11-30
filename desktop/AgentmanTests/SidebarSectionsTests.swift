@@ -79,17 +79,60 @@ final class SidebarSectionsTests: XCTestCase {
         XCTAssertEqual(AgentmanCard.summary(decisions: 0, waiting: 0, unread: 0, working: 0, connected: false), "Not connected")
     }
 
-    // A search says when it found nothing, once it has finished looking.
-    func testASearchThatFindsNothingSaysSo() {
-        let none = SidebarSections()
-        XCTAssertTrue(Sidebar.foundNothing(query: "zebra", sections: none, hits: SidebarHits()))
-        XCTAssertFalse(Sidebar.foundNothing(query: "  ", sections: none, hits: SidebarHits()))
-        var looking = SidebarHits()
-        looking.searching = true
-        XCTAssertFalse(Sidebar.foundNothing(query: "zebra", sections: none, hits: looking), "still searching")
-        var some = SidebarSections()
-        some.active = [session("a", .idle, minutesAgo: 1)]
-        XCTAssertFalse(Sidebar.foundNothing(query: "a", sections: some, hits: SidebarHits()))
+    // Agents go under their project: a worktree under the repository it came
+    // from, joined with that repository's own checkout; projects by name,
+    // agents in the order they came (needs you, working, the rest).
+    func testAgentsGoUnderTheirProject() {
+        let home = NSHomeDirectory()
+        func at(_ id: String, _ cwd: String) -> Session {
+            Session(id: id, kind: "claude", name: id, cwd: cwd, state: .idle)
+        }
+        let sessions = [
+            at("w", Worktrees.root + "/storefront/apple-pay"),
+            at("s", home + "/code/storefront"),
+            at("a", home + "/code/api"),
+            at("x", home + "/code/storefront/web"),
+        ]
+        // The repository root of a folder: storefront's web is in storefront.
+        let root: (String) -> String = { $0.hasSuffix("/web") ? ($0 as NSString).deletingLastPathComponent : $0 }
+        let groups = ProjectGroups.make(sessions, root: root)
+        XCTAssertEqual(groups.map(\.name), ["api", "storefront"])
+        XCTAssertEqual(groups[1].sessions.map(\.id), ["w", "s", "x"])
+        // New tasks there start in the checkout, not in the agent's worktree.
+        XCTAssertEqual(groups[1].folder, home + "/code/storefront")
+        let shown = ProjectGroups.shown(groups: groups, closed: ["storefront"], earlier: nil)
+        XCTAssertEqual(shown.map(\.id), ["a"], "a folded project's agents are skipped")
+    }
+
+    // A tile's colour is the same on every launch, and no two projects
+    // shown share one while there are colours to go round.
+    func testEachProjectHasItsOwnColour() {
+        XCTAssertEqual(ProjectGroups.colourIndex(for: "storefront"), ProjectGroups.colourIndex(for: "storefront"))
+        let names = ["api", "docs", "ios", "storefront", "web", "relay", "site"]
+        let sessions = names.map { Session(id: $0, kind: "claude", name: $0, cwd: "/tmp/\($0)", state: .idle) }
+        let colours = ProjectGroups.make(sessions, root: { $0 }).map(\.colour)
+        XCTAssertEqual(Set(colours).count, names.count)
+        XCTAssertTrue(colours.allSatisfy { $0 < ProjectGroups.colourCount })
+    }
+
+    // A tick for an agent that finished something since it was last opened,
+    // until it is opened; none for one working, asking, or ended.
+    func testFinishedSinceLastSeenIsNews() {
+        let defaults = UserDefaults(suiteName: "seen-\(UUID().uuidString)")!
+        let seen = SeenAgents(defaults: defaults)
+        seen.since = 1_000
+        var done = Session(id: "d", kind: "claude", name: "d", cwd: "/tmp", state: .idle, lastActivityAt: 5_000)
+        XCTAssertTrue(seen.hasNews(done))
+        seen.mark(done)
+        XCTAssertFalse(seen.hasNews(done), "opened, it isn't news")
+        done.lastActivityAt = 6_000
+        XCTAssertTrue(seen.hasNews(done), "it did something since")
+        var busy = done
+        busy.state = .busy
+        XCTAssertFalse(seen.hasNews(busy))
+        let old = Session(id: "o", kind: "claude", name: "o", cwd: "/tmp", state: .idle, lastActivityAt: 500)
+        XCTAssertFalse(seen.hasNews(old), "finished before Agentman kept track")
+        XCTAssertEqual(SeenAgents(defaults: defaults).seen["d"], 5_000, "kept across launches")
     }
 
     // Pins keep the order they were pinned in, whatever the agents do.

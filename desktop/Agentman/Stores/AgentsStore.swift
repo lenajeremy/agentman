@@ -1236,6 +1236,13 @@ final class AgentsStore {
         if case .agent(let id) = selection {
             watch(id)
         }
+        // What was on screen has been seen: the agent left, and the one
+        // opened (the sidebar's tick goes).
+        for item in [old, selection] {
+            if case .agent(let id) = item, let session = session(id) {
+                SeenAgents.shared.mark(session)
+            }
+        }
     }
 
     /// Starts following an agent's conversation live, the first time any
