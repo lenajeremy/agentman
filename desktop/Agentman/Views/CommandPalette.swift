@@ -20,6 +20,9 @@ struct CommandPalette: View {
     @State private var searching: Task<Void, Never>?
     @State private var typedQuery = ""
 
+    /// What the box says before anything is typed.
+    static let placeholder = "Find a task or what was said, or start a new one"
+
     /// One thing the palette can do.
     struct Command {
         let item: PaletteItem
@@ -40,7 +43,7 @@ struct CommandPalette: View {
 
     var body: some View {
         PaletteView(
-            placeholder: "Find a task or what was said, or start a new one",
+            placeholder: Self.placeholder,
             results: results,
             choose: { item in
                 store.showPalette = false
