@@ -5,6 +5,12 @@ import SwiftUI
 struct ReplyQuote: Identifiable, Equatable {
     let id = UUID()
     let text: String
+    /// A short name on its chip in place of its words: lines of a file,
+    /// "CheckoutSheet.tsx:15–22".
+    var label: String? = nil
+    /// Sent as it is (fenced code, already said where it's from), not as a
+    /// quote.
+    var raw = false
 }
 
 /// How a quoted passage travels: as a Markdown quote ahead of the words,
@@ -16,6 +22,11 @@ nonisolated enum ReplyQuotes {
 
     static func message(_ quotes: [String], words: String) -> String {
         (quotes.map(block) + (words.isEmpty ? [] : [words])).joined(separator: "\n\n")
+    }
+
+    /// The same, with lines of a file going as they are.
+    static func message(quotes: [ReplyQuote], words: String) -> String {
+        (quotes.map { $0.raw ? $0.text : block($0.text) } + (words.isEmpty ? [] : [words])).joined(separator: "\n\n")
     }
 
     private static func block(_ quote: String) -> String {
@@ -299,7 +310,43 @@ struct QuoteStrip: View {
         }
     }
 
-    private func row(_ quote: ReplyQuote) -> some View {
+    @ViewBuilder private func row(_ quote: ReplyQuote) -> some View {
+        if let label = quote.label {
+            chip(quote, label: label)
+        } else {
+            passage(quote)
+        }
+    }
+
+    /// Lines of a file: their name and span on a small chip.
+    private func chip(_ quote: ReplyQuote, label: String) -> some View {
+        HStack(spacing: 6) {
+            Text(label)
+                .font(Fonts.mono(11.5))
+                .foregroundStyle(Palette.needsYouText)
+                .lineLimit(1)
+            Button {
+                withAnimation(.easeOut(duration: 0.12)) { quotes.removeAll { $0.id == quote.id } }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(Palette.needsYouText.opacity(0.8))
+                    .frame(width: 12, height: 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Remove")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(Palette.needsYouWash, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.needsYouEdge))
+        .fixedSize()
+        .help(quote.text)
+        .accessibilityLabel("About \(label)")
+    }
+
+    private func passage(_ quote: ReplyQuote) -> some View {
         HStack(alignment: .top, spacing: 8) {
             QuoteRule()
             Text(quote.text)

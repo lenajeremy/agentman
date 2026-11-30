@@ -10,31 +10,23 @@ struct SettingsView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // The pages, with the same quiet highlight as the main window's
-            // sidebar rather than the accent-coloured one a List draws.
-            VStack(spacing: Look.site ? 5 : 2) {
+            // A page in the main window, as the board draws it: its pages
+            // listed on the left under its name.
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings")
+                    .font(Fonts.heading(19, classic: Fonts.sans(19, .semibold)))
+                    .foregroundStyle(Palette.text)
+                    .padding(.leading, 10)
+                    .padding(.bottom, 12)
                 ForEach(SettingsPage.allCases) { item in
                     SettingsTab(page: item, selected: page == item.rawValue) { page = item.rawValue }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .frame(width: 200)
-            // In New, the main window's sidebar: cream, with the ink edge.
-            .background {
-                if Look.site {
-                    Palette.sidebar.ignoresSafeArea()
-                } else {
-                    SidebarMaterial().ignoresSafeArea()
-                }
-            }
-
-            if Look.site {
-                Rectangle().fill(Palette.edge).frame(width: Palette.edgeWidth).ignoresSafeArea()
-            } else {
-                Divider()
-            }
+            .padding(.top, 20)
+            .frame(width: 210)
+            Rectangle().fill(AskInk.hairline).frame(width: 1)
 
             VStack(spacing: 0) {
                 switch SettingsPage(rawValue: page) ?? .general {
@@ -61,12 +53,8 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.paper)
         }
-        // As large as it's made: long pages and lists get the room. No smaller
-        // than its pages need.
-        .frame(minWidth: 800, idealWidth: 880, maxWidth: .infinity, minHeight: 580, idealHeight: 680, maxHeight: .infinity)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .background(Palette.surface)
         .onAppear { draft = store.manager.settings }
         .onChange(of: store.manager.settings) { _, settings in
             if draft == nil { draft = settings }
@@ -98,27 +86,15 @@ private struct SettingsTab: View {
                     .foregroundStyle(selected ? Palette.text : Palette.muted)
                     .frame(width: 18)
                 Text(page.title)
-                    .font(TextStyle.body)
+                    .font(Fonts.sans(13.5, selected ? .medium : .regular))
                     .foregroundStyle(Palette.text)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background {
-                // In New, the open page is a card raised on the cream, as
-                // the open agent is in the main window.
-                if Look.site, selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .hardShadowFill(Palette.surface, shadow: Palette.edge, depth: 3)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
-                } else {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.primary.opacity(selected ? 0.10 : hovering ? 0.05 : 0))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(selected ? 0.10 : 0))
-                        )
-                }
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(selected ? AskInk.chip : hovering ? AskInk.chip.opacity(0.5) : .clear)
             }
             .contentShape(Rectangle())
         }
@@ -129,7 +105,7 @@ private struct SettingsTab: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, notifications, devices, permissions, personality, knowledge, keys, languages
+    case general, devices, notifications, permissions, personality, knowledge, keys, languages
 
     var id: String { rawValue }
 
@@ -137,7 +113,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .notifications: "Notifications"
-        case .devices: "Devices"
+        case .devices: "Your phone"
         case .permissions: "Permissions"
         case .personality: "Personality"
         case .knowledge: "Knowledge"
@@ -167,16 +143,15 @@ struct SettingsPageView<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                Text(title)
-                    .font(TextStyle.display)
-                    .foregroundStyle(Palette.text)
+            VStack(alignment: .leading, spacing: 30) {
                 content
             }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 560, alignment: .leading)
+            .padding(.horizontal, 40)
+            .padding(.vertical, 30)
+            .frame(maxWidth: .infinity)
         }
+        .accessibilityLabel(title)
     }
 }
 
@@ -187,22 +162,20 @@ struct SettingsSection<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             if let title {
                 Text(title)
-                    .eyebrow()
-                    .padding(.leading, 4)
+                    .font(Fonts.sans(15, .semibold))
+                    .foregroundStyle(Palette.text)
             }
             VStack(spacing: 0) {
                 content
             }
-            .edged(12, depth: 3)
             if let footer {
                 Text(footer)
-                    .font(TextStyle.caption)
+                    .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
             }
         }
     }
@@ -221,11 +194,11 @@ struct SettingsRow<Control: View>: View {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(TextStyle.body)
+                        .font(Fonts.sans(13.5, .medium))
                         .foregroundStyle(Palette.text)
                     if let detail {
                         Text(detail)
-                            .font(TextStyle.caption)
+                            .font(Fonts.sans(12))
                             .foregroundStyle(Palette.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -233,10 +206,9 @@ struct SettingsRow<Control: View>: View {
                 Spacer(minLength: 12)
                 control
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.vertical, 12)
             if divider {
-                Divider().padding(.leading, 18)
+                Rectangle().fill(AskInk.hairline).frame(height: 1)
             }
         }
     }
@@ -267,6 +239,7 @@ private struct GeneralPage: View {
     var body: some View {
         // Agentman's API keys are on the Keys page, with the agents' keys.
         AppearanceSection()
+        NewTaskSection()
         EditorSection()
 
         if let binding = Binding($draft) {
@@ -295,6 +268,7 @@ private struct GeneralPage: View {
             }
         }
         CommandLineSection()
+        WelcomeAgainSection()
         about
     }
 
@@ -398,33 +372,37 @@ private struct PermissionsPage: View {
             .disabled(!binding.wrappedValue.autoApprove)
             .opacity(binding.wrappedValue.autoApprove ? 1 : 0.5)
 
-            SettingsSection(title: "When an agent asks",
-                            footer: "Only when that is all it's asking, in folders on Handle, at most twice for one request, and never while you're looking at it. Agentman sends a fixed yes and lists it under Handled. Pushing, deploying and merging always come to you.") {
-                autopilotRow("Say yes to committing finished work", detail: "The agent is told not to push.", \.answersCommit)
-                autopilotRow("Say yes to installing on my phone or Mac", detail: "A finished build, on your own device.", \.answersInstall, divider: false)
-            }
+            // Autopilot's own switches, hidden with the Board it fed (its code
+            // stays, to bring back): HiddenFeatures.autopilot.
+            if HiddenFeatures.autopilot {
+                SettingsSection(title: "When an agent asks",
+                                footer: "Only when that is all it's asking, in folders on Handle, at most twice for one request, and never while you're looking at it. Agentman sends a fixed yes and lists it under Handled. Pushing, deploying and merging always come to you.") {
+                    autopilotRow("Say yes to committing finished work", detail: "The agent is told not to push.", \.answersCommit)
+                    autopilotRow("Say yes to installing on my phone or Mac", detail: "A finished build, on your own device.", \.answersInstall, divider: false)
+                }
 
-            SettingsSection(title: "When an agent finishes",
-                            footer: "Has your Agentman model compare the change with what was asked, up to \(Self.dailyReviews) reviews a day on your API key. In folders on Handle it runs their tests first, and only there can failures go back.") {
-                autopilotRow("Offer rules for what I keep approving", detail: "After three approvals of the same safe thing. Never for pushes, deletes, deploys or keys.", \.learnRules)
-                autopilotRow("Check its work", detail: "The card on the Board says whether it holds up.", \.verify)
-                autopilotRow("Send failing tests back to the agent", detail: "In folders on Handle, at most twice for one request, and never while you're looking at it.", \.sendBack, divider: false)
-                    .disabled(!(binding.wrappedValue.autopilot?.verify ?? false))
-                    .opacity(binding.wrappedValue.autopilot?.verify == true ? 1 : 0.5)
-            }
+                SettingsSection(title: "When an agent finishes",
+                                footer: "Has your Agentman model compare the change with what was asked, up to \(Self.dailyReviews) reviews a day on your API key. In folders on Handle it runs their tests first, and only there can failures go back.") {
+                    autopilotRow("Offer rules for what I keep approving", detail: "After three approvals of the same safe thing. Never for pushes, deletes, deploys or keys.", \.learnRules)
+                    autopilotRow("Check its work", detail: "The card on the Board says whether it holds up.", \.verify)
+                    autopilotRow("Send failing tests back to the agent", detail: "In folders on Handle, at most twice for one request, and never while you're looking at it.", \.sendBack, divider: false)
+                        .disabled(!(binding.wrappedValue.autopilot?.verify ?? false))
+                        .opacity(binding.wrappedValue.autopilot?.verify == true ? 1 : 0.5)
+                }
 
-            SettingsSection(title: "While agents work",
-                            footer: "Noticing is read from their transcripts, without using your API key. What happens next follows the folder's trust below.") {
-                autopilotRow("Notice stuck agents", detail: "The same thing failing, long silences, a full context or a usage limit.", \.unstick)
-                autopilotRow("Notice agents on the same files", detail: "Two changing one file, or one changing what another has read.", \.overlap)
-                autopilotRow("Suggest notes for what I keep telling agents", detail: "Once a day, on your API key. You approve each note.", \.learnNotes, divider: false)
-            }
+                SettingsSection(title: "While agents work",
+                                footer: "Noticing is read from their transcripts, without using your API key. What happens next follows the folder's trust below.") {
+                    autopilotRow("Notice stuck agents", detail: "The same thing failing, long silences, a full context or a usage limit.", \.unstick)
+                    autopilotRow("Notice agents on the same files", detail: "Two changing one file, or one changing what another has read.", \.overlap)
+                    autopilotRow("Suggest notes for what I keep telling agents", detail: "Once a day, on your API key. You approve each note.", \.learnNotes, divider: false)
+                }
 
-            SettingsSection(title: "Overnight",
-                            footer: "Only what you line up on the Board starts, a few at a time and one to a folder, and you get a report when the night ends.") {
-                autopilotRow("Run my queue overnight", detail: nil, \.overnight)
-                hourRow("Starts", key: \.nightStart, fallback: "23:00", divider: true)
-                hourRow("Ends", key: \.nightEnd, fallback: "07:00", divider: false)
+                SettingsSection(title: "Overnight",
+                                footer: "Only what you line up on the Board starts, a few at a time and one to a folder, and you get a report when the night ends.") {
+                    autopilotRow("Run my queue overnight", detail: nil, \.overnight)
+                    hourRow("Starts", key: \.nightStart, fallback: "23:00", divider: true)
+                    hourRow("Ends", key: \.nightEnd, fallback: "07:00", divider: false)
+                }
             }
 
             SettingsSection(title: "Trust by folder",
@@ -931,39 +909,24 @@ private struct SaveBar: View {
 
 /// Light, dark, or as the Mac is set; and the theme: today's, or the
 /// website's look while it is being refined.
+/// The look, as two small pictures of the window to pick from; light or
+/// dark under them.
 private struct AppearanceSection: View {
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some View {
         @Bindable var choice = ThemeChoice.shared
-        SettingsSection(title: "Appearance", footer: "New is the website's look, still being designed.") {
-            SettingsRow(title: "Look") {
-                if Look.site {
-                    Segments(options: ["system", "light", "dark"], selection: $appearance) { Self.lookTitle($0) }
-                } else {
-                    Picker("", selection: $appearance) {
-                        Text("Match the Mac").tag("system")
-                        Text("Light").tag("light")
-                        Text("Dark").tag("dark")
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Look").font(Fonts.sans(15, .semibold)).foregroundStyle(Palette.text)
+                Text("Change it any time. Nothing else changes.").font(Fonts.sans(12)).foregroundStyle(Palette.muted)
             }
-            SettingsRow(title: "Theme", divider: false) {
-                if Look.site {
-                    Segments(options: AppTheme.allCases, selection: $choice.theme) { $0.title }
-                } else {
-                    Picker("", selection: $choice.theme) {
-                        ForEach(AppTheme.allCases) { theme in
-                            Text(theme.title).tag(theme)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                }
+            HStack(spacing: 12) {
+                LookCard(theme: .site, detail: "warm, with bold edges", selected: choice.theme == .site) { choice.theme = .site }
+                LookCard(theme: .classic, detail: "quiet and grey", selected: choice.theme == .classic) { choice.theme = .classic }
+            }
+            SettingsRow(title: "Light or dark", divider: false) {
+                Segments(options: ["system", "light", "dark"], selection: $appearance) { Self.lookTitle($0) }
             }
         }
         .onChange(of: appearance) { _, now in Appearance.apply(now) }
@@ -974,6 +937,99 @@ private struct AppearanceSection: View {
         case "light": "Light"
         case "dark": "Dark"
         default: "Match the Mac"
+        }
+    }
+}
+
+/// One look, drawn small: its sidebar and its page.
+private struct LookCard: View {
+    let theme: AppTheme
+    let detail: String
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let site = theme == .site
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(site ? Color(light: 0xFCEFE4, dark: 0x2A2118) : Color(light: 0xF1F1F1, dark: 0x262626))
+                    VStack(alignment: .leading, spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(Palette.text.opacity(0.85)).frame(width: 30, height: 5)
+                        ForEach(0..<3, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 2).fill(Palette.text.opacity(0.12)).frame(width: 30, height: 4)
+                        }
+                    }
+                    .padding(8)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Palette.surface)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(site ? Color(light: 0x3A332E, dark: 0xE8DDD2) : Palette.line, lineWidth: site ? 1.2 : 1)
+                        }
+                        .padding(.leading, 46)
+                        .padding([.top, .trailing, .bottom], 6)
+                }
+                .frame(height: 76)
+                HStack(spacing: 7) {
+                    ZStack {
+                        Circle().strokeBorder(selected ? Palette.text : Palette.faint, lineWidth: 1.2)
+                        if selected {
+                            Circle().fill(Palette.text)
+                            Image(systemName: "checkmark").font(.system(size: 7, weight: .heavy)).foregroundStyle(Palette.surface)
+                        }
+                    }
+                    .frame(width: 14, height: 14)
+                    Text(theme.title).font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
+                    Text(detail).font(Fonts.sans(12)).foregroundStyle(Palette.muted).lineLimit(1)
+                }
+            }
+            .padding(8)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(selected ? Palette.text : AskInk.wellEdge, lineWidth: selected ? 1.6 : 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(theme.title) look, \(detail)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// How a new task starts: which agent, and where it works.
+private struct NewTaskSection: View {
+    @AppStorage("newAgentKind") private var kind = "claude"
+    @AppStorage("newTaskOnACopy") private var onACopy = false
+
+    var body: some View {
+        SettingsSection(title: "New tasks") {
+            SettingsRow(title: "Agent", detail: "Who starts a task unless you pick someone else.") {
+                Menu {
+                    ForEach(NewAgentView.kinds, id: \.self) { option in
+                        Button(AgentName.of(option)) { kind = option }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        AgentMark(kind: kind, size: 13)
+                        Text(AgentName.of(kind)).font(Fonts.sans(13)).foregroundStyle(Palette.text)
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.faint)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AskInk.wellEdge))
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+            }
+            SettingsRow(title: "Where agents work", detail: "On a copy keeps your files as they are until you commit.", divider: false) {
+                Segments(options: [true, false], selection: $onACopy) { $0 ? "On a copy" : "My folder" }
+            }
         }
     }
 }
@@ -1338,4 +1394,30 @@ private struct NotificationsPage: View {
         NotificationPolicy.setMuted(folder, on)
         muted = NotificationPolicy.mutedFolders()
     }
+}
+
+/// The first run's screens again, from the start: setting up runs only if
+/// something needs it.
+private struct WelcomeAgainSection: View {
+    @Environment(AgentsStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        SettingsSection(title: "Welcome") {
+            SettingsRow(title: "Show the welcome again",
+                        detail: "Walk through the first-run screens. Nothing that is already set up is set up again.", divider: false) {
+                Button("Show") {
+                    store.onboarding.begin(replaying: true)
+                    openWindow(id: "main")
+                }
+                .buttonStyle(.brandSecondary)
+            }
+        }
+    }
+}
+
+/// Parts of the app kept in its code but not shown: the Board and Autopilot,
+/// hidden in the redesign (2026-11-30) because nobody used them.
+enum HiddenFeatures {
+    static let autopilot = false
 }

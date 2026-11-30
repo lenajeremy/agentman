@@ -1,168 +1,149 @@
 import SwiftUI
 
-/// The agents in sections: any pinned on top, then those still working,
-/// then those that came back to you (asking something first). The archived
-/// fold away at the foot, above Agentman's card.
+/// The sidebar: New task and Today on top, then each project with the agents
+/// working in it, one mark beside each for how it stands: an orange dot when
+/// it needs you, the loader while it works, a tick when it finished
+/// something you haven't looked at yet. Pinned agents come first in their
+/// project, and the archived fold away at the foot under Earlier. Folded
+/// (⌃⌘S), the sidebar is the rail (SidebarRail): the same things as tiles.
 struct Sidebar: View {
     @Environment(\.windowHeaderLeading) private var headerLeading
     @Environment(AgentsStore.self) private var store
     @AppStorage(Sidebar.hiddenKey) private var hidden = false
-    @AppStorage("sidebarWorkingOpen") private var workingOpen = true
-    @AppStorage("sidebarArchivedOpen") private var archivedOpen = false
+    @AppStorage("sidebarArchivedOpen") private var earlierOpen = false
+    /// The project whose name is being edited in place.
+    @State private var renamingProject: String?
+    /// Projects whose earlier sessions are shown.
+    @State private var openEarlier: Set<String> = Sidebar.pictureEarlier
+
+    /// For pictures: projects shown with their earlier sessions open.
+    nonisolated(unsafe) static var pictureEarlier: Set<String> = []
+    @AppStorage(Sidebar.closedKey) private var closedProjects = ""
 
     // Its width as T3 Code's: dragged, kept, double-click for the default;
     // never so wide that the conversation is squeezed.
     static let widthKey = "sidebarWidth"
+    /// Folded into the rail.
     static let hiddenKey = "sidebarHidden"
-    static let defaultWidth: Double = 256
+    /// The projects folded shut, their keys a line each.
+    static let closedKey = "sidebarClosedProjects"
+    static let defaultWidth: Double = 264
     static let minWidth: Double = 208
 
     static func clamp(_ width: Double, window: CGFloat) -> CGFloat {
         CGFloat(min(max(width, minWidth), max(minWidth, Double(window) - 640)))
     }
 
+    private var closed: Set<String> {
+        Set(closedProjects.split(separator: "\n").map(String.init))
+    }
+
     var body: some View {
-        @Bindable var store = store
-        // No selection of the List's own: its highlight is the accent colour,
-        // loud beside everything else here. Rows draw a quieter one.
+        // The whole list, whatever was typed in search before: searching is
+        // ⌘K's now.
+        let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
+        // Pinned agents first in their project; the hidden left out (under
+        // Earlier). Names and pictures the user set show at once.
+        let prefs = ProjectPrefs.shared
+        let _ = prefs.revision
+        let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+            .filter { !prefs.hidden.contains($0.id) }
+        let closed = closed
         List {
-            if store.folderFilter != nil || store.stateFilter != nil {
-                ActiveFilters()
-                    .listRowSeparator(.hidden)
+            if !groups.isEmpty {
+                ProjectsHeading { startInAnotherProject() }
             }
-
-            let sections = store.sidebar
-            let found = store.sidebarHits
-            if !sections.pinned.isEmpty {
-                SectionHeading(title: "Pinned")
-                ForEach(sections.pinned) { row($0, match: found.bySession[$0.id]) }
-            }
-            // What waits on you, before what is busy: it never sinks below
-            // a long Working list.
-            if !sections.needsYou.isEmpty {
-                SectionHeading(title: "Needs you", count: sections.needsYou.count, tint: Palette.needsYouText)
-                ForEach(sections.needsYou) { row($0, match: found.bySession[$0.id]) }
-            }
-            if !sections.working.isEmpty {
-                SectionHeading(title: "Working", count: sections.working.count, open: $workingOpen)
-                if workingOpen {
-                    ForEach(sections.working) { row($0, match: found.bySession[$0.id]) }
-                }
-            }
-            if !sections.active.isEmpty, !(sections.pinned.isEmpty && sections.needsYou.isEmpty && sections.working.isEmpty) {
-                SectionRule()
-            }
-            ForEach(sections.active) { row($0, match: found.bySession[$0.id]) }
-
-            // Searching, the conversations whose messages have the words
-            // and whose names do not: running or long over.
-            if !found.others.isEmpty {
-                Section {
-                    ForEach(found.others) { hit in
-                        if let session = hit.session {
-                            AgentButton(session: session, match: hit)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
+            ForEach(groups) { group in
+                ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) { toggle(group.id) }
+                    .contextMenu {
+                        Button("New Task in \(group.name)") { store.newAgent(in: group.folder) }
+                        Divider()
+                        Button("Rename…") { renamingProject = group.id }
+                        Button("Choose Picture…") { prefs.choosePicture(for: group.id) }
+                        if prefs.icons[group.id] != nil {
+                            Button("Remove Picture") { prefs.removePicture(of: group.id) }
+                        }
+                        Divider()
+                        FolderMuteButton(folder: group.folder)
+                        Button("Hide Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
+                    }
+                if !closed.contains(group.id) {
+                    ForEach(group.sessions) { row($0) }
+                    // What ran here before: to read again, or resume.
+                    let earlier = store.earlierByProject[group.id] ?? []
+                    if !earlier.isEmpty {
+                        EarlierToggle(count: earlier.count, open: openEarlier.contains(group.id)) { toggleEarlier(group.id) }
+                        if openEarlier.contains(group.id) {
+                            ForEach(earlier.prefix(40)) { row($0) }
                         }
                     }
-                } header: {
-                    Text("In messages")
-                        .font(TextStyle.label)
-                        .foregroundStyle(Palette.faint)
-                        .textCase(nil)
-                        .padding(.leading, SidebarMetrics.header)
                 }
             }
-            if found.searching, found.others.isEmpty, sections.isEmpty {
-                Text(found.indexing ? "Reading your conversations…" : "Searching messages…")
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.faint)
-                    .padding(.leading, SidebarMetrics.header)
-                    .listRowSeparator(.hidden)
-            }
-
-            // In a folder, the sessions that ran there and ended: read them,
-            // or resume one.
-            if store.folderFilter != nil, !store.earlierHere.isEmpty {
-                Section {
-                    ForEach(store.earlierHere) { session in
-                        AgentButton(session: session)
+            let past = store.pastProjects(besides: Set(groups.map(\.id)))
+            if !sections.archived.isEmpty || !past.isEmpty {
+                SectionHeading(title: "Earlier", count: sections.archived.count + past.count, open: $earlierOpen)
+                if earlierOpen {
+                    ForEach(sections.archived.filter { !prefs.hidden.contains(ProjectGroups.project(of: $0.cwd).id) }) { row($0, showProject: true) }
+                    // Projects with no agent now, and the hidden, each with
+                    // what ran there.
+                    ForEach(past, id: \.id) { project in
+                        PastProjectRow(id: project.id, name: project.name, agents: project.agents,
+                                       open: openEarlier.contains(project.id), hidden: prefs.hidden.contains(project.id)) {
+                            toggleEarlier(project.id)
+                            if openEarlier.contains(project.id) {
+                                Task { await store.loadEarlier(project: project.id, folders: project.folders) }
+                            }
+                        }
+                        if openEarlier.contains(project.id) {
+                            let earlier = store.earlierByProject[project.id] ?? []
+                            ForEach(earlier.prefix(40)) { row($0) }
+                        }
                     }
-                } header: {
-                    Text("Earlier here")
-                        .font(TextStyle.label)
-                        .foregroundStyle(Palette.faint)
-                        .textCase(nil)
-                        .padding(.leading, SidebarMetrics.header)
                 }
             }
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 18)
-        .onMoveCommand(perform: move)
+        // Each project's earlier sessions, read again as its agents change;
+        // and the folders agents have worked in, for the projects past.
+        .task(id: groups.map { "\($0.id):\($0.sessions.count)" }.joined(separator: ",")) {
+            await store.loadFolders()
+            for group in groups {
+                // Every folder it has worked in: its copies from before too.
+                let known = store.folders.map(\.path).filter { ProjectGroups.project(of: $0).id == group.id }
+                await store.loadEarlier(project: group.id, folders: [group.folder] + group.sessions.map(\.cwd) + known)
+            }
+        }
+        .onMoveCommand { move($0, sections: sections, groups: groups, closed: closed) }
         .scrollContentBackground(.hidden)
         .background(Palette.sidebar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    AgentmanBadge(size: 20)
-                    // The name, where it fits whole; at the narrowest the
-                    // mark alone, rather than "Ag…".
-                    ViewThatFits(in: .horizontal) {
-                        Text("Agentman").font(Look.site ? Fonts.display(16) : Fonts.heading(14)).fixedSize()
-                        Color.clear.frame(width: 0, height: 0)
-                    }
+            VStack(spacing: 8) {
+                HStack(spacing: 2) {
                     Spacer(minLength: 0)
-                    ChromeButton(symbol: "sidebar.left", help: "Hide the sidebar (⌃⌘S)") { hidden = true }
+                    ChromeButton(symbol: "magnifyingglass", help: "Search agents and messages (⌘K)") { store.showPalette = true }
+                    ChromeButton(symbol: "sidebar.left", help: "Fold the sidebar (⌃⌘S)") { hidden = true }
                 }
                 .padding(.leading, headerLeading)
-                .padding(.trailing, 14)
+                .padding(.trailing, 10)
                 .frame(height: 32)
-                HStack(spacing: 9) {
-                    HStack(spacing: 9) {
-                        Image(systemName: "magnifyingglass")
-                        TextField("Search", text: $store.search)
-                            .textFieldStyle(.plain)
-                            .accessibilityLabel("Search agents and messages")
-                            .onExitCommand { store.search = "" }
-                    }
-                    // In New, a field of its own: edged, a little raised.
-                    .look {
-                        $0.padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .edged(8, fill: Palette.surface, depth: 2)
-                    } classic: { $0 }
-                    FilterMenu()
-                        .labelStyle(.iconOnly)
-                        .fixedSize()
-                    Button { store.newAgent(in: store.folderFilter) } label: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                    .help(store.folderFilter.map { "New agent in \(Worktrees.label($0))" } ?? "New agent (⌘N)")
-                    .accessibilityLabel("New agent")
-                }
-                .font(TextStyle.caption)
-                .foregroundStyle(Palette.muted)
-                .buttonStyle(.plain)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                NewTaskButton()
+                    .padding(.horizontal, SidebarMetrics.margin)
+                TodayRow()
+                    .padding(.horizontal, SidebarMetrics.margin)
             }
+            .padding(.bottom, 6)
             .background(Palette.sidebar)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                shelves
-                AgentmanCard()
+                GettingStarted()
                 ConnectionFooter()
             }
-            .background(Palette.sidebar)
         }
         .task { await store.loadFolders() }
-        // What the conversations said, a moment after typing stops: the
-        // daemon answers in milliseconds, so this only spares it a query
-        // per key.
-        .task(id: store.search) { await store.refreshMessageHits() }
-        // The branch under each agent's title, kept current as agents switch.
+        // The branch each agent is on, kept current as agents switch: the
+        // thread's header and the workspace read it.
         .task {
             while !Task.isCancelled {
                 await store.readBranches()
@@ -180,78 +161,46 @@ struct Sidebar: View {
                     } description: {
                         Text("Start one here, or with am claude or am codex in a terminal.")
                     } actions: {
-                        SmallButton(title: "New Agent", symbol: "square.and.pencil", primary: true) { store.selection = .newAgent }
+                        SmallButton(title: "New Task", symbol: "plus", primary: true) { store.selection = .newAgent }
                     }
                     .padding(.top, 120)
                 }
-            } else if Self.foundNothing(query: store.search, sections: store.sidebar, hits: store.sidebarHits) {
-                // A search with nothing to show says so, instead of a blank list.
-                ContentUnavailableView {
-                    Label("Nothing found", systemImage: "magnifyingglass")
-                } description: {
-                    Text(store.folderFilter != nil || store.stateFilter != nil
-                         ? "No agent matches \u{201C}\(store.search.trimmingCharacters(in: .whitespaces))\u{201D} with these filters."
-                         : "No agent or message matches \u{201C}\(store.search.trimmingCharacters(in: .whitespaces))\u{201D}.")
-                }
-                .padding(.top, 60)
-            } else if let folder = store.folderFilter, store.stateFilter == nil,
-                      store.search.trimmingCharacters(in: .whitespaces).isEmpty,
-                      store.sidebar.isEmpty, store.earlierHere.isEmpty {
-                // A folder chosen before any agent has worked in it.
-                ContentUnavailableView {
-                    Label("No agents here yet", systemImage: "folder")
-                } description: {
-                    Text("Start one to work in \(Worktrees.label(folder)).")
-                } actions: {
-                    SmallButton(title: "New Agent Here", symbol: "square.and.pencil", primary: true) { store.newAgent(in: folder) }
-                }
-                .padding(.top, 60)
             }
         }
     }
 
-    /// A search that found no agent and no message, and isn't still looking.
-    nonisolated static func foundNothing(query: String, sections: SidebarSections, hits: SidebarHits) -> Bool {
-        !query.trimmingCharacters(in: .whitespaces).isEmpty && sections.isEmpty && hits.others.isEmpty
-            && !hits.searching && !hits.indexing
-    }
-
-    /// The archived, at the foot of the list under a heading that folds
-    /// them away; open, as many as fit in a part of the sidebar, scrolling
-    /// past that.
-    @ViewBuilder private var shelves: some View {
-        let archived = store.sidebar.archived
-        if !archived.isEmpty {
-            VStack(spacing: 0) {
-                SectionHeading(title: "Archived", count: archived.count, open: $archivedOpen)
-                    .padding(.horizontal, SidebarMetrics.margin + SidebarMetrics.list)
-                if archivedOpen { shelf(archived) }
-            }
-            .padding(.top, 4)
+    private func toggleEarlier(_ project: String) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            if openEarlier.contains(project) { openEarlier.remove(project) } else { openEarlier.insert(project) }
         }
     }
 
-    private func shelf(_ sessions: [Session]) -> some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(sessions) { session in
-                    row(session, inList: false)
-                        .padding(.vertical, 2)
-                }
-            }
+    private func toggle(_ project: String) {
+        var shut = closed
+        if shut.contains(project) { shut.remove(project) } else { shut.insert(project) }
+        withAnimation(.easeOut(duration: 0.15)) {
+            closedProjects = shut.sorted().joined(separator: "\n")
         }
-        .scrollIndicators(.never)
-        // Rows of two lines; three and a half show before it scrolls.
-        .frame(maxHeight: min(CGFloat(sessions.count) * 54, 190))
     }
 
-    private func row(_ session: Session, inList: Bool = true, match: SearchHit? = nil) -> some View {
-        AgentButton(session: session, inList: inList, match: match)
+    /// A task in a folder not listed yet: pick it, then say what to do.
+    private func startInAnotherProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Start a Task Here"
+        panel.message = "Pick the project folder for a new task."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        store.newAgent(in: url.path)
+    }
+
+    private func row(_ session: Session, showProject: Bool = false) -> some View {
+        TaskRow(session: session, showProject: showProject)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
+            .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
             .contextMenu {
                 Button("Rename…") { store.renaming = session.id }
-                Button("Show Project") { store.folderFilter = session.cwd }
                 if let own = session.originalName {
                     Button("Use the agent's own name, “\(own)”") {
                         Task { await store.rename(session.id, to: "") }
@@ -284,11 +233,10 @@ struct Sidebar: View {
             }
     }
 
-    /// Up and down step through the agents, as they would a List's own
-    /// selection; up from the first opens Agentman.
-    private func move(_ direction: MoveCommandDirection) {
-        let ids = store.sidebar.shown(working: workingOpen, archived: archivedOpen).map(\.id)
-            + (store.folderFilter == nil ? [] : store.earlierHere.map(\.id))
+    /// Up and down step through the agents as listed; up from the first
+    /// opens Today.
+    private func move(_ direction: MoveCommandDirection, sections: SidebarSections, groups: [ProjectGroup], closed: Set<String>) {
+        let ids = ProjectGroups.shown(groups: groups, closed: closed, earlier: earlierOpen ? sections.archived : nil).map(\.id)
         guard !ids.isEmpty, direction == .up || direction == .down else { return }
         guard case .agent(let current) = store.selection, let at = ids.firstIndex(of: current) else {
             if direction == .down { store.selection = .agent(ids[0]) }
@@ -302,42 +250,424 @@ struct Sidebar: View {
     }
 }
 
-/// An agent in the list, opening its thread when clicked.
-private struct AgentButton: View {
+/// The one way to start work: the window's darkest button, so it is never
+/// hard to find. ⌘N does the same.
+private struct NewTaskButton: View {
     @Environment(AgentsStore.self) private var store
-    let session: Session
-    /// In the list, which draws a row's highlight; or at the sidebar's foot,
-    /// which doesn't.
-    var inList = true
-    /// What a search found in its conversation, which a click opens at.
-    var match: SearchHit?
-    @AppStorage(AgentColors.settingKey) private var colorBy: AgentColorBy = .none
     @State private var hovering = false
 
     var body: some View {
-        // Archived, its colour goes grey with the rest of it.
-        let tint = AgentColors.color(for: session, by: colorBy).map { store.isArchived(session) ? Palette.faint : $0 }
-        AgentRow(session: session, match: match, query: store.messageHits?.query ?? "")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, inList ? 0 : SidebarMetrics.margin + SidebarMetrics.list)
+        Button { store.newAgent(in: nil) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("New task")
+                    .font(Fonts.sans(13.5, .medium))
+                Spacer(minLength: 4)
+                Text("⌘N")
+                    .font(Fonts.sans(11.5))
+                    .foregroundStyle(SidebarInk.faint)
+            }
+            .foregroundStyle(SidebarInk.text)
+            .padding(.horizontal, 11)
+            .frame(height: 32)
+            .background(SidebarInk.fill.opacity(hovering ? 0.88 : 1), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Start a new task (⌘N)")
+        .accessibilityLabel("New task")
+    }
+}
+
+/// The New task button's colours: ink with white on it, turned round in
+/// the dark.
+enum SidebarInk {
+    static let fill = Color(light: 0x161210, dark: 0xF2ECE6)
+    static let text = Color(light: 0xFFFFFF, dark: 0x161210)
+    static let faint = Color(light: 0x8F8F8F, dark: 0x7A746E)
+}
+
+/// Today: what needs you, and Agentman's say on the rest. Its count is what
+/// waits on you: agents asking, and Agentman's own decisions.
+private struct TodayRow: View {
+    @Environment(AgentsStore.self) private var store
+    @State private var hovering = false
+
+    var body: some View {
+        Button { store.selection = .manager } label: {
+            HStack(spacing: 10) {
+                AgentmanBadge(size: 18)
+                Text("Today")
+                    .font(Fonts.sans(13.5, .medium))
+                    .foregroundStyle(Palette.text)
+                Spacer(minLength: 4)
+                if waiting > 0 {
+                    Text(String(waiting))
+                        .font(Fonts.sans(11, .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(Palette.needsYou, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background { SidebarHighlight(selected: selected, hovering: hovering, radius: 9) }
             .contentShape(Rectangle())
-            .onTapGesture { open() }
-            .onHover { hovering = $0 }
-            .background { if !inList { RowHighlight(selected: selected, hovering: hovering, tint: tint) } }
-            .listRowBackground(RowHighlight(selected: selected, hovering: hovering, tint: tint))
-            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { open() }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Today: what needs you (⌥⌘0)")
+        .accessibilityLabel(waiting > 0 ? "Today, \(waiting) need you" : "Today")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func open() {
-        if let match, let query = store.messageHits?.query {
-            store.open(match, query: query)
+    private var selected: Bool { store.selection == .manager || store.selection == nil }
+    /// The agents asking, as Today lists them.
+    private var waiting: Int { store.today.needsYou.count }
+}
+
+/// The open row's card, and the pointer's fainter one, for what sits outside
+/// the list: Today, a project's tile in the rail.
+struct SidebarHighlight: View {
+    var selected: Bool
+    var hovering: Bool
+    var radius: CGFloat = 8
+
+    var body: some View {
+        if Look.site, selected {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .hardShadowFill(Palette.surface, shadow: Palette.edge, depth: 2)
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
         } else {
-            store.selection = .agent(session.id)
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(Color.primary.opacity(selected ? 0.08 : hovering ? 0.05 : 0))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(selected ? 0.08 : 0)))
+        }
+    }
+}
+
+/// "Projects", and the + that starts a task in a folder not listed yet.
+private struct ProjectsHeading: View {
+    let add: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Projects")
+                .font(Fonts.sans(12.5, .medium))
+                .foregroundStyle(Palette.muted)
+            Spacer(minLength: 4)
+            Button(action: add) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Start a task in another project")
+            .accessibilityLabel("Start a task in another project")
+        }
+        .padding(.horizontal, SidebarMetrics.inset)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+    }
+}
+
+/// A project's name over its agents, with its tile. Clicking folds it; shut,
+/// it says how many agents it holds and whether one needs you.
+private struct ProjectHeader: View {
+    let group: ProjectGroup
+    let open: Bool
+    @Binding var renaming: String?
+    let toggle: () -> Void
+    @State private var hovering = false
+    @State private var name = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ProjectTile(group: group, size: 18)
+            if renaming == group.id {
+                // Return keeps it; Escape, or leaving it, doesn't; empty
+                // gives back the folder's name.
+                TextField("Name", text: $name)
+                    .textFieldStyle(.plain)
+                    .font(Fonts.sans(13.5, .semibold))
+                    .focused($editing)
+                    .onSubmit {
+                        ProjectPrefs.shared.rename(group.id, to: name)
+                        renaming = nil
+                    }
+                    .onExitCommand { renaming = nil }
+                    .onAppear {
+                        name = group.name
+                        DispatchQueue.main.async { editing = true }
+                    }
+                    .onChange(of: editing) { _, now in if !now, renaming == group.id { renaming = nil } }
+            } else {
+                Text(group.name)
+                    .font(Fonts.sans(13.5, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if !open {
+                if group.sessions.contains(where: { AgentsStore.filterState($0) == .waitingInput }) {
+                    Circle().fill(Palette.needsYou).frame(width: 7, height: 7)
+                }
+                Text(String(group.sessions.count))
+                    .font(TextStyle.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.faint)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Palette.faint)
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .opacity(hovering || !open ? 1 : 0)
+        }
+        .padding(.horizontal, SidebarMetrics.inset)
+        .frame(height: 30)
+        .padding(.top, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .onHover { hovering = $0 }
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits([.isHeader, .isButton])
+        .accessibilityValue(open ? "Open" : "Closed")
+    }
+}
+
+/// A project's tile: its folder's logo when it has one, else its first
+/// letter on a colour of its own, the same each time.
+struct ProjectTile: View {
+    let group: ProjectGroup
+    var size: CGFloat = 18
+
+    /// As many as ProjectGroups.colourCount.
+    private static let colours: [Color] = [
+        Color(light: 0xFF6A2B, dark: 0xFF7D45), Color(light: 0x3268F5, dark: 0x5B86FF),
+        Color(light: 0x12A66A, dark: 0x2BC784), Color(light: 0x7C5CFF, dark: 0x9A80FF),
+        Color(light: 0xE0457B, dark: 0xF06A96), Color(light: 0x0E9AA7, dark: 0x2CB9C5),
+        Color(light: 0xC98A0B, dark: 0xE0A52E),
+    ]
+
+    var body: some View {
+        if let image = ProjectPrefs.shared.picture(for: group.id) ?? logo {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            Text(String(group.name.prefix(1)).lowercased())
+                .font(Fonts.sans(size * 0.6, .bold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(Self.colours[group.colour % Self.colours.count], in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+                .accessibilityHidden(true)
         }
     }
 
+    private var logo: NSImage? {
+        for session in group.sessions {
+            if let image = FolderLogos.image(cwd: session.cwd, icon: session.folderIcon) { return image }
+        }
+        return nil
+    }
+
+}
+
+/// Under a project's agents: its sessions from before, folded.
+private struct EarlierToggle: View {
+    let count: Int
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Text("Earlier").font(Fonts.sans(12.5))
+                Text(String(count)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .foregroundStyle(Palette.faint)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(hovering ? Palette.textSecondary : Palette.muted)
+            .padding(.leading, TaskRow.indent + 18)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(open ? "Hide the sessions from before" : "Sessions from before, to read again or resume")
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+}
+
+/// A project with no agent now, under Earlier: its tile, its name, how many
+/// agents ran there; opened, what they did.
+private struct PastProjectRow: View {
+    let id: String
+    let name: String
+    let agents: Int
+    let open: Bool
+    var hidden = false
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 9) {
+                ProjectTile(group: ProjectGroup(id: id, name: name, folder: "", sessions: [], colour: ProjectGroups.colourIndex(for: id)), size: 18)
+                    .opacity(0.7)
+                Text(name)
+                    .font(Fonts.sans(13.5, .semibold))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                if hidden {
+                    Text("hidden").font(Fonts.sans(11)).foregroundStyle(Palette.faint)
+                }
+                Spacer(minLength: 4)
+                Text(String(agents)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .foregroundStyle(Palette.faint)
+            }
+            .padding(.horizontal, SidebarMetrics.inset)
+            .frame(height: 30)
+            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Palette.text.opacity(0.04) : .clear) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            if hidden {
+                Button("Show Project") { withAnimation(.easeOut(duration: 0.15)) { ProjectPrefs.shared.setHidden(id, false) } }
+            }
+            Button("Choose Picture…") { ProjectPrefs.shared.choosePicture(for: id) }
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: SidebarMetrics.margin, bottom: 0, trailing: SidebarMetrics.margin))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+}
+
+/// One agent under its project: its logo, its name, and its mark. Earlier
+/// ones, out of their project, name it on the right.
+private struct TaskRow: View {
+    @Environment(AgentsStore.self) private var store
+    let session: Session
+    var showProject = false
+    @AppStorage(AgentColors.settingKey) private var colorBy: AgentColorBy = .none
+    @State private var hovering = false
+
+    /// Under the project's name: past its tile and the gap.
+    static let indent: CGFloat = SidebarMetrics.inset + 27
+
+    var body: some View {
+        // Archived, its colour goes grey with the rest of it.
+        let archived = store.isArchived(session)
+        let tint = AgentColors.color(for: session, by: colorBy).map { archived ? Palette.faint : $0 }
+        HStack(spacing: 8) {
+            AgentMark(kind: session.kind, size: 13, muted: archived)
+            if store.renaming == session.id {
+                RenameField(session: session)
+            } else {
+                Text(session.name)
+                    .font(Fonts.sans(13.5, selected ? .medium : .regular))
+                    .foregroundStyle(session.state == .ended || archived ? Palette.muted : Palette.text)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if store.isPinned(session.id) {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8.5))
+                    .foregroundStyle(Palette.faint)
+                    .rotationEffect(.degrees(45))
+                    .accessibilityLabel("Pinned")
+            }
+            if showProject {
+                Text(ProjectGroups.project(of: session.cwd).name)
+                    .font(TextStyle.caption)
+                    .foregroundStyle(Palette.faint)
+                    .lineLimit(1)
+            }
+            TaskMark(session: session)
+        }
+        .padding(.leading, showProject ? SidebarMetrics.inset + 2 : Self.indent)
+        .padding(.trailing, SidebarMetrics.inset + 2)
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .onTapGesture { store.selection = .agent(session.id) }
+        .onHover { hovering = $0 }
+        // The box starts where the task does, just before its mark, not at
+        // the sidebar's edge under its project's tile.
+        .listRowBackground(RowHighlight(selected: selected, hovering: hovering, tint: tint,
+                                        leading: showProject ? RowHighlight.edge : RowHighlight.edge + Self.indent - 8))
+        .help(help)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { store.selection = .agent(session.id) }
+    }
+
     private var selected: Bool { store.selection == .agent(session.id) }
+
+    /// What the mark means, and what it asks while it needs you.
+    private var help: String {
+        if AgentsStore.filterState(session) == .waitingInput {
+            return session.question?.title ?? session.question?.prompt ?? "Waiting for your answer"
+        }
+        if let limit = session.limit, session.state != .busy { return limit.label }
+        if session.state == .busy { return "\(session.name): working" }
+        if session.originalName != nil { return "Renamed from “\(session.originalName ?? "")”" }
+        return session.name
+    }
+}
+
+/// How an agent stands, in the fewest pixels: an orange dot when it needs
+/// you, the loader while it works, a struck red ring while it is out of
+/// usage, a green tick when it finished something you haven't seen, and
+/// nothing when there is nothing to say.
+struct TaskMark: View {
+    let session: Session
+
+    var body: some View {
+        Group {
+            if AgentsStore.filterState(session) == .waitingInput {
+                Circle().fill(Palette.needsYou).frame(width: 7, height: 7)
+                    .accessibilityLabel("Needs you")
+            } else if session.state == .busy {
+                Loader(size: 10)
+                    .accessibilityLabel("Working")
+            } else if session.limit != nil {
+                StateDot(state: .outOfUsage)
+            } else if SeenAgents.shared.hasNews(session) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Palette.ok)
+                    .accessibilityLabel("Finished")
+            }
+        }
+        .frame(width: 12, height: 12)
+    }
 }
 
 /// Behind a row: grey with a hairline edge while it is open, fainter under
@@ -348,6 +678,11 @@ private struct RowHighlight: View {
     var selected: Bool
     var hovering: Bool
     var tint: Color?
+    /// Where the box starts, from the sidebar's edge.
+    var leading: CGFloat = RowHighlight.edge
+
+    /// The list's own margin: a row's box goes no nearer the sides.
+    static let edge: CGFloat = 10
 
     var body: some View {
         highlight
@@ -372,7 +707,8 @@ private struct RowHighlight: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth)
                 )
-                .padding(.horizontal, 10)
+                .padding(.leading, leading)
+                .padding(.trailing, Self.edge)
                 .padding(.top, 1)
                 .padding(.bottom, 4)
         } else {
@@ -382,7 +718,8 @@ private struct RowHighlight: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(Color.primary.opacity(selected ? 0.10 : 0))
                 )
-                .padding(.horizontal, 10)
+                .padding(.leading, leading)
+                .padding(.trailing, Self.edge)
                 .padding(.vertical, 1)
         }
     }
@@ -657,6 +994,33 @@ struct ConnectionFooter: View {
     @AppStorage("settingsTab") private var settingsTab = "general"
 
     var body: some View {
+        if quiet {
+            // All well: nothing to say, so only the two buttons.
+            HStack(spacing: 6) {
+                SettingsButton()
+                UsageButton()
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Palette.sidebar)
+            .help(connectedHelp)
+        } else {
+            status
+        }
+    }
+
+    /// Connected, with no update or setup to tell of.
+    private var quiet: Bool {
+        store.status == .connected && store.setup.note == nil && store.catchUp.note == nil
+    }
+
+    private var connectedHelp: String {
+        if let version = store.daemonInfo?.version { return "Mac connected · am \(version)" }
+        return "Mac connected"
+    }
+
+    private var status: some View {
         HStack(spacing: 7) {
             if store.setup.note == .updating {
                 Loader(size: 8)
@@ -684,8 +1048,7 @@ struct ConnectionFooter: View {
         // do; an update to match am serve is Sparkle's to show.
         .onTapGesture {
             if case .failed = store.setup.note {
-                settingsTab = SettingsPage.general.rawValue
-                openSettings()
+                store.showSettings(.general)
             } else if store.setup.note == nil, let note = store.catchUp.note {
                 store.catchUp.act(on: note)
             }
@@ -755,7 +1118,8 @@ private struct UsageButton: View {
             Image(systemName: "chart.xyaxis.line")
                 .font(.system(size: 13))
                 .foregroundStyle(open ? Palette.text : Palette.muted)
-                .frame(width: 22, height: 20)
+                .frame(width: 26, height: 24)
+                .modifier(FooterHighlight(on: open))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -766,19 +1130,29 @@ private struct UsageButton: View {
 
 /// Opens Settings, as ⌘, does, at the page it was last on.
 private struct SettingsButton: View {
-    @Environment(\.openSettings) private var openSettings
+    @Environment(AgentsStore.self) private var store
 
     var body: some View {
-        Button { openSettings() } label: {
+        Button { store.showSettings() } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.muted)
-                .frame(width: 22, height: 20)
+                .foregroundStyle(store.selection == .settings ? Palette.text : Palette.muted)
+                .frame(width: 26, height: 24)
+                .modifier(FooterHighlight(on: store.selection == .settings))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Settings (⌘,)")
         .accessibilityLabel("Settings")
+    }
+}
+
+/// A footer button whose page is open: drawn as the open task is.
+struct FooterHighlight: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content.background { if on { SidebarHighlight(selected: true, hovering: false, radius: 7) } }
     }
 }
 
@@ -831,71 +1205,6 @@ private struct RenameField: View {
     }
 }
 
-/// One button for what the list shows: agents in one state, and in one
-/// folder. It opens the filter panel.
-private struct FilterMenu: View {
-    @Environment(AgentsStore.self) private var store
-    @State private var open = false
-
-    var body: some View {
-        Button { open.toggle() } label: {
-            Label("Filter", systemImage: "line.3.horizontal.decrease")
-                .foregroundStyle(filtering ? Palette.working : Palette.textSecondary)
-        }
-        .help("Show agents in one state, or in one folder with the sessions that ended there")
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            FilterPanel { open = false }
-                .environment(store)
-        }
-    }
-
-    private var filtering: Bool { store.stateFilter != nil || store.folderFilter != nil }
-}
-
-/// What the list is narrowed to, above it, each undone with its ×.
-private struct ActiveFilters: View {
-    @Environment(AgentsStore.self) private var store
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let folder = store.folderFilter {
-                token((folder as NSString).lastPathComponent, icon: "folder") { store.folderFilter = nil }
-            }
-            if let state = store.stateFilter {
-                token(name(state), icon: nil) { store.stateFilter = nil }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 2)
-        .padding(.horizontal, SidebarMetrics.inset)
-    }
-
-    private func name(_ state: SessionState) -> String {
-        switch state {
-        case .waitingInput: "Needs you"
-        case .busy: "Working"
-        default: "Idle"
-        }
-    }
-
-    private func token(_ title: String, icon: String?, clear: @escaping () -> Void) -> some View {
-        Button(action: clear) {
-            HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).font(.system(size: 10, weight: .medium)) }
-                Text(title).lineLimit(1)
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.workingText.opacity(0.7))
-            }
-            .font(TextStyle.caption)
-            .foregroundStyle(Palette.workingText)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(Palette.workingWash, in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .help("Show every agent again")
-    }
-}
-
 /// A folder's name over its agents; its menu mutes the folder's
 /// notifications.
 /// Mutes or unmutes the notifications from an agent's folder, as read
@@ -918,13 +1227,16 @@ struct PaneResizeHandle: View {
     @Binding var width: Double
     /// 1 when dragging right widens the pane, -1 when it narrows it.
     var grows: CGFloat = 1
+    /// Drawn as a line; or not, where a gap or an edge already parts the
+    /// panes (the sidebar beside the raised page).
+    var line = true
     let clamp: (Double) -> CGFloat
     let reset: Double
     @State private var start: Double?
 
     var body: some View {
         Rectangle()
-            .fill(Palette.edge)
+            .fill(line ? Palette.edge : .clear)
             .frame(width: Palette.edgeWidth)
             .frame(maxHeight: .infinity)
             .overlay {
@@ -1002,20 +1314,6 @@ private struct SectionHeading: View {
     }
 }
 
-/// A hairline between the agents working and the rest.
-private struct SectionRule: View {
-    var body: some View {
-        Rectangle()
-            .fill(Look.site ? Palette.edge.opacity(0.25) : Palette.line)
-            .frame(height: Palette.edgeWidth)
-            .padding(.horizontal, SidebarMetrics.inset)
-            .padding(.vertical, 6)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
-            .accessibilityHidden(true)
-    }
-}
-
 /// Which folder an agent works in: the folder's own logo when the daemon
 /// found one, otherwise its first two letters on the brand wash.
 struct FolderMark: View {
@@ -1078,7 +1376,7 @@ private struct EmptySidebar: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 22)
             Button(action: newAgent) {
-                Label("New Agent", systemImage: "square.and.pencil")
+                Label("New Task", systemImage: "plus")
                     .font(Fonts.sans(12.5, .semibold))
                     .foregroundStyle(Color(light: 0x160D08, dark: 0x160D08))
                     .padding(.horizontal, 12)

@@ -199,3 +199,43 @@ func (f *File) Delete(_ context.Context, name string) error {
 	delete(values, name)
 	return f.save(values)
 }
+
+// PrivatePart reports whether one path segment must never leave the Mac:
+// version-control internals, credential stores and files that hold keys.
+// A denylist of the names that genuinely carry credentials, rather than
+// every dot folder (see the daemon's workspace reads).
+func PrivatePart(part string) bool {
+	lower := strings.ToLower(part)
+	switch lower {
+	// Version-control internals: noise, and .git/config can hold a token.
+	case ".git", ".hg", ".svn",
+		// Credential stores that occasionally appear inside a project.
+		".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
+		".npmrc", ".netrc", ".pypirc", ".pgpass", ".my.cnf",
+		".git-credentials", ".terraformrc", ".htpasswd",
+		"credentials", "credentials.json",
+		// Agentman's own state, and a directory nobody reviews by hand.
+		".agentman", "node_modules":
+		return true
+	}
+	return strings.HasPrefix(lower, ".env") ||
+		strings.HasPrefix(lower, "id_rsa") ||
+		strings.HasPrefix(lower, "id_ed25519") ||
+		strings.HasSuffix(lower, ".pem") ||
+		strings.HasSuffix(lower, ".key") ||
+		strings.HasSuffix(lower, ".p12") ||
+		strings.HasSuffix(lower, ".pfx") ||
+		strings.HasSuffix(lower, ".keystore") ||
+		strings.Contains(lower, "secret") ||
+		strings.Contains(lower, "credential")
+}
+
+// PrivatePath reports whether any segment of a path is private.
+func PrivatePath(path string) bool {
+	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if PrivatePart(part) {
+			return true
+		}
+	}
+	return false
+}

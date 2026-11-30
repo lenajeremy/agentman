@@ -46,6 +46,10 @@ struct AgentmanApp: App {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesCommand()
             }
+            // Settings is a page in the main window, as Usage is.
+            CommandGroup(replacing: .appSettings) {
+                SettingsCommand(store: store)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Agent") { store.selection = .newAgent }
                     .keyboardShortcut("n", modifiers: .command)
@@ -121,11 +125,6 @@ struct AgentmanApp: App {
         .windowResizability(.contentMinSize)
         .commands { EditorCommands() }
 
-        Settings {
-            SettingsView()
-                .environment(store)
-        }
-        .windowResizability(.contentMinSize)
     }
 }
 
@@ -167,5 +166,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return .terminateCancel
             }
         }
+    }
+}
+
+/// ⌘,: Settings in the main window, opened if it was closed.
+private struct SettingsCommand: View {
+    let store: AgentsStore
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings…") {
+            openWindow(id: "main")
+            store.showSettings()
+        }
+        .keyboardShortcut(",", modifiers: .command)
     }
 }

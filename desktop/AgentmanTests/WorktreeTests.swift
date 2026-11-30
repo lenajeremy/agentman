@@ -58,6 +58,12 @@ final class WorktreeTests: XCTestCase {
         XCTAssertNil(Worktrees.relative("/tmp/x"))
         XCTAssertEqual(NewAgentView.branchName("  rate limits  "), "rate-limits")
         XCTAssertEqual(NewAgentView.branchName("fix/sign in"), "fix/sign-in")
+        // A copy is named from the task's first words, clear of those there.
+        XCTAssertEqual(NewAgentView.copyName(for: "Fix the Download button!", taken: []), "fix-the-download-button")
+        XCTAssertEqual(NewAgentView.copyName(for: "Fix the Download button", taken: ["fix-the-download-button"]), "fix-the-download-button-2")
+        XCTAssertEqual(NewAgentView.copyName(for: "Fix the Download button", taken: ["fix-the-download-button", "fix-the-download-button-2"]),
+                       "fix-the-download-button-3")
+        XCTAssertTrue(NewAgentView.copyName(for: "", taken: []).hasPrefix("task-"))
     }
 
     func testTheStoreMakesListsAndRemovesWorktrees() async throws {
@@ -104,7 +110,7 @@ final class WorktreeTests: XCTestCase {
             .deletingLastPathComponent().path
         try XCTSkipUnless(repo.hasPrefix(NSHomeDirectory() + "/"), "the repository isn't in home")
 
-        let keys = ["newAgentFolder", "newAgentKind", RightPanel.openKey, RightPanel.bottomTerminalKey, Sidebar.hiddenKey]
+        let keys = ["newAgentFolder", "newAgentKind", "newTaskOnACopy", RightPanel.openKey, RightPanel.bottomTerminalKey, Sidebar.hiddenKey]
         let saved = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defer { for (key, value) in saved { if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } } }
         UserDefaults.standard.set("codex", forKey: "newAgentKind")

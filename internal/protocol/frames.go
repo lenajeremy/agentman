@@ -206,6 +206,11 @@ const (
 	// calls did and why. Steps are the run's calls, with their titles; Text
 	// is what the agent said just before them.
 	ReqToolsTitle RequestType = "tools_title"
+	// ReqChangeTitles asks Agentman for a plain sentence over each change in
+	// a file's diff, for the person reviewing it: Path is the file, Text its
+	// unified diff. Answered with EvtChangeTitles, Titles one per hunk in
+	// order ("" for one it couldn't title).
+	ReqChangeTitles RequestType = "change_titles"
 	// The right panel's git actions, in the folder of the session named by
 	// SessionID. ReqGitStatus reads the branch and how it stands against its
 	// upstream and the default branch. ReqGitCommit commits the files in
@@ -361,7 +366,9 @@ const (
 	EvtMessages      EventType = "messages"
 	EvtPage          EventType = "page"
 	// EvtToolsTitle answers tools_title: the run's title is in Preview.
-	EvtToolsTitle   EventType = "tools_title"
+	EvtToolsTitle EventType = "tools_title"
+	// EvtChangeTitles answers change_titles.
+	EvtChangeTitles EventType = "change_titles"
 	EvtTurnComplete EventType = "turn_complete"
 	EvtSendResult   EventType = "send_result"
 	// EvtServerOpened answers ReqOpenServer with the server's link.
@@ -421,6 +428,8 @@ type Event struct {
 	// Turn completion — the signal that rings the phone.
 	SessionName string `json:"sessionName,omitempty"`
 	Preview     string `json:"preview,omitempty"`
+	// Titles answers change_titles: a sentence per change, in order.
+	Titles []string `json:"titles,omitempty"`
 
 	// Send results.
 	ClientID string     `json:"clientId,omitempty"`

@@ -496,8 +496,8 @@ final class RightPanelTests: XCTestCase {
         window.close()
     }
 
-    // The terminal button opens a shell in the agent's folder in the main
-    // window's panel, not the editor: the folder's own shell, the one its
+    // "Open in › Terminal" (⌃`) opens a shell in the agent's folder under the
+    // conversation, not in the editor: the folder's own shell, the one its
     // editor shows too.
     func testTheTerminalOpensInTheMainWindow() throws {
         let cwd = try project()
@@ -506,9 +506,10 @@ final class RightPanelTests: XCTestCase {
         set([RightPanel.openKey: true, RightPanel.tabsKey: "diff", RightPanel.tabKey: "diff",
              RightPanel.widthKey: 620.0, Sidebar.hiddenKey: false, RightPanel.terminalDockKey: "side",
              RightPanel.bottomTerminalKey: false])
-        // As the terminal button does it.
+        // As the Open in menu does it.
         RightPanel.showTerminal(in: cwd)
-        XCTAssertEqual(UserDefaults.standard.string(forKey: RightPanel.tabKey), "terminal")
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: RightPanel.bottomTerminalKey), "Under the conversation")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: RightPanel.tabKey), "diff", "The task's panel stays as it was")
         let out = ProcessInfo.processInfo.environment["AGENTMAN_SHOTS"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)

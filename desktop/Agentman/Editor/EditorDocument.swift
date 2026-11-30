@@ -29,6 +29,8 @@ final class EditorDocument: Identifiable {
     private(set) var deletedOnDisk = false
     /// Where the cursor is, from 1.
     var line = 1
+    /// The lines picked in it, first to last; nil while nothing is.
+    var selectedLines: ClosedRange<Int>?
     var column = 1
     private(set) var indent = "    "
     private(set) var crlf = false

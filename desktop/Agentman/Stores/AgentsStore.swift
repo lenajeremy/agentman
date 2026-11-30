@@ -7,6 +7,8 @@ enum SidebarItem: Hashable {
     case manager
     case newAgent
     case usage
+    /// Settings, a page in the window as Usage is.
+    case settings
     case agent(String)
 }
 
@@ -44,6 +46,9 @@ final class AgentsStore {
     var messageHits: MessageSearchResults?
     /// Conversations that ended, opened from a search, so they can show.
     var foundSessions: [String: Session] = [:]
+    /// What ran in a project's folders and isn't running now, newest first,
+    /// by project: the sidebar's Earlier, read when shown.
+    var earlierByProject: [String: [Session]] = [:]
     /// A message to scroll to once its conversation shows, from a search.
     var jump: ThreadJump?
     /// The status the sidebar shows, when it is filtered to one.
@@ -83,6 +88,8 @@ final class AgentsStore {
     /// What the New Agent page opens on, when something sends the user there
     /// to start one in a particular place.
     var newAgentPreset: NewAgentPreset?
+    /// Words for the New task box, from a search: "New task: “…”".
+    var newTaskWords: String?
     /// The command palette, over the main window.
     var showPalette = false
     /// The folder of the editor the palette is open over; nil over the main
@@ -91,6 +98,8 @@ final class AgentsStore {
     /// Unsent messages, by session, kept across launches. Kept outside
     /// Observation: views read it once on appear, and updating it on every
     /// keystroke shouldn't wake observers.
+    /// Words a task's message box starts with, by session, taken once.
+    var composerPrefill: [String: String] = [:]
     @ObservationIgnored private(set) var drafts: [String: String] = (UserDefaults.standard.dictionary(forKey: "drafts") as? [String: String]) ?? [:]
     @ObservationIgnored private var draftWrite: Task<Void, Never>?
 
@@ -148,6 +157,8 @@ final class AgentsStore {
     /// The other way round: the app updating to match an am serve newer
     /// than itself.
     let catchUp: AppCatchUp
+    /// The first run's screens, and the things to try after.
+    let onboarding = Onboarding()
 
     init(client: DaemonClient = DaemonClient(), setup: DaemonSetup? = nil, catchUp: AppCatchUp? = nil) {
         self.client = client
@@ -308,6 +319,7 @@ final class AgentsStore {
     var boardChatOpen = false {
         didSet {
             guard boardChatOpen != oldValue else { return }
+            if boardChatOpen { onboarding.metAgentman = true }
             seeManagerIfShown()
         }
     }
@@ -350,8 +362,17 @@ final class AgentsStore {
 
     /// The Board's columns, for the folder the sidebar is filtered to.
     var board: BoardSections {
-        let waiting = Set(manager.openCards.filter { $0.kind == "question" || $0.kind == "needs_you" }.map(\.sessionId))
-        return BoardSections.make(sessions, choices: sidebarChoices, hidden: boardHidden, waiting: waiting, folder: folderFilter, matching: boardSearch?.ids)
+        BoardSections.make(sessions, choices: sidebarChoices, hidden: boardHidden, waiting: flagged, folder: folderFilter, matching: boardSearch?.ids)
+    }
+
+    /// The agents Agentman has an open question about.
+    var flagged: Set<String> {
+        Set(manager.openCards.filter { $0.kind == "question" || $0.kind == "needs_you" }.map(\.sessionId))
+    }
+
+    /// Today's agents: asking, ready to review, working, finished today.
+    var today: TodayAgents {
+        TodayAgents.make(sessions, archived: { isArchived($0) }, waiting: flagged, news: { SeenAgents.shared.hasNews($0) })
     }
 
     /// Whether the Board is the page showing: it is Agentman's.
@@ -1236,6 +1257,13 @@ final class AgentsStore {
         if case .agent(let id) = selection {
             watch(id)
         }
+        // What was on screen has been seen: the agent left, and the one
+        // opened (the sidebar's tick goes).
+        for item in [old, selection] {
+            if case .agent(let id) = item, let session = session(id) {
+                SeenAgents.shared.mark(session)
+            }
+        }
     }
 
     /// Starts following an agent's conversation live, the first time any
@@ -1664,5 +1692,49 @@ struct QueuedMessage: Hashable, Sendable {
         guard images > 0 else { return words }
         let note = images == 1 ? "1 image" : "\(images) images"
         return words.isEmpty ? note : "\(note) · \(words)"
+    }
+}
+
+extension AgentsStore {
+    /// Settings in the main window, at a page when one is named, else where
+    /// it was last.
+    func showSettings(_ page: SettingsPage? = nil) {
+        if let page { UserDefaults.standard.set(page.rawValue, forKey: "settingsTab") }
+        selection = .settings
+    }
+}
+
+extension AgentsStore {
+    /// Reads the sessions recorded in a project's folders that aren't
+    /// running: to read again, or resume. Opening one finds it among the
+    /// found sessions.
+    func loadEarlier(project id: String, folders: [String]) async {
+        var found: [String: Session] = [:]
+        for folder in Set(folders) {
+            var request = DaemonRequest(.directorySessions)
+            request.path = folder
+            guard let reply = try? await client.request(request), reply.type != "error" else { continue }
+            for session in reply.sessions ?? [] { found[session.id] = session }
+        }
+        let running = Set(sessions.map(\.id))
+        let earlier = found.values.filter { !running.contains($0.id) }
+            .sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
+        for session in earlier where foundSessions[session.id] == nil { foundSessions[session.id] = session }
+        if earlierByProject[id] != earlier { earlierByProject[id] = earlier }
+    }
+
+    /// Projects agents worked in before that have none now, newest first:
+    /// each with its folders and how many agents ran there.
+    func pastProjects(besides shown: Set<String>) -> [(id: String, name: String, folders: [String], agents: Int)] {
+        var order: [String] = []
+        var projects: [String: (name: String, folders: [String], agents: Int)] = [:]
+        for folder in folders {
+            let place = ProjectGroups.project(of: folder.path)
+            guard !shown.contains(place.id) else { continue }
+            if projects[place.id] == nil { order.append(place.id); projects[place.id] = (place.name, [], 0) }
+            projects[place.id]?.folders.append(folder.path)
+            projects[place.id]?.agents += folder.agents
+        }
+        return order.compactMap { id in projects[id].map { (id, $0.name, $0.folders, $0.agents) } }
     }
 }

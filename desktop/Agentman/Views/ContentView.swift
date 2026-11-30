@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The main window: agents on the left, and on the right either the Board or
+/// The main window: agents on the left, and on the right either Today or
 /// the agent you picked.
 struct ContentView: View {
     @Environment(AgentsStore.self) private var store
@@ -14,40 +14,38 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // The Board takes the whole window; the sidebar is back the
-            // moment the user leaves it.
-            let sidebarGone = sidebarHidden || (store.showingBoard && !store.boardShowsSidebar)
+            // The sidebar, or folded, the rail; beside it the page, raised.
+            // (The Board used to take the whole window; it sits in the page
+            // like everything else now.)
             HStack(spacing: 0) {
-                if !sidebarGone {
+                if sidebarHidden {
+                    // Above the page: a project's agents show over it.
+                    SidebarRail()
+                        .zIndex(1)
+                        .transition(.move(edge: .leading))
+                } else {
                     Sidebar()
                         .frame(width: Sidebar.clamp(sidebarWidth, window: geometry.size.width))
-                        .overlay(alignment: .trailing) {
-                            PaneResizeHandle(width: $sidebarWidth, clamp: { Sidebar.clamp($0, window: geometry.size.width) }, reset: Sidebar.defaultWidth)
-                        }
                         .transition(.move(edge: .leading))
                 }
                 Detail()
-                    // With the sidebar hidden, the headers make room for the
-                    // window's buttons and the one that brings it back.
-                    .environment(\.detailHeaderLeading, sidebarGone ? headerLeading + 34 : 0)
+                    .environment(\.detailHeaderLeading, 0)
+                    .modifier(MainPanel())
                     // Under the page's top bar while am serve can't be reached.
                     .overlay(alignment: .top) {
                         ConnectionBanner()
                             .padding(.top, 44)
                     }
                     .animation(.easeOut(duration: 0.2), value: store.status)
-                    .overlay(alignment: .topLeading) {
-                        if sidebarGone {
-                            ChromeButton(symbol: "sidebar.left", help: "Show the sidebar (⌃⌘S)") {
-                                sidebarHidden = false
-                                if store.showingBoard { store.boardShowsSidebar = true }
-                            }
-                                .padding(.leading, headerLeading)
-                                .padding(.top, 2)
-                        }
-                    }
             }
-            .animation(.easeOut(duration: 0.18), value: sidebarGone)
+            .animation(.easeOut(duration: 0.18), value: sidebarHidden)
+            // The edge between the sidebar and the page, to drag: one for
+            // both the sidebar and the rail, so a drag that folds or opens it
+            // goes on through.
+            .overlay(alignment: .leading) {
+                SidebarEdge(width: $sidebarWidth, folded: $sidebarHidden, clamp: { Sidebar.clamp($0, window: geometry.size.width) })
+                    .offset(x: (sidebarHidden ? SidebarRail.width : Sidebar.clamp(sidebarWidth, window: geometry.size.width)) - 4)
+            }
             .confirmationDialog("End this session?", isPresented: Binding(get: { store.confirmEnd != nil }, set: { if !$0 { store.confirmEnd = nil } }),
                                 presenting: store.confirmEnd.flatMap { store.session($0) }) { session in
                 Button("End Session") { Task { store.actionError[session.id] = await store.end(session.id) } }
@@ -56,12 +54,18 @@ struct ContentView: View {
                 Text(AgentThreadView.endNote(session))
             }
         }
+        // What the open agent does while it is on screen is seen as it
+        // happens: no tick for it in the sidebar afterwards.
+        .onChange(of: openActivity) { _, _ in
+            if case .agent(let id) = store.selection, let session = store.session(id) {
+                SeenAgents.shared.mark(session)
+            }
+        }
         // A Settings page a notification asked for.
         .onChange(of: store.settingsRequested) { _, page in
             guard let page else { return }
             store.settingsRequested = nil
-            if SettingsPage(rawValue: page) != nil { settingsTab = page }
-            openSettings()
+            store.showSettings(SettingsPage(rawValue: page))
         }
         // Agentman's news, small, over whatever is open.
         .overlayPreferenceValue(MessageBoxFrame.self) { box in
@@ -70,7 +74,7 @@ struct ContentView: View {
             }
         }
         .environment(\.windowHeaderLeading, headerLeading)
-        .background(Palette.paper)
+        .background(Palette.sidebar)
         .background(WindowReader { window in
             WindowChrome.configure(window)
             headerLeading = WindowChrome.leading(window)
@@ -95,13 +99,24 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: store.lightbox?.id)
-        // Setting up am serve: the welcome on first launch, and its steps.
+        // The first run, over everything; setting up am serve again later
+        // (a repair, a newer am) in its small dialog.
         .overlay {
-            if store.setup.showsScreen {
+            if store.onboarding.active {
+                OnboardingView()
+                    .transition(.opacity)
+            } else if store.setup.showsScreen {
                 SetupScreen()
             }
         }
+        .onChange(of: store.setup.showsScreen, initial: true) { _, shows in
+            // Never set up on this Mac: the welcome, not the dialog.
+            if shows, !store.setup.welcomed, store.setup.phase == .ready, !store.onboarding.active {
+                store.onboarding.begin(replaying: false)
+            }
+        }
         .animation(.easeOut(duration: 0.2), value: store.setup.showsScreen)
+        .animation(.easeOut(duration: 0.25), value: store.onboarding.active)
         // am serve was updated past the app: update to match? Setting up
         // comes first when both would show.
         .overlay {
@@ -136,6 +151,12 @@ struct ContentView: View {
         }
     }
 
+    /// The open agent's last activity, to see what it does as it does it.
+    private var openActivity: Int64? {
+        guard case .agent(let id) = store.selection else { return nil }
+        return store.session(id)?.lastActivityAt
+    }
+
     /// Files from Finder and the editor's links open an editor;
     /// agentman://settings opens Settings, at a tab with
     /// agentman://settings/keys; the rest are the store's to open.
@@ -144,15 +165,14 @@ struct ContentView: View {
             return
         } else if url.host() == "settings" {
             let tab = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if SettingsPage(rawValue: tab) != nil { settingsTab = tab }
-            openSettings()
+            store.showSettings(SettingsPage(rawValue: tab))
         } else {
             store.open(url)
         }
     }
 }
 
-/// The Board, or the agent picked, beside the sidebar. A view of its own,
+/// Today, or the agent picked, beside the sidebar. A view of its own,
 /// as it reads the agents' sessions: news of any agent redraws it alone,
 /// not the window around it, and the thread only when its own agent
 /// changed.
@@ -174,12 +194,33 @@ private struct Detail: View {
                 NewAgentView()
             case .usage:
                 UsageView()
+            case .settings:
+                SettingsView()
             case .manager, nil:
-                BoardView()
+                TodayView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.paper)
+    }
+}
+
+/// The page raised on the sidebar's ground: kept off the window's edges,
+/// rounded, and edged, in New with the warm ink edge and a hard shadow, in
+/// Classic with a hairline and a soft one.
+private struct MainPanel: ViewModifier {
+    static let radius: CGFloat = 12
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        content
+            .clipShape(shape)
+            .background(shape.hardShadowFill(Palette.paper, shadow: Palette.edge, depth: 3))
+            .overlay(shape.strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
+            .classicShadow(color: .black.opacity(0.07), radius: 3, y: 1)
+            .padding(.top, 8)
+            .padding(.trailing, 8)
+            .padding(.bottom, Look.site ? 11 : 8)
     }
 }
 

@@ -254,7 +254,7 @@ enum WorkspaceRoute: Hashable {
 
 /// Loads one thing from the daemon and shows it, a spinner, or what went
 /// wrong, with a way to try again.
-private struct Loaded<Value: Sendable, Content: View>: View {
+struct Loaded<Value: Sendable, Content: View>: View {
     let load: () async throws -> Value
     @ViewBuilder var content: (Value) -> Content
     @State private var value: Value?
@@ -398,7 +398,7 @@ private struct PathLabel: View {
 
 // MARK: - Diffs
 
-private struct DiffLoader: View {
+struct DiffLoader: View {
     @Environment(AgentsStore.self) private var store
     let session: Session
     let path: String
@@ -432,6 +432,8 @@ private struct DiffLoader: View {
 struct DiffView: View {
     let rows: [DiffRow]
     var truncated = false
+    /// Hunk rows are folds ("36 lines unchanged"), across the gutter.
+    var folds = false
 
     var body: some View {
         // Each row is at least as wide as the view, so its colour runs the
@@ -445,6 +447,18 @@ struct DiffView: View {
         ScrollView([.vertical, .horizontal]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { row in
+                    if folds, row.kind == .hunk {
+                        HStack(spacing: 6) {
+                            Text("—")
+                            Text(row.text)
+                        }
+                        .font(Fonts.sans(11.5))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.leading, 14)
+                        .frame(minWidth: width, minHeight: 24, alignment: .leading)
+                        .background(Palette.diffHunk)
+                        .padding(.vertical, 4)
+                    } else {
                     HStack(spacing: 0) {
                         Text(row.oldNumber.map(String.init) ?? "")
                             .frame(width: 38, alignment: .trailing)
@@ -462,6 +476,7 @@ struct DiffView: View {
                     .padding(.vertical, 1)
                     .frame(minWidth: width, alignment: .leading)
                     .background(background(row.kind))
+                    }
                 }
                 if truncated {
                     Text("The rest of this diff is too large to show.")
@@ -759,7 +774,7 @@ private struct FileBar: View {
 
 // MARK: - Plans
 
-private struct ArtifactList: View {
+struct ArtifactList: View {
     @Environment(AgentsStore.self) private var store
     let session: Session
     let open: (WorkspaceRoute) -> Void
@@ -829,7 +844,7 @@ private struct ArtifactList: View {
 
 /// A plan or document as it reads, with Approve and Ask for changes when
 /// the agent asked for the user's review.
-private struct ArtifactView: View {
+struct ArtifactView: View {
     @Environment(AgentsStore.self) private var store
     let session: Session
     let artifact: Artifact

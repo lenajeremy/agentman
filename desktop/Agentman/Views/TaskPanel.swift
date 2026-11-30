@@ -1,0 +1,897 @@
+import AppKit
+import SwiftUI
+
+/// A task's panel, at the window's edge under the task bar: Review (what it
+/// did, the checks, the files it changed and its documents, then committing
+/// or asking for changes), Files, and History. A file opens its changes in
+/// the panel, wider, with a way back. One panel in place of the workspace
+/// card and the diff panel beside it.
+struct TaskPanel: View {
+    @Environment(AgentsStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    let session: Session
+    let work: TaskWork
+    /// The tab, as kept: the diff's is Review's.
+    @Binding var tab: RightPanelTab
+    @Binding var maximised: Bool
+    /// A file's changes or a document, open over the tab.
+    @Binding var route: WorkspaceRoute?
+    let commit: (CommitSheet.Then) -> Void
+    let askForChanges: () -> Void
+    let close: () -> Void
+    @State private var message = ""
+    @State private var pushing = false
+
+    enum Shown: Hashable { case review, files, history }
+
+    private var shown: Shown {
+        switch tab {
+        case .files: .files
+        case .history: .history
+        case .diff, .terminal: .review
+        }
+    }
+
+    /// Filling the window, Review sits beside the file it's on.
+    private var sideBySide: Bool {
+        guard maximised, shown == .review, !work.changes.isEmpty else { return false }
+        switch route {
+        case nil, .diff?: return true
+        default: return false
+        }
+    }
+
+    /// The file whose changes show beside the review: the one picked, or
+    /// the first.
+    private var fileInView: String? {
+        let paths = work.changes.map(\.path)
+        if case .diff(let path)? = route, paths.contains(path) { return path }
+        return paths.first
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if sideBySide, let path = fileInView {
+                tabs
+                Rectangle().fill(AskInk.hairline).frame(height: 1)
+                HStack(spacing: 0) {
+                    review.frame(width: 420)
+                    Rectangle().fill(AskInk.hairline).frame(width: 1)
+                    VStack(spacing: 0) {
+                        routeHeader(.diff(path), back: false)
+                        Rectangle().fill(AskInk.hairline).frame(height: 1)
+                        diffBody(path, beside: true)
+                    }
+                    .background(Palette.surface)
+                }
+            } else if let route {
+                routeHeader(route)
+                Rectangle().fill(AskInk.hairline).frame(height: 1)
+                routeView(route)
+            } else {
+                tabs
+                Rectangle().fill(AskInk.hairline).frame(height: 1)
+                switch shown {
+                case .review: review
+                case .files:
+                    FilesPanel(folder: session.cwd).equatable().id(session.cwd)
+                case .history: history
+                }
+            }
+        }
+        .background(Look.site ? Color(light: 0xFCFBF9, dark: 0x0B0A09) : Palette.paper)
+        .overlay(alignment: .leading) { Rectangle().fill(AskInk.hairline).frame(width: 1) }
+        .alert("Push \(work.state?.branch ?? "the branch")?", isPresented: $pushing) {
+            Button("Push") { work.run([.push], store: store, session: session.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(pushMessage)
+        }
+    }
+
+    private var pushMessage: String {
+        guard let state = work.state, let branch = state.branch else { return "" }
+        let commits = "\(state.ahead) commit\(state.ahead == 1 ? "" : "s")"
+        return "\(commits) go to \(state.upstream ?? "\(state.remote ?? "origin")/\(branch)")."
+    }
+
+    // MARK: - Tabs
+
+    private var tabs: some View {
+        HStack(alignment: .bottom, spacing: 20) {
+            tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
+            tabButton("Files", .files)
+            tabButton("History", .history)
+            Spacer(minLength: 8)
+            ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                         help: maximised ? "Restore the panel" : "Fill the window", active: maximised) {
+                maximised.toggle()
+            }
+            .padding(.bottom, 6)
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 10)
+        .frame(height: 44, alignment: .bottom)
+    }
+
+    private func tabButton(_ title: String, _ tab: RightPanelTab, mark: Bool = false) -> some View {
+        let selected = self.tab == tab || (tab == .diff && self.tab == .terminal)
+        return Button { self.tab = tab } label: {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(Fonts.sans(13.5, selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Palette.text : Palette.muted)
+                if mark { Circle().fill(Palette.muted).frame(width: 6, height: 6) }
+            }
+            .padding(.bottom, 11)
+            .overlay(alignment: .bottom) {
+                if selected { Rectangle().fill(Palette.text).frame(height: 2) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Review
+
+    @ViewBuilder private var review: some View {
+        let changes = work.changes
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    reviewTop(changes)
+                    if let check = store.manager.verifications[session.id] {
+                        CheckLine(check: check)
+                    }
+                    if !changes.isEmpty {
+                        ChangedFiles(changes: changes, hidden: work.hidden, selected: sideBySide ? fileInView : nil) { route = .diff($0) }
+                            .padding(.top, 4)
+                    }
+                    if (session.artifacts ?? 0) > 0 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Documents").font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
+                            ArtifactList(session: session) { route = $0 }
+                                .frame(maxHeight: 240)
+                        }
+                        .padding(.top, 4)
+                    }
+                    if let outcome = work.outcome {
+                        OutcomeLine(outcome: outcome) { work.outcome = nil }
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if session.state != .busy, !changes.isEmpty {
+                decide
+            } else if session.state != .busy, let state = work.state, GitAction.canPush(state) || GitAction.canCreatePR(state) {
+                ship(state)
+            }
+        }
+    }
+
+    @ViewBuilder private func reviewTop(_ changes: [WorkspaceChange]) -> some View {
+        let brief = store.manager.briefs[session.id]
+        if session.state == .busy {
+            HStack(spacing: 9) {
+                Loader(size: 11)
+                Text("Working").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
+                Spacer()
+            }
+            if changes.isEmpty {
+                Text("Files it changes show up here as it goes.")
+                    .font(Fonts.sans(13.5))
+                    .foregroundStyle(Palette.muted)
+            }
+        } else if !changes.isEmpty {
+            Text("Ready to review").eyebrow(Palette.muted, classic: Fonts.sans(13, .medium))
+            if let headline = Self.headline(brief: brief) {
+                Text(headline)
+                    .font(Fonts.heading(18, classic: Fonts.sans(18, .semibold)))
+                    .foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let done = brief?.done, !done.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(done.prefix(4).enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Circle().fill(Palette.faint).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
+                            Text(inlineMarkdown(line))
+                                .font(Fonts.sans(14))
+                                .foregroundStyle(Palette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+        } else if work.loaded {
+            Text(work.git == nil ? "Not in a git repository" : "Nothing changed")
+                .font(Fonts.sans(14.5, .semibold))
+                .foregroundStyle(Palette.text)
+            Text(work.git == nil ? "Changes show up here for folders git keeps."
+                 : "\(ProjectGroups.project(of: session.cwd).name) is as it was. What the agent changes shows up here, to review.")
+                .font(Fonts.sans(13.5))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Loader(size: 11)
+        }
+    }
+
+    /// Agentman's first sentence about it; without one, the files say how
+    /// much changed.
+    nonisolated static func headline(brief: Brief?) -> String? {
+        guard let summary = brief?.summary.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return nil }
+        if let end = summary.range(of: ". ") { return String(summary[..<end.lowerBound]) + "." }
+        return summary
+    }
+
+    /// The decision at the foot: a message (or Agentman writes one), and
+    /// commit to the branch, or ask for changes.
+    private var decide: some View {
+        let branch = work.state?.branch
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Commit message").font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                TextField("", text: $message, prompt: Text("Leave it empty and Agentman writes one").foregroundStyle(Palette.faint), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(Fonts.sans(13.5))
+                    .lineLimit(1...4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
+            HStack(spacing: 8) {
+                Button {
+                    work.run([.commit(paths: work.changes.map(\.path), message: message.trimmingCharacters(in: .whitespacesAndNewlines))],
+                             store: store, session: session.id)
+                    message = ""
+                } label: {
+                    HStack(spacing: 7) {
+                        if let running = work.running {
+                            ProgressView().controlSize(.small)
+                            Text(running)
+                        } else {
+                            Text(branch.map { "Commit to \($0)" } ?? "Commit")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.brand)
+                .controlSize(.large)
+                .disabled(work.running != nil || branch == nil)
+                Button("Ask for changes", action: askForChanges)
+                    .buttonStyle(.brandSecondary)
+                    .controlSize(.large)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 18)
+        .background(Palette.surface)
+        .overlay(alignment: .top) { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+    }
+
+    /// Committed, not shipped: push, or open a pull request.
+    private func ship(_ state: GitState) -> some View {
+        HStack(spacing: 10) {
+            Text(state.ahead == 1 ? "1 commit not pushed" : state.ahead > 0 ? "\(state.ahead) commits not pushed" : "Ready for a pull request")
+                .font(Fonts.sans(13))
+                .foregroundStyle(Palette.muted)
+            Spacer()
+            if GitAction.canPush(state) {
+                Button("Push") { pushing = true }.buttonStyle(.brand)
+            } else if GitAction.canCreatePR(state) {
+                Button("Create a pull request") { work.run([.createPR], store: store, session: session.id) }.buttonStyle(.brand)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(Palette.surface)
+        .overlay(alignment: .top) { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+    }
+
+    // MARK: - History
+
+    private var history: some View {
+        TaskHistory(session: session, work: work, activity: store.activity(session.id).at) { pushing = true }
+            .id(session.id)
+    }
+
+    // MARK: - A file, a document
+
+    private func routeHeader(_ route: WorkspaceRoute, back: Bool = true) -> some View {
+        let paths = work.changes.map(\.path)
+        return HStack(spacing: 10) {
+            if back {
+            Button { self.route = nil } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                    Text("Review").font(Fonts.sans(13))
+                }
+                .foregroundStyle(Palette.muted)
+                .padding(.horizontal, 6)
+                .frame(height: 26)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back to Review (⌘[)")
+            }
+            switch route {
+            case .diff(let path):
+                let change = work.changes.first { $0.path == path }
+                Text((path as NSString).lastPathComponent)
+                    .font(Fonts.mono(13, .medium))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .help(path)
+                if let change {
+                    Text("+\(change.added ?? 0)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
+                    Text("−\(change.removed ?? 0)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
+                }
+                Spacer(minLength: 8)
+                if let index = paths.firstIndex(of: path) {
+                    Text("\(index + 1) of \(paths.count)").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
+                        .background {
+                            // ⌥↑ and ⌥↓: the file before and after.
+                            Group {
+                                Button("") { if index > 0 { self.route = .diff(paths[index - 1]) } }
+                                    .keyboardShortcut(.upArrow, modifiers: .option)
+                                Button("") { if index + 1 < paths.count { self.route = .diff(paths[index + 1]) } }
+                                    .keyboardShortcut(.downArrow, modifiers: .option)
+                            }
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                        }
+                }
+                Button("Open in editor") { EditorOpener.open(folder: session.cwd, file: path, with: openWindow) }
+                    .buttonStyle(.brandSecondary)
+                    .controlSize(.small)
+            default:
+                Text(route.title).font(Fonts.sans(13, .medium)).foregroundStyle(Palette.text).lineLimit(1)
+                Spacer()
+            }
+        }
+        .padding(.leading, back ? 12 : 18)
+        .padding(.trailing, 12)
+        .frame(height: 44)
+    }
+
+    /// A file's changes, and the next file under them. Beside the review,
+    /// the last file has nowhere further to go.
+    private func diffBody(_ path: String, beside: Bool = false) -> some View {
+        let paths = work.changes.map(\.path)
+        let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
+        return VStack(spacing: 0) {
+            FoldedDiff(session: session, path: path).id(path)
+            Rectangle().fill(AskInk.hairline).frame(height: 1)
+            NextFileBar(next: next, count: paths.count, beside: beside) { self.route = next.map { .diff($0) } }
+        }
+    }
+
+    @ViewBuilder private func routeView(_ route: WorkspaceRoute) -> some View {
+        switch route {
+        case .diff(let path):
+            diffBody(path)
+        case .file(let path):
+            FileLoader(session: session, path: path)
+        case .folder:
+            FilesPanel(folder: session.cwd).equatable().id(session.cwd)
+        case .artifact(let artifact):
+            ArtifactView(session: session, artifact: artifact)
+        }
+    }
+}
+
+/// A file's changes as the panel shows them: the lines changed with a few
+/// around them, and between those, how many lines stayed as they were.
+struct FoldedDiff: View {
+    @Environment(AgentsStore.self) private var store
+    let session: Session
+    let path: String
+
+    var body: some View {
+        Loaded(load: { try await store.workspace(.fileDiff, session: session.id, path: path) }) { result in
+            let rows = DiffRow.folded(DiffRow.parse(result.diff ?? ""))
+            if rows.isEmpty {
+                Text(result.truncated == true ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
+                    .font(Fonts.sans(13))
+                    .foregroundStyle(Palette.muted)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                DiffView(rows: rows, truncated: result.truncated == true, folds: true)
+            }
+        }
+    }
+}
+
+/// Under a file's changes: the next file, or the way back.
+private struct NextFileBar: View {
+    let next: String?
+    let count: Int
+    /// Beside the review, which stays in view.
+    var beside = false
+    let go: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: go) {
+            HStack(spacing: 10) {
+                if let next {
+                    Text("Next").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
+                    Text(next).font(Fonts.mono(12.5, .medium)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.head)
+                } else {
+                    Text(count == 1 ? "The only file" : "The last of \(count) files").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
+                    if !beside {
+                        Text("Back to Review").font(Fonts.sans(12.5, .medium)).foregroundStyle(Palette.text)
+                    }
+                }
+                Spacer(minLength: 8)
+                if count > 1 {
+                    Text("⌥↑↓ between files").font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 40)
+            .background { Rectangle().fill(hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .disabled(beside && next == nil)
+    }
+}
+
+/// History as the board draws it: what isn't pushed yet, with the push,
+/// then what's on the remote; a commit opens its changes.
+private struct TaskHistory: View {
+    @Environment(AgentsStore.self) private var store
+    let session: Session
+    let work: TaskWork
+    let activity: Int64?
+    let push: () -> Void
+    @State private var model = HistoryPanelModel()
+    @State private var selected: WorkspaceCommit?
+    @State private var watching = false
+
+    private struct Watch: Equatable {
+        let state: SessionState
+        let activity: Int64?
+        let ahead: Int
+    }
+
+    var body: some View {
+        Group {
+            if let selected {
+                DiffPanel(sessionID: session.id, cwd: session.cwd, state: .idle, activity: nil, commit: selected,
+                          back: { self.selected = nil })
+                    .equatable()
+                    .id(selected.hash)
+            } else {
+                list
+            }
+        }
+        .task { await model.reload(store: store, session: session.id, ref: nil) }
+        .task(id: Watch(state: session.state, activity: activity, ahead: work.state?.ahead ?? 0)) {
+            guard watching else { watching = true; return }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await model.update(store: store, session: session.id)
+        }
+    }
+
+    private var list: some View {
+        let ahead = min(work.state?.ahead ?? 0, model.commits.count)
+        let unpushed = Array(model.commits.prefix(ahead))
+        let rest = Array(model.commits.dropFirst(ahead))
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.commits.isEmpty, model.loading {
+                    Loader(size: 11).frame(maxWidth: .infinity).padding(.top, 30)
+                } else if model.commits.isEmpty, model.problem == nil {
+                    Text("No commits here yet.").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity).padding(.top, 30)
+                }
+                if !unpushed.isEmpty, let state = work.state {
+                    HStack(spacing: 8) {
+                        Text("Not pushed yet").font(Fonts.sans(12.5, .semibold)).foregroundStyle(Palette.text)
+                        Text(String(state.ahead)).font(Fonts.sans(12.5)).foregroundStyle(Palette.faint)
+                        Spacer()
+                        if GitAction.canPush(state) {
+                            Button(work.running ?? "Push to \(state.remote ?? "origin")", action: push)
+                                .buttonStyle(.brand)
+                                .controlSize(.small)
+                                .disabled(work.running != nil)
+                        }
+                    }
+                    CommitCards(commits: unpushed) { selected = $0 }
+                }
+                if !rest.isEmpty {
+                    Text(Self.heading(work.state))
+                        .font(Fonts.sans(12.5, .semibold))
+                        .foregroundStyle(Palette.text)
+                        .padding(.top, unpushed.isEmpty ? 0 : 8)
+                    CommitCards(commits: rest) { selected = $0 }
+                }
+                if let problem = model.problem {
+                    Text(problem).font(Fonts.sans(12.5)).foregroundStyle(Palette.errorText)
+                }
+                if model.more || model.problem != nil {
+                    Button(model.loading ? "Loading…" : model.problem == nil ? "Show earlier" : "Try again") {
+                        Task { await model.page(store: store, session: session.id) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(Fonts.sans(12.5))
+                    .foregroundStyle(Palette.muted)
+                    .disabled(model.loading)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.never)
+    }
+
+    /// "On origin/main", or the branch when it isn't on a remote.
+    nonisolated static func heading(_ state: GitState?) -> String {
+        if let upstream = state?.upstream { return "On \(upstream)" }
+        if let branch = state?.branch { return "On \(branch)" }
+        return "Commits"
+    }
+}
+
+/// Commits in a box, a row each: what it says, then its hash, who, when
+/// and how many files.
+private struct CommitCards: View {
+    let commits: [WorkspaceCommit]
+    let open: (WorkspaceCommit) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(commits.enumerated()), id: \.element.id) { index, commit in
+                if index > 0 { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+                CommitCardRow(commit: commit) { open(commit) }
+            }
+        }
+        .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface) }
+        .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct CommitCardRow: View {
+    let commit: WorkspaceCommit
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(commit.subject)
+                    .font(Fonts.sans(13.5))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(Self.line(commit, now: Date()))
+                    .font(Fonts.sans(12))
+                    .foregroundStyle(Palette.faint)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { Rectangle().fill(hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(commit.subject + "\n" + Date(timeIntervalSince1970: Double(commit.authoredAt) / 1000).formatted())
+    }
+
+    /// "a41f2c9 · Jeremiah · just now · 2 files".
+    nonisolated static func line(_ commit: WorkspaceCommit, now: Date) -> String {
+        let when = Date(timeIntervalSince1970: Double(commit.authoredAt) / 1000)
+        let ago = now.timeIntervalSince(when) < 60 ? "just now" : when.formatted(.relative(presentation: .named, unitsStyle: .wide))
+        var parts = [String(commit.hash.prefix(7)), commit.author, ago]
+        if let files = commit.files { parts.append(files == 1 ? "1 file" : "\(files) files") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The files changed, in a box: each with its folder quiet, its lines added
+/// and taken out, and a click to see its changes.
+private struct ChangedFiles: View {
+    let changes: [WorkspaceChange]
+    let hidden: Int
+    /// The file whose changes show beside the list.
+    var selected: String?
+    let open: (String) -> Void
+
+    var body: some View {
+        let added = changes.reduce(0) { $0 + ($1.added ?? 0) }
+        let removed = changes.reduce(0) { $0 + ($1.removed ?? 0) }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(changes.count == 1 ? "1 file changed" : "\(changes.count) files changed")
+                    .font(Fonts.sans(13, .semibold))
+                    .foregroundStyle(Palette.text)
+                Text("+\(added)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
+                Text("−\(removed)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
+                if hidden > 0 {
+                    Text("· \(hidden) holding secrets left out").font(Fonts.sans(12)).foregroundStyle(Palette.faint)
+                }
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(changes.enumerated()), id: \.element.id) { index, change in
+                    if index > 0 { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+                    FileChangeRow(change: change, selected: change.path == selected) { open(change.path) }
+                }
+            }
+            .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface) }
+            .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+}
+
+private struct FileChangeRow: View {
+    let change: WorkspaceChange
+    var selected = false
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let folder = (change.path as NSString).deletingLastPathComponent
+        let name = (change.path as NSString).lastPathComponent
+        Button(action: open) {
+            HStack(spacing: 8) {
+                (Text(folder.isEmpty ? "" : folder + "/").foregroundStyle(Palette.faint) + Text(name).foregroundStyle(Palette.text))
+                    .font(Fonts.mono(12.5))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Spacer(minLength: 8)
+                if change.status == "added" || change.status == "untracked" {
+                    Text("new").font(Fonts.sans(11, .medium)).foregroundStyle(Palette.ok)
+                } else if change.status == "deleted" {
+                    Text("deleted").font(Fonts.sans(11, .medium)).foregroundStyle(Palette.errorText)
+                }
+                Text("+\(change.added ?? 0)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
+                Text("−\(change.removed ?? 0)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.faint)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .background { Rectangle().fill(selected ? AskInk.chip : hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .overlay(alignment: .leading) {
+                if selected { Rectangle().fill(Palette.text).frame(width: 3) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(change.path)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Agentman's check of the work, in a line.
+private struct CheckLine: View {
+    let check: Verification
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            switch check.state {
+            case "checking":
+                Loader(size: 10)
+                Text("Checking…").foregroundStyle(Palette.muted)
+            case "failed", "concerns":
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.needsYou)
+                Text(check.summary ?? (check.state == "failed" ? "Its checks fail" : "Agentman has concerns")).foregroundStyle(Palette.needsYouText)
+            case "none":
+                EmptyView()
+            default:
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.muted)
+                Text(check.summary ?? "Checks pass").foregroundStyle(Palette.textSecondary)
+                Text("checked by Agentman").font(Fonts.sans(12)).foregroundStyle(Palette.faint)
+            }
+        }
+        .font(Fonts.sans(13.5))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// What git did, or why it didn't.
+private struct OutcomeLine: View {
+    let outcome: GitOutcome
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: outcome.failed ? "exclamationmark.triangle.fill" : "checkmark")
+                .foregroundStyle(outcome.failed ? Palette.errorText : Palette.ok)
+            Text(outcome.text)
+                .foregroundStyle(outcome.failed ? Palette.errorText : Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: 4)
+            if let url = outcome.url, let link = URL(string: url) {
+                Button("View PR") { NSWorkspace.shared.open(link) }.buttonStyle(.link)
+            }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.faint)
+                .help("Dismiss")
+        }
+        .font(Fonts.sans(13))
+    }
+}
+
+// MARK: - The task bar's buttons
+
+/// The task's branch in the task bar, with what's changed or waiting to be
+/// pushed; its menu has every git action, the copies, and History.
+struct BranchButton: View {
+    @Environment(AgentsStore.self) private var store
+    let session: Session
+    let work: TaskWork
+    let commit: (CommitSheet.Then) -> Void
+    let showHistory: () -> Void
+    let removeCopy: () -> Void
+    @State private var confirming: GitAction?
+    @State private var open = false
+
+    var body: some View {
+        let state = work.state
+        if let state, let branch = state.branch {
+            DropMenu(open: $open, width: 290) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Palette.muted)
+                    Text(branch).foregroundStyle(Palette.textSecondary).lineLimit(1)
+                    if let running = work.running {
+                        ProgressView().controlSize(.mini)
+                        Text(running).foregroundStyle(Palette.muted)
+                    } else if !work.changes.isEmpty {
+                        Text("+\(work.added)").foregroundStyle(Palette.ok)
+                        Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                    } else if state.ahead > 0 {
+                        Text("↑\(state.ahead)").foregroundStyle(Palette.workingText)
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Palette.faint)
+                }
+                .font(Fonts.mono(12))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open ? AskInk.chip.opacity(1.6) : AskInk.chip) }
+                .contentShape(Rectangle())
+            } content: {
+                DropMenuHeading(text: Self.summary(state))
+                let idle = work.running == nil
+                DropMenuRow("Commit to \(branch)…", enabled: state.changes > 0 && idle) { commit(.commit) }
+                DropMenuRow("Commit and push…", enabled: state.changes > 0 && (state.upstream != nil || state.remote != nil) && idle) {
+                    commit(.commitAndPush)
+                }
+                DropMenuRow("Create a pull request…", enabled: GitAction.canCreatePR(state) && idle) { confirming = .createPR }
+                DropMenuRow("Push", note: GitAction.canPush(state) ? nil : "nothing to push", enabled: GitAction.canPush(state) && idle) {
+                    confirming = .push
+                }
+                DropMenuDivider()
+                if Worktrees.inRepository(session.cwd) {
+                    DropMenuRow("Work on a copy (new worktree)…") {
+                        store.newAgentPreset = NewAgentPreset(folder: session.cwd, newWorktree: true)
+                        store.selection = .newAgent
+                    }
+                    if Worktrees.parts(of: session.cwd) != nil {
+                        DropMenuRow("Remove this copy…", action: removeCopy)
+                    }
+                }
+                DropMenuRow("History", trailing: "opens the panel", action: showHistory)
+            }
+            .fixedSize()
+            .help("Commit, push, or open a pull request")
+            .onAppear {
+                #if DEBUG
+                if AgentThreadView.pictureMenu == "branch" { open = true }
+                #endif
+            }
+            .alert(confirmTitle(state), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+                Button(confirming == .createPR ? "Create PR" : "Push") {
+                    let action = confirming
+                    confirming = nil
+                    work.run(action == .createPR ? [.createPR] : [.push], store: store, session: session.id)
+                }
+                Button("Cancel", role: .cancel) { confirming = nil }
+            }
+        }
+    }
+
+    private func confirmTitle(_ state: GitState) -> String {
+        guard let branch = state.branch else { return "" }
+        if confirming == .createPR { return "Open a pull request from \(branch)?" }
+        return state.onDefaultBranch ? "Push to \(branch), the default branch?" : "Push \(branch)?"
+    }
+
+    /// "On main · 2 files changed · 1 to push".
+    nonisolated static func summary(_ state: GitState) -> String {
+        var parts = ["On \(state.branch ?? "a detached HEAD")"]
+        if state.changes > 0 { parts.append(state.changes == 1 ? "1 file changed" : "\(state.changes) files changed") }
+        if state.ahead > 0 { parts.append("\(state.ahead) to push") }
+        if state.behind > 0 { parts.append("\(state.behind) behind") }
+        if state.ahead == 0, state.behind == 0 {
+            parts.append(state.upstream.map { "up to date with \($0.split(separator: "/").first.map(String.init) ?? $0)" } ?? "not pushed anywhere")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Above the box while the panel is closed: a finished task's changes, with
+/// the way to review them and to commit.
+struct ReadyToReviewBar: View {
+    @Environment(AgentsStore.self) private var store
+    let session: Session
+    let work: TaskWork
+    let review: () -> Void
+    let commit: () -> Void
+
+    var body: some View {
+        let changes = work.changes.count
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 9.5, weight: .heavy))
+                .foregroundStyle(Palette.muted)
+                .frame(width: 18, height: 18)
+                .background(AskInk.chip, in: Circle())
+            Text("Ready to review").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
+            Text(changes == 1 ? "1 file" : "\(changes) files").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
+            Text("+\(work.added)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
+            Text("−\(work.removed)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
+            if let check = store.manager.verifications[session.id], ["passed", "verified"].contains(check.state) {
+                Text("· checks pass").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 8)
+            Button("Review", action: review).buttonStyle(.brandSecondary)
+            Button("Commit", action: commit).buttonStyle(.brand)
+        }
+        .lineLimit(1)
+        .padding(.leading, 14)
+        .padding(.trailing, 9)
+        .padding(.vertical, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Look.site ? Color(light: 0xFCFBF9, dark: 0x141210) : Palette.surface)
+                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AskInk.wellEdge) }
+        }
+    }
+}
+
+/// In the editor's agent column, over the box: the task's changes ready to
+/// look at, and Review.
+struct PanelReadyCard: View {
+    let work: TaskWork
+    let review: () -> Void
+
+    var body: some View {
+        let count = work.changes.count
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Ready to review").font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
+                HStack(spacing: 4) {
+                    Text(count == 1 ? "1 file ·" : "\(count) files ·").foregroundStyle(Palette.muted)
+                    Text("+\(work.added)").foregroundStyle(Palette.ok)
+                    Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                }
+                .font(Fonts.sans(12))
+            }
+            Spacer(minLength: 8)
+            Button("Review", action: review).buttonStyle(.brand)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 9)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(EditorInk.code)
+                .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(EditorInk.line) }
+        }
+    }
+}

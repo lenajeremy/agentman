@@ -630,7 +630,7 @@ final class SiteShotsTests: XCTestCase {
                 var state = DaemonEvent(type: "git")
                 let branch = read.branch
                 state.git = GitState(sessionId: session.id, branch: branch, defaultBranch: "main", upstream: "origin/" + branch,
-                                     ahead: 0, behind: 0, aheadOfDefault: 0, remote: "origin", changes: listed.count)
+                                     ahead: fixtures.ahead[session.id] ?? 0, behind: 0, aheadOfDefault: 0, remote: "origin", changes: listed.count)
                 git[session.id] = state
             }
             self.changes = changes
@@ -807,6 +807,8 @@ final class SiteShotsTests: XCTestCase {
         var threadHits: MessageSearchResults
         var limits: Limits
         var runTitles: [String: String]
+        /// Commits each session's branch has that its remote doesn't.
+        var ahead: [String: Int] = [:]
         var managerSettings = ManagerSettings(chatModel: "default", briefModel: "default", effort: "medium", briefs: true,
                                               autoApprove: true, style: "", instructions: "", keySet: true)
 

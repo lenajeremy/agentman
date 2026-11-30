@@ -20,6 +20,9 @@ struct CommandPalette: View {
     @State private var searching: Task<Void, Never>?
     @State private var typedQuery = ""
 
+    /// What the box says before anything is typed.
+    static let placeholder = "Find a task or what was said, or start a new one"
+
     /// One thing the palette can do.
     struct Command {
         let item: PaletteItem
@@ -40,12 +43,14 @@ struct CommandPalette: View {
 
     var body: some View {
         PaletteView(
-            placeholder: "Go to an agent, run a command, or ask Agentman",
+            placeholder: Self.placeholder,
             results: results,
             choose: { item in
                 store.showPalette = false
                 if item.id.hasPrefix("ask:") {
                     ask(String(item.id.dropFirst(4)))
+                } else if item.id.hasPrefix("newtask:") {
+                    newTask(String(item.id.dropFirst(8)))
                 } else if let said, let hit = said.hits.first(where: { "said:" + $0.id == item.id }) {
                     // The message, found in the whole thread: the main window's.
                     if editor != nil { openWindow(id: "main") }
@@ -57,7 +62,13 @@ struct CommandPalette: View {
             },
             dismiss: { store.showPalette = false },
             typed: search,
-            status: pending ? "Searching messages…" : nil,
+            status: pending ? "Searching conversations…" : nil,
+            commandSubmit: { typed in
+                let words = typed.trimmingCharacters(in: .whitespaces)
+                guard !words.isEmpty else { return }
+                store.showPalette = false
+                newTask(words)
+            },
             query: query.isEmpty ? Self.testQuery : query
         )
         .task { await store.loadFolders() }
@@ -85,54 +96,73 @@ struct CommandPalette: View {
         AgentsStore.searchable(typedQuery) && said?.query != typedQuery
     }
 
-    /// Conversations whose messages have the words, under the commands and
-    /// agents, leaving out an agent already listed by its name.
+    /// Conversations whose messages have the words, under the tasks,
+    /// leaving out a task already listed by its name.
     private func saidRows(listed: [PaletteItem]) -> [PaletteItem] {
         guard let said else { return [] }
         let shown = Set(listed.map(\.id))
         return said.hits.compactMap { hit in
             guard let session = hit.session, !shown.contains("agent:" + session.id) else { return nil }
-            let folder = (session.cwd as NSString).lastPathComponent
+            let project = ProjectGroups.project(of: session.cwd).name
             let when = hit.date.map { " · " + Relative.short($0) } ?? ""
-            return PaletteItem(id: "said:" + hit.id, title: session.name, detail: folder + when,
+            return PaletteItem(id: "said:" + hit.id, title: session.name, detail: project + when,
                                icon: "text.bubble", snippet: SearchWords.snippet(hit, query: said.query),
-                               section: "In messages")
+                               section: "In conversations")
         }
     }
 
+    /// What a search shows: what is typed matched against the tasks, what
+    /// their conversations said, and what can be done, in that order; with
+    /// nothing typed, the tasks that matter now and the usual places. A
+    /// question goes to Agentman first.
     private func results(_ query: String) -> [PaletteItem] {
         let all = commands(for: query)
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        // Grouped while nothing is typed; ranked by match once something is.
-        guard !trimmed.isEmpty else { return all.prefix(40).map { Self.grouped($0.item) } }
-        var ranked = all
-            .filter { !$0.item.id.hasPrefix("ask:") }
+        guard !trimmed.isEmpty else {
+            let here = all.filter { $0.item.id.hasPrefix("here-") }
+            let tasks = all.filter { $0.item.id.hasPrefix("agent:") }.prefix(8)
+            let usual = ["new", "agentman", "agentman-chat", "usage", "away", "settings", "pair"]
+            let doing = usual.compactMap { id in all.first { $0.item.id == id } }
+            return (here + tasks + doing).map { Self.grouped($0.item) }
+        }
+        let ranked = all
+            .filter { !$0.item.id.hasPrefix("ask:") && !$0.item.id.hasPrefix("newtask:") }
             .compactMap { command in
                 [Fuzzy.score(trimmed, command.item.title), Fuzzy.score(trimmed, command.keywords)].compactMap { $0 }.max()
                     .map { (command.item, $0) }
             }
             .sorted { $0.1 > $1.1 }
-            .prefix(40)
-            .map(\.0)
-        // A question, or nothing that matches, goes to Agentman first.
-        if let ask = all.first(where: { $0.item.id.hasPrefix("ask:") })?.item {
-            if ranked.isEmpty || trimmed.hasSuffix("?") || trimmed.split(separator: " ").count >= 4 {
-                ranked.insert(ask, at: 0)
-            } else {
-                ranked.append(ask)
-            }
+            .map { Self.grouped($0.0) }
+        let here = ranked.filter { $0.id.hasPrefix("here-") }
+        let tasks = Array(ranked.filter { $0.id.hasPrefix("agent:") }.prefix(12))
+        let said = saidRows(listed: tasks)
+        let extra = all.map(\.item).filter { $0.id.hasPrefix("newtask:") || $0.id.hasPrefix("ask:") }.map(Self.grouped)
+        let question = trimmed.hasSuffix("?") || trimmed.split(separator: " ").count >= 4
+        let asking = extra.filter { $0.id.hasPrefix("ask:") }, starting = extra.filter { $0.id.hasPrefix("newtask:") }
+        let doing = (question ? asking + starting : starting + asking)
+            + ranked.filter { !$0.id.hasPrefix("here-") && !$0.id.hasPrefix("agent:") }.prefix(8)
+        // A question, or nothing else found: what can be done comes first.
+        if question || (tasks.isEmpty && said.isEmpty) {
+            return doing + here + tasks + said
         }
-        return ranked + saidRows(listed: ranked)
+        return here + tasks + said + doing
     }
 
-    /// A row with the heading of its group: the agent open now, the agents,
-    /// and everything else.
+    /// A row with the heading of its group: the task open now, the tasks,
+    /// and what can be done.
     nonisolated static func grouped(_ item: PaletteItem) -> PaletteItem {
         var item = item
         if item.section == nil {
-            item.section = item.id.hasPrefix("here-") ? "This agent" : item.id.hasPrefix("agent:") ? "Agents" : "Commands"
+            item.section = item.id.hasPrefix("here-") ? "This task" : item.id.hasPrefix("agent:") ? "Tasks" : "Do"
         }
         return item
+    }
+
+    /// The New task page, with what was typed in its box.
+    private func newTask(_ words: String) {
+        if editor != nil { openWindow(id: "main") }
+        store.newTaskWords = words
+        store.selection = .newAgent
     }
 
     private func ask(_ question: String) {
@@ -142,7 +172,7 @@ struct CommandPalette: View {
 
     /// What, chosen over an editor, happens in the editor itself.
     nonisolated static func staysInEditor(_ id: String) -> Bool {
-        id.hasPrefix("agent:") || id == "agentman" || id == "usage" || id.hasPrefix("editor:") || id == "open-folder"
+        id.hasPrefix("agent:") || id == "agentman" || id == "agentman-chat" || id == "usage" || id.hasPrefix("editor:") || id == "open-folder"
     }
 
     private func openAgent(_ id: String) {
@@ -166,13 +196,17 @@ struct CommandPalette: View {
     private func commands(for query: String) -> [Command] {
         var commands: [Command] = []
         let trimmed = query.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty {
+            commands.append(Command(item: PaletteItem(id: "newtask:" + trimmed, title: "New task: “\(trimmed)”",
+                                                      icon: "plus", shortcut: "⌘↩")) { newTask(trimmed) })
+        }
         if !trimmed.isEmpty, store.manager.settings?.keySet == true {
             // The question rides in the row's id, to be asked when chosen.
             commands.append(Command(item: PaletteItem(id: "ask:" + trimmed, title: "Ask Agentman: “\(trimmed)”",
                                                       icon: "sparkles", tint: Palette.working)) { ask(trimmed) })
         }
 
-        // The agent open now, first; not over an editor, which has its own.
+        // The task open now, first; not over an editor, which has its own.
         if editor == nil, case .agent(let id) = store.selection, let session = store.session(id) {
             let folder = session.cwd
             commands.append(Command(item: PaletteItem(id: "here-editor", title: "Open Its Folder in the Editor", detail: session.name,
@@ -187,27 +221,39 @@ struct CommandPalette: View {
             })
         }
 
-        // Agents, those that need the user first.
-        let agents = store.sessions.sorted {
-            ($0.state == .waitingInput ? 0 : 1, $0.name) < ($1.state == .waitingInput ? 0 : 1, $1.name)
+        // Tasks: those that need you first, then those working, then the
+        // latest; each with how it stands.
+        let rank: (Session) -> Int = { AgentsStore.filterState($0) == .waitingInput ? 0 : $0.state == .busy ? 1 : 2 }
+        let tasks = store.sessions.sorted {
+            (rank($0), -($0.lastActivityAt ?? 0)) < (rank($1), -($1.lastActivityAt ?? 0))
         }
-        for session in agents {
-            let state = session.state == .waitingInput ? "needs you" : session.state == .busy ? "working" : "idle"
+        for session in tasks {
+            let project = ProjectGroups.project(of: session.cwd).name
+            let (status, tint) = Self.standing(session)
             commands.append(Command(
-                item: PaletteItem(id: "agent:" + session.id, title: session.name,
-                                  detail: (session.cwd as NSString).lastPathComponent + " · " + state,
-                                  icon: "circle.fill", tint: Palette.dot(session.state)),
-                keywords: session.cwd + " " + AgentName.of(session.kind)
+                item: PaletteItem(id: "agent:" + session.id, title: session.name, detail: project,
+                                  agentKind: session.kind, status: status, statusTint: tint),
+                keywords: session.cwd + " " + project + " " + AgentName.of(session.kind)
             ) {
                 openAgent(session.id)
             })
         }
 
-        commands.append(Command(item: PaletteItem(id: "new", title: "New Agent", icon: "square.and.pencil", shortcut: "⌘N")) {
+        commands.append(Command(item: PaletteItem(id: "new", title: "New task", icon: "plus", shortcut: "⌘N")) {
             store.selection = .newAgent
         })
-        commands.append(Command(item: PaletteItem(id: "agentman", title: "Agentman", detail: "the conversation", icon: "bubble.left.and.text.bubble.right")) {
+        commands.append(Command(item: PaletteItem(id: "agentman", title: "Today", detail: "what needs you", icon: "sun.max"),
+                                keywords: "home inbox agentman") {
             openAgentman()
+        })
+        commands.append(Command(item: PaletteItem(id: "agentman-chat", title: "Talk to Agentman", icon: "bubble.left.and.text.bubble.right"),
+                                keywords: "chat conversation ask") {
+            if let editor {
+                editor.panelRoute = .agentman
+                editor.showAgentPanel = true
+            } else {
+                store.openAgentmanChat()
+            }
         })
         commands.append(Command(item: PaletteItem(id: "usage", title: "Usage", detail: "what the agents spent", icon: "chart.xyaxis.line"),
                                 keywords: "cost tokens spend money limits") {
@@ -217,18 +263,6 @@ struct CommandPalette: View {
                                 keywords: "summary catch up") {
             store.showAway(since: store.away.last?.since ?? Date().addingTimeInterval(-3600))
         })
-        for (state, title) in [(SessionState.waitingInput, "Show Agents That Need You"), (.busy, "Show Working Agents"), (.idle, "Show Idle Agents")] {
-            commands.append(Command(item: PaletteItem(id: "filter:\(state)", title: title, icon: "line.3.horizontal.decrease"),
-                                    keywords: "filter") {
-                store.stateFilter = state
-            })
-        }
-        commands.append(Command(item: PaletteItem(id: "filter:all", title: "Show All Agents", icon: "line.3.horizontal.decrease"),
-                                keywords: "filter clear") {
-            store.stateFilter = nil
-            store.folderFilter = nil
-        })
-
         commands.append(Command(item: PaletteItem(id: "open-folder", title: "Open a Folder in the Editor…",
                                                   icon: "chevron.left.forwardslash.chevron.right", shortcut: "⌘O")) {
             if let folder = EditorOpener.chooseFolder() { EditorOpener.open(folder: folder, with: openWindow) }
@@ -248,19 +282,17 @@ struct CommandPalette: View {
         }
 
         commands.append(Command(item: PaletteItem(id: "settings", title: "Settings", icon: "gearshape", shortcut: "⌘,")) {
-            openSettings()
+            store.showSettings()
         })
         commands.append(Command(item: PaletteItem(id: "pair", title: "Connect a Device…", detail: "a phone or tablet", icon: "qrcode"),
                                 keywords: "pair phone iphone ipad qr code") {
-            settingsTab = SettingsPage.devices.rawValue
             store.pairingRequested = true
-            openSettings()
+            store.showSettings(.devices)
         })
         for page in SettingsPage.allCases {
             commands.append(Command(item: PaletteItem(id: "settings:" + page.rawValue, title: "Settings: \(page.title)", icon: page.icon),
                                     keywords: "preferences") {
-                settingsTab = page.rawValue
-                openSettings()
+                store.showSettings(page)
             })
         }
         for (value, title) in [("light", "Use the Light Appearance"), ("dark", "Use the Dark Appearance"), ("system", "Match the Mac's Appearance")] {
@@ -271,5 +303,14 @@ struct CommandPalette: View {
             })
         }
         return commands
+    }
+
+    /// How a task stands, for its row's end.
+    nonisolated static func standing(_ session: Session) -> (String?, Color) {
+        if AgentsStore.filterState(session) == .waitingInput { return ("needs you", Palette.needsYouText) }
+        if session.state == .busy { return ("working", Palette.muted) }
+        if session.limit != nil { return ("out of usage", Palette.errorText) }
+        if session.state == .ended { return ("ended", Palette.faint) }
+        return (session.lastActivity.map { Relative.short($0) }, Palette.faint)
     }
 }

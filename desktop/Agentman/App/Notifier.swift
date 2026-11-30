@@ -108,6 +108,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 
+    /// Whether notifications may be shown: nil before the Mac has asked.
+    func permission() async -> Bool? {
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional: true
+        case .denied: false
+        default: nil
+        }
+    }
+
+    /// Asks the Mac now, as the first run's "Allow" does.
+    func askPermission() async -> Bool {
+        asked = true
+        return (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+    }
+
     /// Asks once, the first time there is something to say, rather than at
     /// launch.
     private func allowed() async -> Bool {

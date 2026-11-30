@@ -18,9 +18,14 @@ struct PaletteItem: Identifiable {
     var snippet: AttributedString? = nil
     /// The heading over a group of rows, shown above its first.
     var section: String? = nil
+    /// An agent's logo, shown instead of `icon`, for a task.
+    var agentKind: String? = nil
+    /// How it stands, at the row's end: "needs you", "working".
+    var status: String? = nil
+    var statusTint: Color = Palette.faint
 
     /// How tall the row is, for the list's height.
-    var height: CGFloat { snippet == nil ? 34 : 52 }
+    var height: CGFloat { snippet == nil ? 36 : 54 }
 }
 
 /// A floating search box with its results under it, in the manner of the
@@ -42,6 +47,8 @@ struct PaletteView: View {
     var accessory: AnyView? = nil
     /// Under the rows, or instead of them: "Searching…", "12 results".
     var status: String? = nil
+    /// ⌘Return: what was typed, used another way (a new task with it).
+    var commandSubmit: ((String) -> Void)? = nil
     @State var query = ""
     @State private var selected = 0
     @FocusState private var focused: Bool
@@ -50,7 +57,7 @@ struct PaletteView: View {
         let items = results(query)
         ZStack(alignment: .top) {
             // The window dimmed behind it, so it reads as in front.
-            Color.black.opacity(0.12)
+            Color.black.opacity(Look.site ? 0.22 : 0.12)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: dismiss)
             VStack(spacing: 0) {
@@ -78,7 +85,13 @@ struct PaletteView: View {
                             dismiss()
                             return .handled
                         }
+                        .onKeyPress(.return, phases: .down) { press in
+                            guard press.modifiers.contains(.command), let commandSubmit else { return .ignored }
+                            commandSubmit(query)
+                            return .handled
+                        }
                     if let accessory { accessory }
+                    KeyCap(text: "esc")
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 46)
@@ -92,12 +105,11 @@ struct PaletteView: View {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     if let section = Self.heading(items, at: index) {
                                         Text(section)
-                                            .font(TextStyle.label)
-                                            .foregroundStyle(Palette.faint)
+                                            .eyebrow(Palette.faint, classic: TextStyle.label)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .padding(.horizontal, 10)
-                                            .padding(.top, index == 0 ? 2 : 8)
-                                            .padding(.bottom, 2)
+                                            .padding(.top, index == 0 ? 4 : 12)
+                                            .padding(.bottom, 4)
                                     }
                                     row(item, selected: index == selected)
                                         .onTapGesture { choose(item) }
@@ -106,19 +118,22 @@ struct PaletteView: View {
                             }
                             .padding(6)
                         }
-                        .frame(height: min(Self.height(of: items) + 12, 380))
+                        .frame(height: min(Self.height(of: items) + 12, 420))
                         .onChange(of: selected) { _, now in
                             if items.indices.contains(now) { proxy.scrollTo(items[now].id) }
                         }
                     }
-                    Divider()
-                    // What it's doing, or how to use it.
-                    Text(status ?? Self.hints)
-                        .font(TextStyle.caption)
-                        .foregroundStyle(Palette.faint)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 7)
+                    // What it's doing, while it is: the keys need no telling,
+                    // with ⏎ on the chosen row and esc in the box.
+                    if let status {
+                        Divider()
+                        Text(status)
+                            .font(TextStyle.caption)
+                            .foregroundStyle(Palette.faint)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 7)
+                    }
                 } else if !query.isEmpty {
                     Divider()
                     Text(status ?? "Nothing matches")
@@ -128,8 +143,11 @@ struct PaletteView: View {
                         .padding(.vertical, 16)
                 }
             }
-            .frame(width: 580)
+            .frame(width: 620)
             .edged(14)
+            // The card's shadow, not every word's: without this each line
+            // cast a grey haze over the white.
+            .compositingGroup()
             .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
             .padding(.top, 70)
         }
@@ -137,13 +155,28 @@ struct PaletteView: View {
             focused = true
             typed?(query)
         }
+        // The box takes the keyboard once it's in the window; the message
+        // box, an AppKit view, can hold it a moment longer, so it asks again.
+        .task {
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(40))
+                if Self.holdsKeyboard() { break }
+                focused = true
+            }
+        }
         .onChange(of: query) {
             selected = 0
             typed?(query)
         }
     }
 
-    static let hints = "↑↓ to move · ↵ to open · esc to close"
+
+    /// Whether a text field (its field editor) has the keyboard in the
+    /// key window.
+    @MainActor static func holdsKeyboard() -> Bool {
+        guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+        return editor.isFieldEditor
+    }
 
     /// A group's heading, over the first of its rows.
     static func heading(_ items: [PaletteItem], at index: Int) -> String? {
@@ -153,46 +186,92 @@ struct PaletteView: View {
 
     static func height(of items: [PaletteItem]) -> CGFloat {
         items.indices.reduce(0) { total, index in
-            total + items[index].height + (heading(items, at: index) == nil ? 0 : 28)
+            total + items[index].height + (heading(items, at: index) == nil ? 0 : 34)
         }
     }
 
     @ViewBuilder private func row(_ item: PaletteItem, selected: Bool) -> some View {
-        if let snippet = item.snippet {
-            VStack(alignment: .leading, spacing: 3) {
-                titleRow(item)
-                Text(snippet)
-                    .font(TextStyle.caption)
-                    .lineLimit(1)
-                    .padding(.leading, 28)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 50)
-            .background(selected ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(Rectangle())
-        } else {
-            titleRow(item)
+        Group {
+            if let snippet = item.snippet {
+                // What was said first, quoted; whose and where under it.
+                HStack(alignment: .top, spacing: 10) {
+                    icon(item).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        (Text("“") + Text(snippet) + Text("”"))
+                            .font(Fonts.sans(13.5))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                        Text([item.title, item.detail].compactMap { $0 }.joined(separator: " · "))
+                            .font(TextStyle.caption)
+                            .foregroundStyle(Palette.faint)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    trailing(item, selected: selected)
+                }
                 .padding(.horizontal, 10)
-                .frame(height: 32)
-                .background(selected ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .contentShape(Rectangle())
+                .frame(height: 52)
+            } else {
+                titleRow(item, selected: selected)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+            }
         }
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Look.site ? Self.chosenFill : Palette.fill)
+                    .overlay {
+                        if Look.site {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.flood, lineWidth: 1.5)
+                        }
+                    }
+            }
+        }
+        .contentShape(Rectangle())
     }
 
-    private func titleRow(_ item: PaletteItem) -> some View {
-        HStack(spacing: 10) {
-            Group {
-                if let fileIcon = item.fileIcon {
-                    Image(fileIcon)
-                        .resizable()
-                        .frame(width: 15, height: 15)
-                } else {
-                    Image(systemName: item.icon)
-                        .font(.system(size: 12))
-                        .foregroundStyle(item.tint)
-                }
+    @ViewBuilder private func icon(_ item: PaletteItem) -> some View {
+        Group {
+            if let kind = item.agentKind {
+                AgentMark(kind: kind, size: 14)
+            } else if let fileIcon = item.fileIcon {
+                Image(fileIcon)
+                    .resizable()
+                    .frame(width: 15, height: 15)
+            } else {
+                Image(systemName: item.icon)
+                    .font(.system(size: 12))
+                    .foregroundStyle(item.tint)
             }
-            .frame(width: 18)
+        }
+        .frame(width: 18)
+    }
+
+    /// The row's end: how it stands, its shortcut, and ⏎ while chosen.
+    @ViewBuilder private func trailing(_ item: PaletteItem, selected: Bool) -> some View {
+        HStack(spacing: 10) {
+            if let status = item.status {
+                Text(status)
+                    .font(TextStyle.caption)
+                    .foregroundStyle(item.statusTint)
+            }
+            if let shortcut = item.shortcut {
+                Text(shortcut)
+                    .font(TextStyle.caption)
+                    .foregroundStyle(Palette.muted)
+            } else if selected {
+                Image(systemName: "return")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .fixedSize()
+    }
+
+    private func titleRow(_ item: PaletteItem, selected: Bool) -> some View {
+        HStack(spacing: 10) {
+            icon(item)
             if let line = item.line {
                 Text(line)
                     .font(Fonts.mono(12))
@@ -215,11 +294,30 @@ struct PaletteView: View {
                     .fixedSize(horizontal: item.line != nil, vertical: false)
             }
             Spacer(minLength: 8)
-            if let shortcut = item.shortcut {
-                Text(shortcut)
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.muted)
-            }
+            trailing(item, selected: selected)
         }
+    }
+}
+
+extension PaletteView {
+    /// The chosen row: the site's orange, clearly, with its edge. (Filled
+    /// solid it would hide Claude's orange mark.)
+    static var chosenFill: Color { Color(light: 0xFFDCC8, dark: 0x4A2210) }
+}
+
+/// A key's name in a small box: "esc".
+private struct KeyCap: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(Fonts.sans(11, .medium))
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background {
+                RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line)
+            }
+            .accessibilityHidden(true)
     }
 }

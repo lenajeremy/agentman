@@ -34,7 +34,7 @@ extension SiteShotsTests {
 
     private func hasPalette(in window: NSWindow) -> Bool {
         guard let content = window.contentView else { return false }
-        return Self.views(NSTextField.self, in: content).contains { ($0.placeholderString ?? "").hasPrefix("Go to an agent") }
+        return Self.views(NSTextField.self, in: content).contains { $0.placeholderString == CommandPalette.placeholder }
     }
 
     /// The palette over the editor, and the Usage popover's content. Runs

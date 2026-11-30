@@ -163,6 +163,143 @@ final class EditorStore {
     var showAgentPanel = UserDefaults.standard.bool(forKey: "agentPanelOpen") {
         didSet { UserDefaults.standard.set(showAgentPanel, forKey: "agentPanelOpen") }
     }
+
+    /// Lines picked in the code, on their way to the agent beside it (⌘L to
+    /// ask about them, ⌘I to have them changed): the panel takes them.
+    struct LinesForAgent: Equatable {
+        let id = UUID()
+        /// "CheckoutSheet.tsx:15–22", on the chip in the message box.
+        let label: String
+        /// What the agent reads: where the lines are, and the lines.
+        let text: String
+        let edit: Bool
+    }
+    var linesForAgent: LinesForAgent?
+
+    // MARK: - Reviewing what changed
+
+    /// Goes up when a changed file changes on disk again: views showing
+    /// whether one was looked at read it.
+    private(set) var changeRevision = 0
+    @ObservationIgnored private var changeStamps: [String: String] = [:]
+
+    /// The changed file being reviewed, in place of the code; nil while not.
+    var reviewPath: String?
+    /// How many changes the file being reviewed has, for the status bar.
+    var reviewChangeCount = 0
+    /// The files looked at, each with the diff it had then: changed again,
+    /// it's to look at again.
+    private(set) var looked: [String: String] = [:]
+    private var lookedKey: String { "editorLooked:" + root.path }
+
+    /// Starts reviewing a file, or the first changed one not looked at yet.
+    func review(_ path: String? = nil) {
+        let paths = marks.keys.sorted()
+        guard let path = path ?? paths.first(where: { !isLooked($0) }) ?? paths.first else { return }
+        UserDefaults.standard.set("changes", forKey: "editorLeftTab")
+        reviewPath = path
+    }
+
+    /// Back to the code: the file reviewed, open.
+    func endReview() {
+        if let path = reviewPath, marks[path] != .deleted { open(path) }
+        reviewPath = nil
+    }
+
+    /// Whether the file was looked at as it is now: its size and time on
+    /// disk then, still. Changed again since, it's to look at again.
+    func isLooked(_ path: String) -> Bool {
+        guard let seen = looked[path] else { return false }
+        return seen == stamp(path)
+    }
+
+    func setLooked(_ path: String, _ on: Bool) {
+        if looked.isEmpty, let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
+        looked[path] = on ? stamp(path) : nil
+        UserDefaults.standard.set(looked, forKey: lookedKey)
+    }
+
+    func loadLooked() {
+        if let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
+    }
+
+    /// The file's size and when it last changed; "gone" once deleted.
+    func stamp(_ path: String) -> String {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(path).path) else { return "gone" }
+        let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        let time = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(size):\(Int64(time * 1000))"
+    }
+
+    /// A file's changes since the last commit, as a unified diff: a new file
+    /// whole, as added lines.
+    func diff(of path: String) async -> String {
+        if marks[path] == .untracked || marks[path] == .added {
+            if let text = await Git.run(["diff", "--no-color", "-U3", "--no-index", "--", "/dev/null", path], in: root, accept: [0, 1]),
+               !text.isEmpty { return text }
+        }
+        return await Git.run(["diff", "--no-color", "-U3", "HEAD", "--", path], in: root) ?? ""
+    }
+
+    /// Puts one change back as it was: the lines it made become the lines it
+    /// replaced. Refused while the file has unsaved edits, or once its lines
+    /// are no longer the change's.
+    func undo(_ change: ReviewChange, in path: String) -> String? {
+        if documents.first(where: { $0.path == path })?.isDirty == true {
+            return "Save or revert \((path as NSString).lastPathComponent) first: it has edits of yours."
+        }
+        let url = root.appendingPathComponent(path)
+        guard let data = try? Data(contentsOf: url) else { return "That file couldn't be read." }
+        let text = String(decoding: data, as: UTF8.self)
+        let ending = text.hasSuffix("\n")
+        var lines = text.components(separatedBy: "\n")
+        if ending { lines.removeLast() }
+        let start = max(change.newStart - 1, 0)
+        let now = change.newLines
+        guard start + now.count <= lines.count, Array(lines[start..<(start + now.count)]) == now else {
+            return "That part of the file has changed since: open it to undo by hand."
+        }
+        lines.replaceSubrange(start..<(start + now.count), with: change.oldLines)
+        let written = lines.joined(separator: "\n") + (ending && !lines.isEmpty ? "\n" : "")
+        do {
+            try Data(written.utf8).write(to: url, options: .atomic)
+        } catch {
+            return "That file couldn't be written."
+        }
+        return nil
+    }
+
+    /// ⌘L: with lines picked, asks the agent about them; without, shows or
+    /// hides the agent.
+    func askOrTogglePanel() {
+        if active?.selectedLines != nil {
+            sendSelectionToAgent(edit: false)
+        } else {
+            showAgentPanel.toggle()
+        }
+    }
+
+    /// The picked lines into the agent's message box, the panel open.
+    func sendSelectionToAgent(edit: Bool) {
+        guard let document = active, let lines = document.selectedLines, let monaco else { return }
+        monaco.selectionText { [weak self] text in
+            guard let self, !text.isEmpty else { return }
+            let message = Self.linesMessage(path: document.path, lines: lines, text: text)
+            self.showAgentPanel = true
+            self.linesForAgent = LinesForAgent(label: message.label, text: message.text, edit: edit)
+        }
+    }
+
+    /// "CheckoutSheet.tsx:15–22", and the lines as the agent reads them: the
+    /// file and its lines named, the code fenced in its language.
+    nonisolated static func linesMessage(path: String, lines: ClosedRange<Int>, text: String) -> (label: String, text: String) {
+        let name = (path as NSString).lastPathComponent
+        let span = lines.count == 1 ? "\(lines.lowerBound)" : "\(lines.lowerBound)–\(lines.upperBound)"
+        let words = lines.count == 1 ? "line \(lines.lowerBound)" : "lines \(lines.lowerBound)–\(lines.upperBound)"
+        let fence = text.contains("```") ? "````" : "```"
+        let language = (path as NSString).pathExtension
+        return ("\(name):\(span)", "In `\(path)`, \(words):\n\(fence)\(language)\n\(text)\n\(fence)")
+    }
     /// What the panel shows: nil until it first opens, when it picks the
     /// agent working on the folder.
     var panelRoute: PanelRoute?
@@ -745,6 +882,13 @@ final class EditorStore {
             let status = await Git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: root) ?? ""
             let parsed = GitStatus.parse(status, prefix: prefix.trimmingCharacters(in: .whitespacesAndNewlines))
             if parsed.marks != marks { marks = parsed.marks }
+            // A changed file changed again (an agent editing it): the list
+            // of what to look at reads its ticks again.
+            let stamps = Dictionary(uniqueKeysWithValues: marks.keys.map { ($0, stamp($0)) })
+            if stamps != changeStamps {
+                changeStamps = stamps
+                changeRevision += 1
+            }
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }
@@ -923,7 +1067,9 @@ enum GitStatus {
 /// Runs git without taking its index lock, so a refresh never gets in the
 /// way of an agent committing at the same moment.
 enum Git {
-    static func run(_ arguments: [String], in folder: URL) async -> String? {
+    /// What git printed, or nil when it failed. `accept` are the exit codes
+    /// that aren't failures (a diff of a new file exits 1).
+    static func run(_ arguments: [String], in folder: URL, accept: Set<Int32> = [0]) async -> String? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
@@ -943,7 +1089,7 @@ enum Git {
                 }
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                continuation.resume(returning: process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil)
+                continuation.resume(returning: accept.contains(process.terminationStatus) ? String(decoding: data, as: UTF8.self) : nil)
             }
         }
     }

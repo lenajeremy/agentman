@@ -359,7 +359,7 @@ struct BoardView: View {
 }
 
 /// Which agent the Board's commit modal is for.
-private struct BoardCommitTarget: Identifiable {
+struct BoardCommitTarget: Identifiable {
     let id: String
 }
 
@@ -434,7 +434,7 @@ private struct HandledRow: View {
 }
 
 /// What a column holds, and how it says so.
-private enum BoardColumnKind {
+enum BoardColumnKind {
     case needsYou, working, idle
 
     var title: String {
@@ -654,7 +654,7 @@ private struct BoardPastHits: View {
     }
 }
 
-private struct BoardCard: View {
+struct BoardCard: View {
     @Environment(AgentsStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     let session: Session
@@ -1189,7 +1189,7 @@ private struct BoardProgress: View {
 }
 
 /// Something to do with an idle agent, a click away, as a small chip.
-private struct BoardLink: View {
+struct BoardLink: View {
     struct Item: Identifiable {
         let title: String
         let symbol: String

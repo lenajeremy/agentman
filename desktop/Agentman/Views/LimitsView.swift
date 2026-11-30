@@ -14,7 +14,11 @@ struct LimitsPage: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = now ?? context.date
-            VStack(alignment: .leading, spacing: 34) {
+            VStack(alignment: .leading, spacing: 30) {
+                Text("What's left of each plan before it pauses. The dark line on each bar is where you'd be if you spread your use evenly, so a bar shorter than its line is running out early.")
+                    .font(Fonts.sans(12.5))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
                 ForEach(limits.agents, id: \.kind) { agent in
                     LimitsSection(agent: agent, now: now)
                 }
@@ -80,11 +84,15 @@ private struct LimitsSection: View {
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
-            VStack(spacing: 10) {
-                ForEach(windows) { window in
+            // One card for the agent, a row a window.
+            VStack(spacing: 0) {
+                ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
+                    if index > 0 { Rectangle().fill(AskInk.hairline).frame(height: 1) }
                     LimitCard(window: window, color: Palette.agent(agent.kind), now: now)
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .edged(10, fill: .clear, depth: 3)
         }
     }
 }
@@ -112,7 +120,7 @@ private struct LimitCard: View {
                     Text("\(left)%")
                         .font(Fonts.display(28))
                         .monospacedDigit()
-                        .foregroundStyle(left == 0 ? Palette.errorText : Palette.text)
+                        .foregroundStyle(left == 0 ? Palette.errorText : pace == .ahead ? Palette.needsYouText : Palette.text)
                     Text("left")
                         .font(Fonts.sans(12.5))
                         .foregroundStyle(Palette.muted)
@@ -146,7 +154,8 @@ private struct LimitCard: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 15)
-        .edged(10, depth: 3)
+        // Running out early: a warm wash on its row.
+        .background(pace == .ahead ? Palette.needsYouWash : Palette.surface)
         .accessibilityElement(children: .combine)
     }
 }
@@ -264,5 +273,47 @@ enum LimitsFormat {
         let ago = now.timeIntervalSince(agent.checked)
         let when = ago < 60 ? "just now" : span(ago) + " ago"
         return agent.lastTurn == true ? "As of its last reply, " + when : "Checked " + when
+    }
+}
+
+extension LimitsFormat {
+    /// The plan running out soonest ahead of its pace, said in a line: "Claude
+    /// Code's weekly limit has 14% left and resets in 2d 4h. You're using it
+    /// faster than the week passes."; nil while none is.
+    static func warning(_ limits: Limits, now: Date) -> String? {
+        var worst: (agent: Limits.Agent, window: Limits.Window, left: Int)?
+        for agent in limits.agents {
+            for window in agent.windows ?? [] where pace(window, now: now) == .ahead {
+                let remaining = left(window)
+                if worst == nil || remaining < worst!.left { worst = (agent, window, remaining) }
+            }
+        }
+        guard let worst else { return nil }
+        let name = worst.window.label.lowercased()
+        let period = name.hasPrefix("weekly") ? "the week passes" : name.hasPrefix("session") ? "the session passes" : "its window passes"
+        let resets = Self.resets(worst.window, now: now).map { " and " + $0.prefix(1).lowercased() + $0.dropFirst() } ?? ""
+        return "\(AgentName.of(worst.agent.kind))'s \(name) limit has \(worst.left)% left\(resets). You're using it faster than \(period)."
+    }
+}
+
+/// Over the spending: a plan running out early, and the way to its limits.
+struct LimitWarning: View {
+    let text: String
+    let open: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.needsYouText)
+            Text(text).font(Fonts.sans(13)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 10)
+            Button("See limits →", action: open)
+                .buttonStyle(.plain)
+                .font(Fonts.sans(13, .medium))
+                .foregroundStyle(Palette.needsYouText)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Palette.needsYouWash, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.needsYouEdge))
     }
 }

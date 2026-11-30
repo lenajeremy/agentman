@@ -106,6 +106,9 @@ struct EditorWindow: View {
     @State private var keyMonitor: Any?
     @AppStorage("terminalHeight") private var terminalHeight = 260.0
     @AppStorage("agentPanelWidth") private var panelWidth = 400.0
+    /// The files column, shown or folded away (⌘B).
+    @AppStorage(EditorWindow.filesKey) private var showFiles = true
+    static let filesKey = "editorFilesOpen"
     /// The window's size, kept as it changes, for what is sized by it.
     @State private var size = CGSize(width: 1200, height: 800)
 
@@ -143,8 +146,10 @@ struct EditorWindow: View {
             editorHeader
             HSplitView {
             // Dragged wider or narrower at its edge, within reason.
-            FileTree(store: store, naming: $naming)
-                .frame(minWidth: 180, idealWidth: 240, maxWidth: 420)
+            if showFiles {
+                FileColumn(store: store, naming: $naming)
+                    .frame(minWidth: 180, idealWidth: 236, maxWidth: 420)
+            }
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -152,7 +157,7 @@ struct EditorWindow: View {
                         if !store.documents.isEmpty || store.changesSession != nil {
                             TabStrip(store: store)
                         }
-                        if let document = store.active, !store.showingChanges {
+                        if let document = store.active, !store.showingChanges, store.reviewPath == nil {
                             PathBar(store: store, document: document)
                             DiskBanner(document: document, close: { store.close(document) })
                         }
@@ -171,6 +176,10 @@ struct EditorWindow: View {
                             }
                             if let tab = store.workspaceTab, let id = store.changesSession {
                                 EditorChanges(session: agents.session(id), tab: tab)
+                            }
+                            // Reviewing what changed, in place of the code.
+                            if let path = store.reviewPath {
+                                ReviewDiff(store: store, path: path).id(path)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -205,7 +214,7 @@ struct EditorWindow: View {
                     }
                 }
             }
-            .background(Palette.paper)
+            .background(EditorInk.code)
             .animation(.easeOut(duration: 0.18), value: store.showAgentPanel)
             }
             // Across the whole window, under the tree too, so what it says
@@ -217,7 +226,7 @@ struct EditorWindow: View {
         // narrow window widens the window.
         .frame(minWidth: store.showAgentPanel ? Self.minimumWithPanel : Self.minimumWidth, minHeight: Self.minimumHeight)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .background(Palette.paper)
+        .background(EditorInk.side)
         .ignoresSafeArea(.container, edges: .top)
         // ⌘K, over this editor: agents open in its panel.
         .overlay {
@@ -324,35 +333,50 @@ struct EditorWindow: View {
         }
     }
 
+    /// The project and its branch, then search and the three parts that
+    /// show and hide: the files, the terminal, the agent.
     private var editorHeader: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                AgentmanBadge(size: 20)
-                Text("Agentman").font(Fonts.heading(13))
-            }
-            .padding(.leading, headerLeading)
-            .frame(width: 240, alignment: .leading)
-            // The folder is named above the tree; up here, its branch.
+        let place = ProjectGroups.project(of: store.root.path)
+        let group = ProjectGroups.make(agents.sessions).first { $0.id == place.id }
+            ?? ProjectGroup(id: place.id, name: place.name, folder: store.root.path, sessions: [])
+        return HStack(spacing: 8) {
+            ProjectTile(group: group, size: 18)
+                .padding(.leading, headerLeading - 14)
+            Text(place.name)
+                .font(Fonts.sans(13, .semibold))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+                .help((store.root.path as NSString).abbreviatingWithTildeInPath)
             if let branch = store.branch {
+                Text("/").foregroundStyle(Palette.faint)
                 Label(branch, systemImage: "arrow.triangle.branch")
                     .labelStyle(.titleAndIcon)
-                    .font(Fonts.sans(12.5, .medium))
-                    .foregroundStyle(Palette.textSecondary)
+                    .font(Fonts.sans(13))
+                    .foregroundStyle(Palette.muted)
                     .lineLimit(1)
                     .help("The branch checked out in \(store.name)")
             }
             Spacer(minLength: 8)
-            ChromeButton(symbol: "magnifyingglass", help: "Go to file (⌘P)") { store.quickOpen = true }
-            ChromeButton(symbol: "terminal", help: "Toggle terminal", active: store.showTerminal) { store.showTerminal.toggle() }
-            ChromeButton(symbol: "folder", help: "Show in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([store.active?.url ?? store.root])
+            // The Mac's own symbols, all at one weight.
+            EditorBarButton(help: "Search in the folder (⇧⌘F)") { store.showSearch() } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 13))
             }
-            ChromeButton(symbol: "sidebar.right", help: "Toggle agent conversation", active: store.showAgentPanel) { store.showAgentPanel.toggle() }
+            EditorBarButton(help: showFiles ? "Hide the files (⌘B)" : "Show the files (⌘B)", on: showFiles) { showFiles.toggle() } label: {
+                Image(systemName: "sidebar.left").font(.system(size: 13))
+            }
+            EditorBarButton(help: "Terminal (⌃`)", on: store.showTerminal) { store.showTerminal.toggle() } label: {
+                Image(systemName: "rectangle.bottomthird.inset.filled").font(.system(size: 13))
+            }
+            EditorBarButton(help: "The agent (⌘L)", on: store.showAgentPanel) { store.showAgentPanel.toggle() } label: {
+                Image(systemName: "sidebar.right").font(.system(size: 13))
+            }
         }
-        .padding(.trailing, 14)
-        .frame(height: 32)
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
-        .windowTopBar()
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .frame(height: 40)
+        .background(EditorInk.side)
+        .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
+        .zIndex(1)
     }
 
     /// ⌘W closes the tab in front, and the window once no tab is left.
@@ -454,36 +478,23 @@ private struct FileTree: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .background(Palette.sidebar)
+        .background(EditorInk.side)
         .tint(Palette.muted)
-        .background(SiblingReader<NSOutlineView> { store.treeView = $0 })
+        // The chosen row draws its own soft fill (FileRow): the system's
+        // was a black bar the name all but vanished in.
+        // Small rows, as the board's: 24 points, whatever size the Mac's
+        // own sidebars are set to.
+        .environment(\.sidebarRowSize, .small)
+        .background(SiblingReader<NSOutlineView> {
+            store.treeView = $0
+            if $0.selectionHighlightStyle != .none { $0.selectionHighlightStyle = .none }
+        })
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                // The folder this editor is for, where the tree starts; as
-                // tall as the tabs beside it and the agent panel's header,
-                // with the same line under it, so the three read as one row.
-                HStack(spacing: 6) {
-                    Text(store.name)
-                        .font(Fonts.heading(13, classic: Fonts.sans(12.5, .semibold)))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help((store.root.path as NSString).abbreviatingWithTildeInPath)
-                    Spacer(minLength: 4)
-                    ChromeButton(symbol: "doc.badge.plus", help: "New file") { naming = Naming(kind: .file, folder: "") }
-                    ChromeButton(symbol: "folder.badge.plus", help: "New folder") { naming = Naming(kind: .folder, folder: "") }
-                }
-                .foregroundStyle(Palette.muted)
-                .padding(.leading, 14)
-                .padding(.trailing, 10)
-                .frame(height: 38)
-                .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
-                if store.treeFilter != nil {
+            if store.treeFilter != nil {
                 TreeFilterBar(store: store)
                     .task { await store.loadAllFiles() }
-                }
+                    .background(EditorInk.side)
             }
-            .background(Palette.sidebar)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.trashing.isEmpty {
@@ -581,14 +592,14 @@ private struct FileRow: View {
         let quiet = entry.name.hasPrefix(".") || EditorStore.quietFolders.contains(entry.name)
         let open = store.documents.first { $0.path == entry.path }
         HStack(spacing: 6) {
-            FileTypeIcon(name: entry.name, directory: entry.isDirectory,
-                         open: entry.isDirectory && store.isExpanded(entry.path), size: 15)
-                .frame(width: 16)
+            if !entry.isDirectory {
+                FileBadge(name: entry.name)
+            }
             if store.renamingInTree == entry.path {
                 TreeRenameField(store: store, entry: entry)
             } else {
                 FileNameText(name: entry.name)
-                    .font(Fonts.sans(12.5))
+                    .font(Fonts.sans(13))
                     .foregroundStyle(store.marked.contains(entry.path) ? Palette.workingText : mark?.tint ?? (quiet ? Palette.faint : Palette.text))
                     .strikethrough(mark == .deleted)
             }
@@ -612,8 +623,189 @@ private struct FileRow: View {
                     .help("Something inside changed")
             }
         }
+        .padding(.vertical, 1)
+        .background {
+            if store.selection == entry.path {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(EditorInk.row)
+                    .padding(.horizontal, -8)
+                    .padding(.vertical, -2)
+            }
+        }
         // Cut with x: faded until p puts it somewhere.
         .opacity(store.treeClipboard.map { $0.cut && $0.paths.contains(entry.path) } == true ? 0.45 : 1)
+    }
+}
+
+/// The left column: the folder's files, or what changed in it, with a new
+/// file at the end of their tabs.
+private struct FileColumn: View {
+    @Bindable var store: EditorStore
+    @Binding var naming: Naming?
+    @AppStorage("editorLeftTab") private var tab = "files"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .bottom, spacing: 16) {
+                columnTab("Files", "files")
+                columnTab("Changes", "changes", count: store.marks.count)
+                Spacer(minLength: 4)
+                EditorBarButton(help: "New file") { naming = Naming(kind: .file, folder: "") } label: {
+                    Image(systemName: "doc.badge.plus").font(.system(size: 12))
+                }
+                .padding(.bottom, 4)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 6)
+            .frame(height: 34, alignment: .bottom)
+            .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
+            if tab == "changes" {
+                ChangedFiles(store: store)
+            } else {
+                FileTree(store: store, naming: $naming)
+            }
+        }
+        .background(EditorInk.side)
+    }
+
+    private func columnTab(_ title: String, _ id: String, count: Int = 0) -> some View {
+        let selected = tab == id
+        return Button { tab = id } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(Fonts.sans(12.5, selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Palette.text : Palette.muted)
+                if count > 0 {
+                    Text(String(count))
+                        .font(Fonts.sans(10, .semibold))
+                        .foregroundStyle(Palette.needsYouText)
+                        .padding(.horizontal, 5)
+                        .frame(height: 15)
+                        .background(Palette.needsYou.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+            }
+            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) {
+                if selected { Rectangle().fill(Palette.text).frame(height: 2) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// What changed in the folder, as a list to go through: who changed it,
+/// each file with a box to tick once looked at, and how many are.
+private struct ChangedFiles: View {
+    @Environment(AgentsStore.self) private var agents
+    let store: EditorStore
+    @State private var counts: [String: (added: Int, removed: Int)] = [:]
+
+    var body: some View {
+        let paths = store.marks.keys.sorted()
+        if paths.isEmpty {
+            Text("Nothing has changed since the last commit.")
+                .font(Fonts.sans(12.5))
+                .foregroundStyle(Palette.muted)
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            let who = EditorChanger.find(path: paths[0], root: store.root.path, sessions: agents.sessions,
+                                         briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
+            let _ = store.changeRevision
+            let looked = paths.filter { store.isLooked($0) }.count
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(who ?? "The agents") changed \(paths.count == 1 ? "1 file" : "\(paths.count) files"). Tick each one once you've looked.")
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                    ForEach(paths, id: \.self) { path in
+                        // The tick worked out here, where the list reads the
+                        // files changing again, so each row redraws with it.
+                        ChangedFileRow(store: store, path: path, mark: store.marks[path], counts: counts[path],
+                                       looked: store.isLooked(path))
+                    }
+                    Text("\(looked) of \(paths.count) looked at")
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(Palette.faint)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 10)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 6)
+            }
+            .onAppear { store.loadLooked() }
+            .task(id: paths) { counts = await Self.counts(in: store, paths: paths) }
+        }
+    }
+
+    /// Lines added and taken out of each file since the last commit; a new
+    /// file's lines, all added.
+    static func counts(in store: EditorStore, paths: [String]) async -> [String: (added: Int, removed: Int)] {
+        var counts: [String: (added: Int, removed: Int)] = [:]
+        for line in (await Git.run(["diff", "--numstat", "HEAD"], in: store.root) ?? "").split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 2)
+            guard parts.count == 3 else { continue }
+            counts[String(parts[2])] = (Int(parts[0]) ?? 0, Int(parts[1]) ?? 0)
+        }
+        for path in paths where counts[path] == nil && (store.marks[path] == .untracked || store.marks[path] == .added) {
+            let data = (try? Data(contentsOf: store.root.appendingPathComponent(path))) ?? Data()
+            counts[path] = (String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).count - 1, 0)
+        }
+        return counts
+    }
+}
+
+private struct ChangedFileRow: View {
+    let store: EditorStore
+    let path: String
+    let mark: GitMark?
+    var counts: (added: Int, removed: Int)?
+    let looked: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let name = (path as NSString).lastPathComponent
+        let folder = (path as NSString).deletingLastPathComponent
+        Button { store.review(path) } label: {
+            HStack(spacing: 8) {
+                Button {
+                    store.setLooked(path, !looked)
+                } label: { LookedBox(on: looked) }
+                .buttonStyle(.plain)
+                .help("Looked at")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name)
+                        .font(Fonts.sans(13))
+                        .foregroundStyle(mark?.tint ?? Palette.text)
+                        .strikethrough(mark == .deleted)
+                        .lineLimit(1)
+                    if !folder.isEmpty {
+                        Text(folder).font(Fonts.sans(11)).foregroundStyle(Palette.faint).lineLimit(1).truncationMode(.head)
+                    }
+                }
+                Spacer(minLength: 4)
+                if let counts {
+                    Text("+\(counts.added)").font(Fonts.mono(11)).foregroundStyle(Palette.ok)
+                    if counts.removed > 0 { Text("−\(counts.removed)").font(Fonts.mono(11)).foregroundStyle(Palette.errorText) }
+                } else if let mark {
+                    Text(mark.letter).font(Fonts.mono(10.5, .medium)).foregroundStyle(mark.tint)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(store.reviewPath == path ? EditorInk.row : hovering ? EditorInk.row.opacity(0.5) : .clear)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(path)
     }
 }
 
@@ -691,28 +883,16 @@ private struct TabStrip: View {
     var body: some View {
         // Two tabs with one name show their folders too.
         let names = Dictionary(grouping: store.documents, by: \.name)
+        HStack(spacing: 0) {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
-                if let agent {
+                if let agent, !store.workspaceTabs.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(store.workspaceTabs) { item in
                             PanelTab(tab: item, selected: item == store.workspaceTab,
                                      select: { store.showWorkspace(item, of: agent) },
                                      close: { store.closeWorkspace(item) })
                         }
-                        Menu {
-                            ForEach([RightPanelTab.diff, .history]) { item in
-                                Button { store.showWorkspace(item, of: agent) } label: { Label(item.title, systemImage: item.symbol) }
-                            }
-                        } label: {
-                            Image(systemName: "plus").font(.system(size: 11, weight: .medium))
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .foregroundStyle(Palette.muted)
-                        .padding(.leading, 4)
-                        .help("Open the agent's changes or history")
                     }
                     .padding(.leading, 10)
                     .padding(.trailing, 8)
@@ -727,9 +907,18 @@ private struct TabStrip: View {
                 }
             }
         }
-        .frame(height: 38)
-        .background(Palette.paper)
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+            Spacer(minLength: 0)
+            if store.active != nil {
+                EditorBarButton(help: "Split the editor (⌘\\)") { store.split() } label: {
+                    Image(systemName: "square.split.2x1").font(.system(size: 12.5))
+                }
+                .disabled(store.panes.count >= EditorStore.maxPanes)
+                .padding(.trailing, 6)
+            }
+        }
+        .frame(height: 36)
+        .background(EditorInk.side)
+        .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
         // Right-click past the tabs: all of them at once.
         .contextMenu {
             Button("Close All") { store.closeAll() }
@@ -781,9 +970,9 @@ private struct EditorTab: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            FileTypeIcon(name: document.name, size: 13)
+            FileBadge(name: document.name).frame(width: 18)
             Text(document.name)
-                .font(Fonts.sans(12.5, active ? .medium : .regular))
+                .font(Fonts.sans(13, active ? .medium : .regular))
                 .foregroundStyle(active ? Palette.text : Palette.muted)
                 .strikethrough(document.deletedOnDisk)
             if let folder, !folder.isEmpty {
@@ -815,20 +1004,17 @@ private struct EditorTab: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
-        .frame(height: 38)
-        .background(Look.site ? (hovering && !active ? Palette.fill.opacity(0.45) : .clear) : (active ? Palette.fill.opacity(0.55) : .clear), in: RoundedRectangle(cornerRadius: 6))
-        .padding(.horizontal, 3)
-        // The open tab: the site's orange under it (today, the tab's own
-        // fill, joined to the page by a line of it).
-        .overlay(alignment: .bottom) {
-            if active {
-                if Look.site {
-                    Capsule().fill(Palette.flood).frame(height: 2.5).padding(.horizontal, 8)
-                } else {
-                    Rectangle().fill(Palette.surface).frame(height: 1)
-                }
-            }
+        .frame(height: 36)
+        // Flat, as the board has them: the open tab the code's own colour,
+        // with the accent along its top and joined to the code below it.
+        .background(active ? EditorInk.code : hovering ? EditorInk.row.opacity(0.5) : .clear)
+        .overlay(alignment: .top) {
+            if active { Rectangle().fill(EditorInk.accent).frame(height: 2) }
         }
+        .overlay(alignment: .bottom) {
+            if active { Rectangle().fill(EditorInk.code).frame(height: 1).offset(y: 1) }
+        }
+        .overlay(alignment: .trailing) { Rectangle().fill(EditorInk.line).frame(width: 1) }
         .contentShape(Rectangle())
         .onTapGesture { store.activate(document) }
         .onHover { hovering = $0 }
@@ -851,6 +1037,7 @@ private struct EditorTab: View {
 
 /// Where the file sits, and Save and Revert while it has changes.
 private struct PathBar: View {
+    @Environment(AgentsStore.self) private var agents
     let store: EditorStore
     let document: EditorDocument
 
@@ -858,7 +1045,7 @@ private struct PathBar: View {
         HStack(spacing: 4) {
             let parts = document.readOnly
                 ? [(document.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath, document.name]
-                : [store.name] + document.path.split(separator: "/").map(String.init)
+                : document.path.split(separator: "/").map(String.init)
             ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                 if index > 0 {
                     Image(systemName: "chevron.right")
@@ -866,11 +1053,26 @@ private struct PathBar: View {
                         .foregroundStyle(Palette.faint)
                 }
                 Text(part)
-                    .font(TextStyle.caption)
-                    .foregroundStyle(index == parts.count - 1 ? Palette.textSecondary : Palette.faint)
+                    .font(Fonts.sans(12))
+                    .foregroundStyle(index == parts.count - 1 ? Palette.text : Palette.muted)
                     .lineLimit(1)
             }
             Spacer(minLength: 12)
+            if !document.readOnly, !document.isDirty, store.mark(for: document.path) != nil,
+               let change = EditorChanger.find(path: document.path, root: store.root.path, sessions: agents.sessions,
+                                               briefs: agents.manager.briefs, now: Date()) {
+                HStack(spacing: 6) {
+                    AgentMark(kind: change.session.kind, size: 11)
+                    Text("Changed by \(AgentName.of(change.session.kind)), \(change.when) ·")
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                    Button("See changes") { store.review(document.path) }
+                        .buttonStyle(.plain)
+                        .font(Fonts.sans(12, .medium))
+                        .foregroundStyle(Palette.needsYouText)
+                }
+            }
             if document.isMarkdown {
                 Button { store.togglePreview() } label: {
                     Label(document.previewing ? "Edit" : "Preview", systemImage: document.previewing ? "pencil" : "eye")
@@ -908,7 +1110,7 @@ private struct PathBar: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 28)
-        .background(Palette.paper)
+        .background(EditorInk.code)
         .alert(document.problem ?? "", isPresented: Binding(get: { document.problem != nil }, set: { if !$0 { document.problem = nil } })) {
             Button("OK", role: .cancel) { document.problem = nil }
         }
@@ -1023,7 +1225,7 @@ private struct MarkdownPreview: View {
                 .padding(.vertical, 32)
                 .frame(maxWidth: .infinity)
         }
-        .background(Palette.paper)
+        .background(EditorInk.code)
         // Back on this file after another tab, the text under the preview
         // took the keyboard again.
         .onAppear { DispatchQueue.main.async { store.window?.makeFirstResponder(nil) } }
@@ -1056,7 +1258,7 @@ private struct NonTextView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.paper)
+        .background(EditorInk.code)
     }
 
     private var message: String {
@@ -1109,7 +1311,7 @@ struct EditorEmpty: View {
             }
             .scrollIndicators(.automatic)
         }
-        .background(Palette.paper)
+        .background(EditorInk.code)
     }
 
     /// Where you are: the folder, by name, and where it is.
@@ -1254,7 +1456,7 @@ private struct EmptyFile: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                FileTypeIcon(name: (path as NSString).lastPathComponent, size: 15)
+                FileBadge(name: (path as NSString).lastPathComponent)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text((path as NSString).lastPathComponent)
@@ -1338,28 +1540,34 @@ private struct StatusBar: View {
                     .foregroundStyle(Palette.textSecondary)
                     .transition(.opacity)
             }
+            if let branch = store.branch {
+                Label(branch, systemImage: "arrow.triangle.branch").labelStyle(.titleAndIcon)
+            }
             if !store.marks.isEmpty {
                 Text("\(store.marks.count) changed")
             }
             Spacer()
-            UsageItem(store: store)
-            if let document = store.active {
+            if store.reviewPath != nil {
+                Text(store.reviewChangeCount == 1 ? "1 change" : "\(store.reviewChangeCount) changes")
+            } else if let document = store.active {
                 if document.kind == .text {
                     ProblemCount(store: store, problems: document.problems)
-                    Text(verbatim: "Ln \(document.line), Col \(document.column)")
+                    Text(verbatim: "Ln \(document.line), Col \(document.column)" + (document.selectedLines.map {
+                        $0.count == 1 ? " (1 line selected)" : " (\($0.count) lines selected)"
+                    } ?? ""))
                     Text(document.indent == "\t" ? "Tabs" : "Spaces: \(document.indent.count)")
                     Text("UTF-8")
-                    Text(document.crlf ? "CRLF" : "LF")
+                    if document.crlf { Text("CRLF") }
                 }
                 LanguageLabel(store: store, document: document)
             }
         }
-        .font(Fonts.sans(11))
+        .font(Fonts.sans(11.5))
         .foregroundStyle(Palette.muted)
         .padding(.horizontal, 12)
         .frame(height: 24)
-        .background(Palette.paper)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .background(EditorInk.side)
+        .overlay(alignment: .top) { Rectangle().fill(EditorInk.line).frame(height: 1) }
     }
 }
 
@@ -1656,9 +1864,19 @@ struct EditorCommands: Commands {
             Button("Search in Folder…") { editor?.showSearch() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(editor == nil)
-            Button("Toggle Agent Panel") { editor?.showAgentPanel.toggle() }
+            // With lines picked, ⌘L asks the agent about them.
+            Button("Ask the Agent / Toggle Agent Panel") { editor?.askOrTogglePanel() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(editor == nil)
+            Button("Have the Agent Change the Picked Lines") { editor?.sendSelectionToAgent(edit: true) }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(editor?.active?.selectedLines == nil)
+            Button("Toggle Files") {
+                let key = EditorWindow.filesKey
+                UserDefaults.standard.set(!(UserDefaults.standard.object(forKey: key) as? Bool ?? true), forKey: key)
+            }
+            .keyboardShortcut("b", modifiers: .command)
+            .disabled(editor == nil)
         }
         CommandMenu("Terminal") {
             // Titles here don't follow the editor's state, so they never
@@ -1774,5 +1992,40 @@ enum WindowChrome {
         if !window.styleMask.contains(.fullSizeContentView) {
             window.styleMask.insert(.fullSizeContentView)
         }
+    }
+}
+
+/// Which agent changed a file in the folder, and when, by Agentman's word
+/// on each agent's work (the files it names); with one agent in the folder,
+/// that one.
+enum EditorChanger {
+    struct Change { let session: Session; let when: String }
+
+    static func find(path: String, root: String, sessions: [Session], briefs: [String: Brief], now: Date) -> Change? {
+        func place(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
+        let root = place(root)
+        let here = sessions.filter { place($0.cwd) == root }
+            .sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
+        func names(_ file: String) -> Bool {
+            file == path || file.hasSuffix("/" + path) || path.hasSuffix("/" + file)
+        }
+        for session in here {
+            if let brief = briefs[session.id], brief.files?.contains(where: names) == true {
+                return Change(session: session, when: ago(brief.updatedAt, now: now))
+            }
+        }
+        if here.count == 1, let only = here.first {
+            return Change(session: only, when: ago(only.lastActivityAt ?? 0, now: now))
+        }
+        return nil
+    }
+
+    /// "just now", "4m ago", "3h ago", "2d ago".
+    static func ago(_ ms: Int64, now: Date) -> String {
+        let seconds = max(0, now.timeIntervalSince1970 - Double(ms) / 1000)
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { return "\(Int(seconds / 60))m ago" }
+        if seconds < 86_400 { return "\(Int(seconds / 3600))h ago" }
+        return "\(Int(seconds / 86_400))d ago"
     }
 }

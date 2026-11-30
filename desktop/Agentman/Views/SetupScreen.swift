@@ -153,9 +153,8 @@ struct SetupScreen: View {
                 Spacer()
                 SmallButton(title: "Pair a Phone…", symbol: "iphone") {
                     setup.showsScreen = false
-                    settingsTab = SettingsPage.devices.rawValue
                     store.pairingRequested = true
-                    openSettings()
+                    store.showSettings(.devices)
                 }
                 SmallButton(title: "Done", primary: true) { setup.showsScreen = false }
                     .keyboardShortcut(.defaultAction)
@@ -342,7 +341,7 @@ private struct SetupStepRow: View {
 }
 
 /// What went wrong, and where the daemon says more.
-private struct FailureNote: View {
+struct FailureNote: View {
     let failure: DaemonSetup.Failure
 
     var body: some View {

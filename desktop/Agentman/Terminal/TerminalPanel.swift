@@ -14,16 +14,22 @@ struct TerminalPanel: View {
     var move: TerminalMove?
 
     var body: some View {
-        panel.modifier(BrutalCard())
+        // Flat, joined to what's above it by a line, as the board has it.
+        panel
+            .background(EditorInk.code)
+            .overlay(alignment: .top) { Rectangle().fill(EditorInk.line).frame(height: 1) }
     }
 
     private var panel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                Text("TERMINAL")
-                    .font(Look.site ? Fonts.heading(12.5) : TextStyle.label)
-                    .foregroundStyle(Look.site ? Palette.prompt : Palette.faint)
-                    .padding(.trailing, 8)
+                Text("Terminal")
+                    .font(Fonts.sans(12.5, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .padding(.bottom, 7)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Palette.text).frame(height: 2) }
+                    .padding(.top, 7)
+                    .padding(.trailing, 10)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
                         ForEach(store.terminals.filter { !store.isSplitHalf($0.id) }) { session in
@@ -44,25 +50,16 @@ struct TerminalPanel: View {
                 } else {
                     iconButton("square.split.2x1.fill", help: "Close the shell on the right") { store.unsplitTerminal() }
                 }
-                iconButton("eraser", help: "Clear (⌘K in the terminal)") { focused?.clear() }
-                    .disabled(store.activeTerminal == nil)
-                iconButton("trash", help: "Stop this shell and close it") {
-                    if let session = focused { store.closeTerminal(session) }
-                }
-                .disabled(store.activeTerminal == nil)
                 if let move {
                     iconButton(move.symbol, help: move.help, action: move.action)
                 }
                 if let hide {
-                    iconButton("chevron.down", help: "Hide the terminal (⌃`)", action: hide)
+                    iconButton("xmark", help: "Hide the terminal (⌃`)", action: hide)
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: Look.site ? 34 : 32)
-            .background(Look.site ? Palette.cream : Palette.paper)
-            .overlay(alignment: Look.site ? .bottom : .top) {
-                Rectangle().fill(Look.site ? Palette.edge : Palette.line).frame(height: Look.site ? 1.5 : 1)
-            }
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(EditorInk.code)
 
             // Every shell keeps its place here, shown or not, so none is
             // made again when tabs change; a split tab shows two side by side.
@@ -161,9 +158,11 @@ private struct TerminalTab: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: split ? "square.split.2x1" : "terminal")
-                .font(.system(size: 10))
-                .foregroundStyle(session.exited ? Palette.faint : Palette.muted)
+            if split {
+                Image(systemName: "square.split.2x1")
+                    .font(.system(size: 10))
+                    .foregroundStyle(session.exited ? Palette.faint : Palette.muted)
+            }
             Text(session.title)
                 .font(Fonts.sans(12, active ? .medium : .regular))
                 .foregroundStyle(active ? Palette.text : Palette.muted)
@@ -193,6 +192,13 @@ private struct TerminalTab: View {
         .contentShape(Rectangle())
         .onTapGesture { store.activeTerminalID = session.id }
         .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Clear") { session.clear() }
+            Button("Stop and Close") {
+                if let right = store.splitPartner(of: session.id) { store.closeTerminal(right) }
+                store.closeTerminal(session)
+            }
+        }
     }
 }
 
@@ -205,19 +211,8 @@ private struct TerminalTabLook: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         if Look.site {
-            content
-                .background {
-                    if active {
-                        ZStack {
-                            shape.fill(Palette.edge).offset(x: 1.5, y: 1.5)
-                            shape.fill(Palette.surface)
-                            shape.strokeBorder(Palette.edge, lineWidth: 1.5)
-                        }
-                    } else if hovering {
-                        shape.fill(Palette.fill.opacity(0.5))
-                    }
-                }
-                .padding(.trailing, active ? 3 : 0)
+            // Flat: the open shell says so by its words alone.
+            content.background { if hovering && !active { shape.fill(EditorInk.row.opacity(0.6)) } }
         } else {
             content.background(active ? Palette.fill : .clear, in: shape)
         }

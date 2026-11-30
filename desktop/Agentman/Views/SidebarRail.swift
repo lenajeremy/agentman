@@ -1,0 +1,422 @@
+import SwiftUI
+
+/// The sidebar folded (⌃⌘S, or dragged narrow): room for the window's
+/// buttons, then a column of tiles all one size: New task, Today with what
+/// waits on you, search; a tile for each project with how its agents
+/// stand; Settings at the foot. Resting the pointer on a project lists its
+/// agents beside it, drawn in the window (a popover's own window took the
+/// pointer from the tile, and it flickered shut and open again). Dragging
+/// the rail's edge out opens the sidebar again.
+struct SidebarRail: View {
+    @Environment(AgentsStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    @State private var hover = RailHover()
+
+    /// Wide enough for the window's three buttons above it.
+    static let width: CGFloat = 78
+    /// Every tile's side.
+    static let tile: CGFloat = 40
+
+    var body: some View {
+        let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
+        let prefs = ProjectPrefs.shared
+        let _ = prefs.revision
+        let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+            .filter { !prefs.hidden.contains($0.id) }
+        VStack(spacing: 10) {
+            // Under the window's buttons.
+            Color.clear.frame(height: 30)
+            RailTile(help: "New task (⌘N)") { store.newAgent(in: nil) } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SidebarInk.text)
+                    .frame(width: Self.tile, height: Self.tile)
+                    .background(SidebarInk.fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+            RailTile(help: "Today: what needs you", selected: store.selection == .manager || store.selection == nil) {
+                store.selection = .manager
+            } label: {
+                // The app's icon has room around its square, as every Mac
+                // icon does: drawn larger, its square is a tile's size.
+                AgentmanBadge(size: Self.tile * 1.24)
+                    .frame(width: Self.tile, height: Self.tile)
+                    .overlay(alignment: .topTrailing) {
+                        if waiting > 0 {
+                            Text(String(waiting))
+                                .font(Fonts.sans(10, .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .frame(minWidth: 17, minHeight: 17)
+                                .background(Palette.needsYou, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Palette.sidebar, lineWidth: 2))
+                                // Over the icon's own orange dot, which
+                                // becomes the count.
+                                .offset(x: 1.5, y: -1.5)
+                        }
+                    }
+            }
+            RailTile(help: "Search agents and messages (⌘K)") { store.showPalette = true } label: {
+                RailSymbol(name: "magnifyingglass")
+            }
+            Rectangle()
+                .fill(Palette.edge.opacity(Look.site ? 0.2 : 1))
+                .frame(width: 28, height: 1)
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(groups) { group in
+                        ProjectRailTile(group: group, hover: hover)
+                    }
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.never)
+            RailTile(help: "Settings (⌘,)", selected: store.selection == .settings) { store.showSettings() } label: {
+                RailSymbol(name: "gearshape")
+            }
+            .padding(.bottom, 10)
+        }
+        .frame(width: Self.width)
+        .frame(maxHeight: .infinity)
+        .background(Palette.sidebar)
+        .coordinateSpace(.named(RailHover.space))
+        .overlay(alignment: .topLeading) {
+            GeometryReader { rail in
+                if let id = hover.shown, let group = groups.first(where: { $0.id == id }), let tile = hover.frames[id] {
+                    ProjectPopover(group: group) { hover.close() }
+                        .background {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Palette.surface)
+                                .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
+                        }
+                        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AskInk.wellEdge) }
+                        .fixedSize()
+                        .background { GeometryReader { card in Color.clear
+                            .onAppear { hover.cardHeight = card.size.height }
+                            .onChange(of: card.size.height) { _, height in hover.cardHeight = height } } }
+                        .onHover { hover.overCard($0) }
+                        // Level with its tile, kept inside the window.
+                        .offset(x: Self.width + 6,
+                                y: max(8, min(tile.minY - 10, rail.size.height - hover.cardHeight - 8)))
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: hover.shown == nil)
+        }
+        .onChange(of: store.selection) { _, _ in hover.close() }
+        .onAppear {
+            #if DEBUG
+            if let id = Self.pictureProject { hover.show(id) }
+            #endif
+        }
+    }
+
+    #if DEBUG
+    /// For pictures: a project's agents showing beside the rail.
+    nonisolated(unsafe) static var pictureProject: String?
+    #endif
+
+    /// The agents asking, as Today lists them.
+    private var waiting: Int { store.today.needsYou.count }
+}
+
+/// A tile with a symbol on it, the same size and shape as the others: the
+/// page's white, edged, as the site's buttons are; the Mac's grey in Classic.
+private struct RailSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Palette.text)
+            .frame(width: SidebarRail.tile, height: SidebarRail.tile)
+            .look {
+                $0.edged(11, fill: Palette.surface)
+            } classic: {
+                $0.background(Palette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.line))
+            }
+    }
+}
+
+/// A button in the rail: its label, and the open item's card behind it.
+private struct RailTile<Label: View>: View {
+    let help: String
+    var selected = false
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .padding(3)
+                .background { SidebarHighlight(selected: selected, hovering: hovering, radius: 13) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Which project's agents show beside the rail. The list opens a moment
+/// after the pointer rests on a tile, so passing over the rail opens
+/// nothing; going down the rail with it open moves it from project to
+/// project at once; it closes a moment after the pointer leaves both the
+/// tiles and the list, so crossing the gap to it keeps it.
+@MainActor @Observable
+final class RailHover {
+    static let space = "rail"
+    private(set) var shown: ProjectGroup.ID?
+    /// Each tile's place in the rail.
+    var frames: [ProjectGroup.ID: CGRect] = [:]
+    var cardHeight: CGFloat = 0
+    @ObservationIgnored private var overTile: ProjectGroup.ID?
+    @ObservationIgnored private var onCard = false
+    @ObservationIgnored private var change: Task<Void, Never>?
+
+    func overTile(_ id: ProjectGroup.ID, _ inside: Bool) {
+        if inside {
+            overTile = id
+            change?.cancel()
+            if shown != nil {
+                shown = id
+            } else {
+                later(.milliseconds(140)) { [weak self] in if self?.overTile == id { self?.shown = id } }
+            }
+        } else if overTile == id {
+            overTile = nil
+            closeLater()
+        }
+    }
+
+    func overCard(_ inside: Bool) {
+        onCard = inside
+        if inside { change?.cancel() } else { closeLater() }
+    }
+
+    /// At once: a click on the tile.
+    func show(_ id: ProjectGroup.ID) {
+        change?.cancel()
+        shown = id
+    }
+
+    func close() {
+        change?.cancel()
+        shown = nil
+        onCard = false
+    }
+
+    private func closeLater() {
+        later(.milliseconds(260)) { [weak self] in
+            guard let self, self.overTile == nil, !self.onCard else { return }
+            self.shown = nil
+        }
+    }
+
+    private func later(_ wait: Duration, _ then: @escaping @MainActor () -> Void) {
+        change?.cancel()
+        change = Task { @MainActor in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            then()
+        }
+    }
+}
+
+/// A project in the rail: its tile, with how its agents stand in a corner
+/// (the most pressing of them). Resting the pointer on it lists its agents
+/// beside it.
+struct ProjectRailTile: View {
+    @Environment(AgentsStore.self) private var store
+    let group: ProjectGroup
+    let hover: RailHover
+    @State private var overTile = false
+
+    var body: some View {
+        Button { click() } label: {
+            ProjectTile(group: group, size: SidebarRail.tile)
+                .overlay(alignment: .topTrailing) { badge.offset(x: 5, y: -5) }
+                .padding(3)
+                .background { SidebarHighlight(selected: holdsSelection, hovering: overTile || hover.shown == group.id, radius: 13) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            overTile = inside
+            hover.overTile(group.id, inside)
+        }
+        .background { GeometryReader { proxy in Color.clear
+            .onAppear { hover.frames[group.id] = proxy.frame(in: .named(RailHover.space)) }
+            .onChange(of: proxy.frame(in: .named(RailHover.space))) { _, frame in hover.frames[group.id] = frame } } }
+        .accessibilityLabel("\(group.name), \(group.sessions.count) agents")
+    }
+
+    /// A project with one task opens it; with more, the list shows.
+    private func click() {
+        if let only = Self.onlyTask(group) {
+            hover.close()
+            store.selection = .agent(only)
+        } else {
+            hover.show(group.id)
+        }
+    }
+
+    nonisolated static func onlyTask(_ group: ProjectGroup) -> String? {
+        group.sessions.count == 1 ? group.sessions.first?.id : nil
+    }
+
+    /// The project holds the agent that is open.
+    private var holdsSelection: Bool {
+        guard case .agent(let id) = store.selection else { return false }
+        return group.sessions.contains { $0.id == id }
+    }
+
+    /// The most pressing mark among its agents: one needs you, one works,
+    /// one finished something you haven't seen.
+    @ViewBuilder private var badge: some View {
+        if group.sessions.contains(where: { AgentsStore.filterState($0) == .waitingInput }) {
+            Circle().fill(Palette.needsYou)
+                .frame(width: 12, height: 12)
+                .overlay(Circle().strokeBorder(Palette.sidebar, lineWidth: 2.5))
+        } else if group.sessions.contains(where: { $0.state == .busy }) {
+            Loader(size: 9)
+                .frame(width: 15, height: 15)
+                .background(Palette.surface, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.sidebar, lineWidth: 2))
+        } else if group.sessions.contains(where: { SeenAgents.shared.hasNews($0) }) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 7.5, weight: .heavy))
+                .foregroundStyle(Palette.ok)
+                .frame(width: 15, height: 15)
+                .background(Palette.surface, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.sidebar, lineWidth: 2))
+        }
+    }
+}
+
+/// A project's agents, beside its tile in the rail: each opens with a
+/// click, and a new task starts there.
+private struct ProjectPopover: View {
+    @Environment(AgentsStore.self) private var store
+    let group: ProjectGroup
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(group.name)
+                    .font(Fonts.sans(14, .semibold))
+                    .foregroundStyle(Palette.text)
+                Spacer(minLength: 12)
+                Text(group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
+                    .font(TextStyle.caption)
+                    .foregroundStyle(Palette.faint)
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 6)
+            ForEach(group.sessions) { session in
+                PopoverRow { store.selection = .agent(session.id); close() } label: {
+                    HStack(spacing: 9) {
+                        AgentMark(kind: session.kind, size: 13)
+                        Text(session.name)
+                            .font(Fonts.sans(13.5))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 10)
+                        TaskMark(session: session)
+                    }
+                }
+            }
+            Divider().padding(.vertical, 4)
+            PopoverRow { store.newAgent(in: group.folder); close() } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                    Text("New task in \(group.name)").font(Fonts.sans(13))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Palette.muted)
+            }
+        }
+        .padding(10)
+        .frame(width: 270)
+    }
+}
+
+/// A row in a popover, lit under the pointer.
+private struct PopoverRow<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovering ? 0.06 : 0)) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// The edge between the sidebar (or the rail) and the page, to drag:
+/// wider or narrower, and past the narrowest the sidebar folds into the
+/// rail; dragged back out of the rail, it opens again. A double click puts
+/// the sidebar back to its usual width.
+struct SidebarEdge: View {
+    @Binding var width: Double
+    @Binding var folded: Bool
+    let clamp: (Double) -> CGFloat
+    @State private var start: Double?
+    @State private var cursor = false
+
+    /// Narrower than half way from the rail to the narrowest sidebar, it
+    /// folds; wider, it opens.
+    static var foldBelow: Double { (Double(SidebarRail.width) + Sidebar.minWidth) / 2 }
+
+    /// Where a drag to `wanted` points leaves the sidebar: folded, or open
+    /// at a width it can be.
+    static func dragged(to wanted: Double, clamp: (Double) -> CGFloat) -> (folded: Bool, width: Double?) {
+        wanted < foldBelow ? (true, nil) : (false, Double(clamp(wanted)))
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 8)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                guard inside != cursor else { return }
+                cursor = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if cursor { NSCursor.pop() }
+                cursor = false
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let from = start ?? (folded ? Double(SidebarRail.width) : Double(clamp(width)))
+                        start = from
+                        let (fold, now) = Self.dragged(to: from + Double(drag.translation.width), clamp: clamp)
+                        if folded != fold { folded = fold }
+                        if let now { width = now }
+                    }
+                    .onEnded { _ in start = nil }
+            )
+            .onTapGesture(count: 2) {
+                folded = false
+                width = Sidebar.defaultWidth
+            }
+            .help(folded ? "Drag to open the sidebar" : "Drag to resize; narrower folds it")
+            .accessibilityHidden(true)
+    }
+}

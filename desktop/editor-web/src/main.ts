@@ -98,8 +98,12 @@ const options: monaco.editor.IStandaloneEditorConstructionOptions = {
   wordBasedSuggestions: 'currentDocument',
   'semanticHighlighting.enabled': true,
   inlayHints: { enabled: 'offUnlessPressed' },
-  theme: 'vs',
 }
+
+/** The theme every editor takes: Agentman's once Swift has sent it. A
+ * split's editor made with Monaco's 'vs' turned every editor white. */
+let themeName = 'vs'
+
 
 // MARK: - Splits
 
@@ -137,10 +141,16 @@ function makePane(): Pane {
   empty.textContent = 'Open a file here: ⌘P, or one from the tree'
   element.append(title, body, empty)
   row.appendChild(element)
-  const created = monaco.editor.create(body, { ...options, fontSize })
+  const created = monaco.editor.create(body, { ...options, fontSize, theme: themeName })
   const pane: Pane = { element, name, editor: created, id: null, views: new Map() }
   created.onDidFocusEditorText(() => focusPane(panes.indexOf(pane)))
   created.onDidChangeCursorPosition(() => {
+    if (created === editor) reportCursor()
+  })
+  // Lines picked: what ⌘L and ⌘I do with them, at the end of the first.
+  const hint = selectionHint(created)
+  created.onDidChangeCursorSelection(() => {
+    hint.update()
     if (created === editor) reportCursor()
   })
   created.onContextMenu((e) => contextMenu(pane, e))
@@ -248,7 +258,55 @@ monaco.editor.registerEditorOpener({
 function reportCursor() {
   const position = editor.getPosition()
   if (!active || !position) return
-  post({ type: 'cursor', id: active, line: position.lineNumber, column: position.column })
+  // The lines picked, first to last (a pick ending at a line's start leaves
+  // that line out); none, 0.
+  const picked = editor.getSelection()
+  let selStart = 0
+  let selEnd = 0
+  if (picked && !picked.isEmpty()) {
+    selStart = picked.startLineNumber
+    selEnd = picked.endColumn === 1 && picked.endLineNumber > picked.startLineNumber ? picked.endLineNumber - 1 : picked.endLineNumber
+  }
+  post({ type: 'cursor', id: active, line: position.lineNumber, column: position.column, selStart, selEnd })
+}
+
+/** "⌘L Ask · ⌘I Edit", quiet, after the first line of what is picked; gone
+ * while nothing is. The keys are the app's (isAppKey): it asks the agent. */
+function selectionHint(target: monaco.editor.IStandaloneCodeEditor) {
+  const node = document.createElement('div')
+  node.className = 'am-hint'
+  node.innerHTML = '<kbd>⌘L</kbd><span>Ask</span><kbd>⌘I</kbd><span>Edit</span>'
+  let position: monaco.IPosition | null = null
+  const widget: monaco.editor.IContentWidget = {
+    getId: () => 'agentman.selectionHint',
+    getDomNode: () => node,
+    getPosition: () => position
+      ? { position, preference: [monaco.editor.ContentWidgetPositionPreference.EXACT] }
+      : null,
+  }
+  target.addContentWidget(widget)
+  return {
+    update() {
+      const picked = target.getSelection()
+      const model = target.getModel()
+      if (!picked || picked.isEmpty() || !model) {
+        position = null
+      } else {
+        // After the first line, if there's room for it there; otherwise
+        // after the shortest of the lines picked.
+        const room = target.getLayoutInfo().contentWidth /
+          target.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth - 18
+        let line = picked.startLineNumber
+        if (model.getLineMaxColumn(line) > room) {
+          for (let next = picked.startLineNumber; next <= picked.endLineNumber; next++) {
+            if (model.getLineMaxColumn(next) < model.getLineMaxColumn(line)) line = next
+          }
+        }
+        position = { lineNumber: line, column: model.getLineMaxColumn(line) }
+      }
+      target.layoutContentWidget(widget)
+    },
+  }
 }
 
 // MARK: - Keys
@@ -264,7 +322,7 @@ function isAppKey(e: KeyboardEvent): boolean {
   if (e.ctrlKey && !e.metaKey) return key === '`' || e.code === 'Backquote'
   if (!e.metaKey || e.ctrlKey) return false
   if (e.shiftKey && !e.altKey) return ['e', 'f', 'v'].includes(key)
-  return ['s', 'p', 'k', 'n', 'o', 'w', 'l', ',', '=', '+', '-', '0', '\\'].includes(key)
+  return ['s', 'p', 'k', 'n', 'o', 'w', 'l', 'i', 'b', ',', '=', '+', '-', '0', '\\'].includes(key)
 }
 
 /** Set after Ctrl-W in Vim's normal mode: the next key says where to go. */
@@ -410,6 +468,7 @@ const agentman = {
         rules: syntax.rules(settings.theme.syntax),
         colors,
       })
+      themeName = 'agentman'
       monaco.editor.setTheme('agentman')
       document.body.style.background = colors['editor.background'] ?? ''
       // The Vim command line, in the editor's colours.
@@ -585,6 +644,15 @@ const agentman = {
     if (active !== id) return
     editor.setSelection(new monaco.Selection(line, column, line, column + length))
     editor.revealPositionInCenter({ lineNumber: line, column })
+  },
+
+  /** Picks whole lines, first to last, in the file in front. */
+  selectLines(id: string, first: number, last: number) {
+    if (active !== id) return
+    const model = editor.getModel()
+    if (!model) return
+    editor.setSelection(new monaco.Selection(first, 1, last, model.getLineMaxColumn(last)))
+    editor.revealLineInCenterIfOutsideViewport(first)
   },
 
   run(action: string) {

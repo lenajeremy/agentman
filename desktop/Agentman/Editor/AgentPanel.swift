@@ -35,7 +35,8 @@ struct AgentPanel: View {
                         // Cleared or switched in its terminal: follow it.
                         Color.clear.onAppear { editor.panelRoute = .agent(next) }
                     } else if let session = agents.session(id) {
-                        AgentThreadView(session: session, inPanel: true, openChanges: { editor.showChanges(of: session.id) })
+                        AgentThreadView(session: session, inPanel: true, openChanges: { editor.review() },
+                                        review: editor.reviewPath == nil ? nil : AnyView(ReviewSummary(session: session, editor: editor)))
                             .equatable()
                             .environment(\.openURL, OpenURLAction { [editor] in editor.followReplyLink($0, folder: session.cwd) })
                             .id(id)
@@ -48,10 +49,25 @@ struct AgentPanel: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Palette.paper)
+        .background(EditorInk.code)
+        .environment(\.flatThread, true)
         .environment(\.fileMentions, editor.mentions)
         // Images open full size over the editor, not Agentman's window.
         .environment(\.lightboxPlace, editor.root.path)
+        // Lines picked in the code: to the agent shown, or the folder's.
+        .onChange(of: editor.linesForAgent, initial: true) { _, lines in
+            guard let lines else { return }
+            editor.linesForAgent = nil
+            var id: String?
+            if case .agent(let shown) = editor.panelRoute { id = shown }
+            if id == nil, let agent = Self.agent(for: editor.root.path, in: agents.sessions) {
+                id = agent.id
+                editor.panelRoute = .agent(agent.id)
+            }
+            guard let id else { return }
+            agents.replyQuotes[id, default: []].append(ReplyQuote(text: lines.text, label: lines.label, raw: true))
+            if lines.edit { agents.composerPrefill[id] = "Change these lines: " }
+        }
         .onAppear {
             // For screenshots and tests: the list, Agentman, or an agent.
             if editor.panelRoute == nil, let shown = ProcessInfo.processInfo.environment["AGENTMAN_PANEL"] {
@@ -101,14 +117,17 @@ private struct PanelHeader: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if route != .agents {
-                HeaderButton(symbol: "chevron.left", help: "All agents and Agentman") {
-                    editor.panelRoute = .agents
-                }
-            }
-            title
-                .padding(.leading, route == .agents ? 6 : 0)
+            // The name is the way to every agent and Agentman.
+            Button {
+                if route != .agents { editor.panelRoute = .agents }
+            } label: { title.contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .help(route == .agents ? "" : "All agents and Agentman")
+            .padding(.leading, 6)
             Spacer(minLength: 6)
+            if case .agent(let id) = route, let session = agents.session(id) {
+                PanelState(session: session)
+            }
             switch route {
             case .agentman:
                 if !agents.manager.entries.isEmpty {
@@ -126,12 +145,11 @@ private struct PanelHeader: View {
             case .agents:
                 EmptyView()
             }
-            HeaderButton(symbol: "xmark", help: "Close the panel (⌘L)") { editor.showAgentPanel = false }
         }
         .padding(.horizontal, 8)
-        .frame(height: 38)
-        .background(Palette.paper)
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .frame(height: 36)
+        .background(EditorInk.code)
+        .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
         .confirmationDialog("Start a new chat?", isPresented: $confirmNewChat) {
             Button("New Chat") {
                 Task { agents.manager.problem = await agents.manager.reset() }
@@ -163,24 +181,44 @@ private struct PanelHeader: View {
         case .agent(let id):
             if let session = agents.session(id) {
                 HStack(spacing: 7) {
-                    AgentMark(kind: session.kind, size: 15)
+                    AgentMark(kind: session.kind, size: 14)
                     Text(session.name)
-                        .font(Fonts.heading(13))
+                        .font(Fonts.sans(13.5, .semibold))
                         .foregroundStyle(Palette.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(1)
-                    Circle()
-                        .fill(Palette.dot(session.state))
-                        .frame(width: 6, height: 6)
-                    Text(PanelAgentList.state(session))
-                        .font(Fonts.sans(11.5))
-                        .foregroundStyle(session.state == .waitingInput ? Palette.needsYouText : Palette.muted)
-                        .lineLimit(1)
                 }
                 .help("\(session.name) in \((session.cwd as NSString).abbreviatingWithTildeInPath)")
             }
         }
+    }
+}
+
+/// How the agent stands, at the header's end: "Done" in green once its
+/// turn is over, working, waiting on you.
+private struct PanelState: View {
+    let session: Session
+
+    var body: some View {
+        HStack(spacing: 5) {
+            switch session.state {
+            case .busy:
+                Loader(size: 9)
+                Text("Working").foregroundStyle(Palette.muted)
+            case .waitingInput:
+                Circle().fill(Palette.needsYou).frame(width: 6, height: 6)
+                Text("Needs you").foregroundStyle(Palette.needsYouText)
+            case .idle:
+                Circle().fill(Palette.ok).frame(width: 6, height: 6)
+                Text("Done").foregroundStyle(Palette.ok)
+            default:
+                Text(PanelAgentList.state(session)).foregroundStyle(Palette.faint)
+            }
+        }
+        .font(Fonts.sans(12))
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 
