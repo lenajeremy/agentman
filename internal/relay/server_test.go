@@ -725,3 +725,48 @@ func TestAppendingProxyKeysOnTheAddressItSaw(t *testing.T) {
 		t.Errorf("one address: %q", got)
 	}
 }
+
+// A sealed frame is a third bigger than the frame it seals. The relay says,
+// as a daemon connects, how big a frame it takes, and takes one that big.
+func TestADaemonMaySendSealedFramesBiggerThanBefore(t *testing.T) {
+	server, ts := newTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const token = "daemon-token-big-frames"
+	daemon, resp, err := websocket.Dial(ctx, wsAddr(ts.URL)+"/ws/daemon", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer daemon.CloseNow()
+	if got := resp.Header.Get(protocol.MaxFrameHeader); got != "6291456" {
+		t.Fatalf("the relay said %q", got)
+	}
+	for online, _ := server.hub.DaemonOnline(DeriveAccount(token)); !online; online, _ = server.hub.DaemonOnline(DeriveAccount(token)) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	appToken := pairAs(t, ts.URL, token, "install-bigframes1")
+	app, _, err := dialApp(ctx, ts.URL, appToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.CloseNow()
+	app.SetReadLimit(8 << 20)
+
+	big := protocol.Envelope{V: protocol.Version, ID: "big", To: protocol.PeerApp,
+		Sealed: &protocol.Sealed{K: "epoch", B: strings.Repeat("A", 5<<20)}}
+	frame, _ := json.Marshal(big)
+	if err := daemon.Write(ctx, websocket.MessageText, frame); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, data, err := app.Read(ctx)
+		if err != nil {
+			t.Fatalf("the big frame never arrived: %v", err)
+		}
+		if len(data) > 5<<20 {
+			return
+		}
+	}
+}

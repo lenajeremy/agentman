@@ -25,6 +25,10 @@ const (
 	// scrollback with long tool output, small enough to bound memory per
 	// connection.
 	maxFrame = 4 << 20
+	// maxDaemonFrame bounds a frame from a daemon: maxFrame, and room for
+	// sealing it, which makes it a third bigger. The daemon is told it as
+	// it connects.
+	maxDaemonFrame = 6 << 20
 	// App requests contain at most a 64 KiB message plus envelope metadata.
 	// Daemon events may legitimately be much larger, but accepting 4 MiB from
 	// an app only increases relay/daemon allocation exposure.
@@ -564,12 +568,14 @@ func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.releaseConnection(client)
 
+	w.Header().Set(protocol.MaxFrameHeader, strconv.Itoa(maxDaemonFrame))
 	ws, err := s.accept(w, r)
 	if err != nil {
 		return
 	}
-	// Keep the daemon at accept's maxFrame. It publishes history pages and
-	// session snapshots that are legitimately far larger than any app request.
+	// A daemon publishes history pages and session snapshots legitimately
+	// far larger than any app request, and seals them.
+	ws.SetReadLimit(maxDaemonFrame)
 	conn := newWSConn(ws)
 	defer conn.Close()
 

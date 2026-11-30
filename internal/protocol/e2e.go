@@ -67,3 +67,9 @@ type SessionGrant struct {
 	Epoch string `json:"epoch"`
 	Group string `json:"group"`
 }
+
+// MaxFrameHeader, on the relay's answer to a daemon's connection, is the
+// largest frame it takes from that daemon, in bytes. A sealed frame is a
+// third bigger than the frame it seals; a relay that doesn't say takes
+// 4 MiB.
+const MaxFrameHeader = "X-Agentman-Max-Frame"

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -286,7 +287,7 @@ func (c *Client) connectOnce(
 	c.mu.Lock()
 	token := c.token
 	c.mu.Unlock()
-	ws, _, err := websocket.Dial(dialCtx, c.url+"/ws/daemon", &websocket.DialOptions{
+	ws, resp, err := websocket.Dial(dialCtx, c.url+"/ws/daemon", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
 	})
 	if err != nil {
@@ -294,6 +295,7 @@ func (c *Client) connectOnce(
 	}
 	ws.SetReadLimit(maxFrame)
 	conn := newDaemonRelayConn(ws)
+	conn.limit = frameLimit(resp)
 
 	c.mu.Lock()
 	c.ws = conn
@@ -477,7 +479,22 @@ type daemonSocket interface {
 // daemonRelayConn is the single writer for one relay websocket. Daemon event
 // producers enqueue without performing network I/O; one goroutine preserves
 // event/reply order and owns both data writes and keepalive pings.
+// frameLimit is the largest frame the relay takes from this daemon: what it
+// said as the connection opened, within reason, or maxFrame.
+func frameLimit(resp *http.Response) int {
+	if resp == nil {
+		return maxFrame
+	}
+	said, err := strconv.Atoi(resp.Header.Get(protocol.MaxFrameHeader))
+	if err != nil || said < maxFrame {
+		return maxFrame
+	}
+	return min(said, 8<<20)
+}
+
 type daemonRelayConn struct {
+	// limit is the largest frame the relay takes: frameLimit.
+	limit       int
 	ws          daemonSocket
 	outbound    chan []byte
 	done        chan struct{}
@@ -492,7 +509,7 @@ func newDaemonRelayConn(ws daemonSocket) *daemonRelayConn {
 
 func newDaemonRelayConnWithQueue(ws daemonSocket, capacity int) *daemonRelayConn {
 	conn := &daemonRelayConn{
-		ws: ws, outbound: make(chan []byte, capacity), done: make(chan struct{}),
+		ws: ws, outbound: make(chan []byte, capacity), done: make(chan struct{}), limit: maxFrame,
 	}
 	go conn.writeLoop()
 	return conn
