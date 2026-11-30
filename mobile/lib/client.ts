@@ -302,8 +302,10 @@ export class Client {
       this.attempt = 0;
       this.inbox = Promise.resolve();
       this.outbox = Promise.resolve();
-      if (this.sealing === "off") this.ready();
-      else this.openSession();
+      // Asked again on every connection: a Mac too old to seal last time
+      // may have been updated since.
+      this.sealing = "on";
+      this.openSession();
     };
 
 	ws.onmessage = (event) => {
@@ -337,16 +339,11 @@ export class Client {
           if (!this.daemonUp || this.canSend()) this.handlers.onConnectionChange("online", this.daemonUp);
         } else if (control.type === "daemon_online") {
           this.daemonUp = true;
-          if (this.sealing === "off") {
-            this.handlers.onConnectionChange("online", true);
-            // The relay rejected every command while the daemon was absent;
-            // unlike a socket reconnect there is no onopen event to restore
-            // these.
-            this.ready();
-          } else {
-            // A Mac back from away has a new group key: a new session.
-            this.openSession();
-          }
+          // A Mac back from away has a new group key, and may have been
+          // updated to seal: a new session either way. What waits to be
+          // sent goes once it is open, or once the Mac says it can't seal.
+          this.sealing = "on";
+          this.openSession();
         } else if (control.type === "daemon_offline") {
           this.daemonUp = false;
           this.handlers.onConnectionChange("online", false);
