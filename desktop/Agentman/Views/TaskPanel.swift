@@ -739,38 +739,12 @@ struct BranchButton: View {
     let showHistory: () -> Void
     let removeCopy: () -> Void
     @State private var confirming: GitAction?
+    @State private var open = false
 
     var body: some View {
         let state = work.state
         if let state, let branch = state.branch {
-            Menu {
-                Text(Self.summary(state))
-                Button("Commit to \(branch)…") { commit(.commit) }
-                    .disabled(state.changes == 0 || work.running != nil)
-                Button("Commit and push…") { commit(.commitAndPush) }
-                    .disabled(state.changes == 0 || (state.upstream == nil && state.remote == nil) || work.running != nil)
-                Button("Create a pull request…") { confirming = .createPR }
-                    .disabled(!GitAction.canCreatePR(state) || work.running != nil)
-                Button { confirming = .push } label: {
-                    Text("Push")
-                    if !GitAction.canPush(state) { Text("nothing to push") }
-                }
-                .disabled(!GitAction.canPush(state) || work.running != nil)
-                Divider()
-                if Worktrees.inRepository(session.cwd) {
-                    Button("Work on a copy (new worktree)…") {
-                        store.newAgentPreset = NewAgentPreset(folder: session.cwd, newWorktree: true)
-                        store.selection = .newAgent
-                    }
-                    if Worktrees.parts(of: session.cwd) != nil {
-                        Button("Remove this copy…", action: removeCopy)
-                    }
-                }
-                Button(action: showHistory) {
-                    Text("History")
-                    Text("opens the panel")
-                }
-            } label: {
+            DropMenu(open: $open, width: 290) {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Palette.muted)
                     Text(branch).foregroundStyle(Palette.textSecondary).lineLimit(1)
@@ -788,14 +762,38 @@ struct BranchButton: View {
                 .font(Fonts.mono(12))
                 .padding(.horizontal, 8)
                 .frame(height: 24)
-                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(AskInk.chip) }
+                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open ? AskInk.chip.opacity(1.6) : AskInk.chip) }
                 .contentShape(Rectangle())
+            } content: {
+                DropMenuHeading(text: Self.summary(state))
+                let idle = work.running == nil
+                DropMenuRow("Commit to \(branch)…", enabled: state.changes > 0 && idle) { commit(.commit) }
+                DropMenuRow("Commit and push…", enabled: state.changes > 0 && (state.upstream != nil || state.remote != nil) && idle) {
+                    commit(.commitAndPush)
+                }
+                DropMenuRow("Create a pull request…", enabled: GitAction.canCreatePR(state) && idle) { confirming = .createPR }
+                DropMenuRow("Push", note: GitAction.canPush(state) ? nil : "nothing to push", enabled: GitAction.canPush(state) && idle) {
+                    confirming = .push
+                }
+                DropMenuDivider()
+                if Worktrees.inRepository(session.cwd) {
+                    DropMenuRow("Work on a copy (new worktree)…") {
+                        store.newAgentPreset = NewAgentPreset(folder: session.cwd, newWorktree: true)
+                        store.selection = .newAgent
+                    }
+                    if Worktrees.parts(of: session.cwd) != nil {
+                        DropMenuRow("Remove this copy…", action: removeCopy)
+                    }
+                }
+                DropMenuRow("History", trailing: "opens the panel", action: showHistory)
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .help("Commit, push, or open a pull request")
+            .onAppear {
+                #if DEBUG
+                if AgentThreadView.pictureMenu == "branch" { open = true }
+                #endif
+            }
             .alert(confirmTitle(state), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
                 Button(confirming == .createPR ? "Create PR" : "Push") {
                     let action = confirming

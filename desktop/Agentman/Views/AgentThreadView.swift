@@ -29,6 +29,7 @@ struct AgentThreadView: View {
     @State private var panelRoute: WorkspaceRoute?
     @State private var committing: CommitSheet.Then?
     @State private var renameTick = 0
+    @State private var openInOpen = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.detailHeaderLeading) private var headerLeading
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -105,6 +106,8 @@ struct AgentThreadView: View {
     nonisolated(unsafe) static var pictureRoute: WorkspaceRoute?
     /// For pictures: the panel filling the window.
     nonisolated(unsafe) static var pictureMaximised = false
+    /// For pictures: a menu open, "openIn" or "branch".
+    nonisolated(unsafe) static var pictureMenu: String?
     #endif
 
     /// What brings the task's branch and changes up to date.
@@ -230,6 +233,7 @@ struct AgentThreadView: View {
                 #if DEBUG
                 if let route = Self.pictureRoute { panelRoute = route }
                 if Self.pictureMaximised { panelMaximised = true }
+                if Self.pictureMenu == "openIn" { openInOpen = true }
                 #endif
             }
             .onChange(of: panelOpen) { _, open in if !open { panelRoute = nil } }
@@ -298,6 +302,8 @@ struct AgentThreadView: View {
             Group {
                 Button("Terminal") { toggleTerminal() }
                     .keyboardShortcut("`", modifiers: .control)
+                Button("Copy the folder's path") { copyPath() }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
                 Button("Review") {
                     if panelOpen, panelTab == .diff { panelOpen = false } else { panelTab = .diff; panelOpen = true }
                 }
@@ -311,33 +317,7 @@ struct AgentThreadView: View {
     /// Where the task's folder opens: the editor, a terminal under the
     /// conversation, Finder, the agent's own terminal; or its path, copied.
     private var openInMenu: some View {
-        Menu {
-            Section((session.cwd as NSString).abbreviatingWithTildeInPath) {
-                Button { EditorOpener.open(folder: session.cwd, with: openWindow) } label: {
-                    Label("Agentman's editor", systemImage: "chevron.left.forwardslash.chevron.right")
-                }
-                Button { toggleTerminal() } label: {
-                    Label(bottomTerminalShows ? "Hide the terminal" : "Terminal, under the conversation", systemImage: "terminal")
-                }
-                .keyboardShortcut("`", modifiers: .control)
-                Button { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd) } label: {
-                    Label("Finder", systemImage: "folder")
-                }
-                if session.inject == "tmux" {
-                    Button { showAgentTerminal() } label: {
-                        Label { Text("\(AgentName.of(session.kind))'s own terminal") } icon: { AgentMenuIcon.image(session.kind) }
-                    }
-                }
-            }
-            Divider()
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(session.cwd, forType: .string)
-            } label: {
-                Label("Copy the folder's path", systemImage: "doc.on.doc")
-            }
-            .keyboardShortcut("c", modifiers: [.command, .option])
-        } label: {
+        DropMenu(open: $openInOpen, edge: .trailing, width: 320) {
             HStack(spacing: 5) {
                 Text("Open in")
                 Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.faint)
@@ -346,14 +326,38 @@ struct AgentThreadView: View {
             .foregroundStyle(Palette.textSecondary)
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AskInk.wellEdge) }
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(openInOpen ? AskInk.chip : .clear)
+                    .strokeBorder(AskInk.wellEdge)
+            }
             .contentShape(Rectangle())
+        } content: {
+            DropMenuHeading(text: (session.cwd as NSString).abbreviatingWithTildeInPath, mono: true)
+            DropMenuRow("Agentman's editor", symbol: "chevron.left.forwardslash.chevron.right") {
+                EditorOpener.open(folder: session.cwd, with: openWindow)
+            }
+            DropMenuRow(bottomTerminalShows ? "Hide the terminal" : "Terminal, under the conversation", symbol: "terminal", trailing: "⌃`") {
+                toggleTerminal()
+            }
+            DropMenuRow("Finder", symbol: "folder") {
+                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
+            }
+            if session.inject == "tmux" {
+                DropMenuRow(title: "\(AgentName.of(session.kind))'s own terminal", icon: { AgentMark(kind: session.kind, size: 13) }) {
+                    showAgentTerminal()
+                }
+            }
+            DropMenuDivider()
+            DropMenuRow("Copy the folder's path", symbol: "doc.on.doc", trailing: "⌥⌘C") { copyPath() }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Open the task's folder")
+    }
+
+    private func copyPath() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(session.cwd, forType: .string)
     }
 
     private func toggleTerminal() {
@@ -2580,14 +2584,5 @@ struct ComposerFeedback: ViewModifier {
                     .allowsHitTesting(false)
             }
         }
-    }
-}
-
-/// An agent's mark at a menu's icon size.
-enum AgentMenuIcon {
-    @MainActor static func image(_ kind: String) -> Image {
-        guard let mark = NSImage(named: "Agent-\(kind)")?.copy() as? NSImage else { return Image(systemName: "terminal") }
-        mark.size = NSSize(width: 15, height: 15)
-        return Image(nsImage: mark)
     }
 }
