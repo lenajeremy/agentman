@@ -4,7 +4,7 @@ import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { MotionPressable } from "../../components/MotionPressable";
-import { QuestionCard } from "../../components/QuestionCard";
+import { AskBody } from "../../components/home/AskBody";
 import { AgentTile } from "../../components/home/AgentTile";
 import {
   CardList, Notice, Row, RowButton, ScreenHeader, SectionHeading,
@@ -223,14 +223,13 @@ function AskCard({ row, where, onOpen }: { row: FleetRow; where?: string; onOpen
         <Text style={styles.askWhen}>{when(session.lastActivityAt)}</Text>
       </MotionPressable>
       {session.question ? (
-        <QuestionCard
+        <AskBody
           question={session.question}
           onAnswer={(answer) => store.answerQuestion(session.id, answer)}
           onOpen={onOpen}
           disabled={!store.daemonOnline}
-          submissionStatus={answering?.status}
-          submissionError={answering?.error}
-          compact
+          status={answering?.status}
+          error={answering?.error}
         />
       ) : (
         <MotionPressable onPress={onOpen} pressedScale={0.98} accessibilityRole="button">
