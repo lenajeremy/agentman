@@ -49,6 +49,42 @@ extension SiteShotsTests {
                                                     QuestionStep(title: "File name")],
                             step: 2, reviewStep: true, closable: true)
         try shootAsking(form, name: "ask-form", size: size, shots: shots)
+        // An answer whose words wrap, lit and suggested: its row grows
+        // (it was cut off at its first line).
+        let wraps = Question(id: "q-keys", prompt: "Selecting lines in the editor shows \"⌘L Ask · ⌘K Edit\" on the board. ⌘K already opens search everywhere else in the app. What should the second shortcut do?",
+                             title: "Edit key", options: [
+                                QuestionOption(key: "1", label: "Use ⌘I for Edit (Recommended)",
+                                               description: "\"⌘L Ask · ⌘I Edit\": Edit puts the lines in the agent's message box with \"Change these lines:\" ready to finish. ⌘K stays search.",
+                                               checked: true),
+                                QuestionOption(key: "2", label: "Only ⌘L Ask",
+                                               description: "One shortcut on a selection: the lines go to the agent's message box. No separate Edit."),
+                             ], custom: true,
+                             steps: [QuestionStep(title: "Change titles", answered: true), QuestionStep(title: "Edit key")],
+                             step: 2, reviewStep: true, closable: true)
+        try shootAsking(wraps, name: "ask-wraps", size: CGSize(width: 1280, height: 800), shots: shots)
+        // The same card moving on to it from the form's first question, whose
+        // answers took one line each: its rows grow for the new words.
+        let first = Question(id: "q-keys", prompt: "How should each change be titled?", title: "Change titles", options: [
+            QuestionOption(key: "1", label: "Agentman writes them (Recommended)", description: "A sentence per change."),
+            QuestionOption(key: "2", label: "Line numbers only", description: "No AI."),
+        ], custom: true, steps: [QuestionStep(title: "Change titles"), QuestionStep(title: "Edit key")], step: 1, reviewStep: true, closable: true)
+        let moving = try world(fresh: true) { fixtures in
+            fixtures.sessions = fixtures.sessions.map { session in
+                var session = session
+                if session.id == "c" { session.question = first }
+                return session
+            }
+        }
+        moving.store.selection = .agent("c")
+        try shoot(ContentView(), size: CGSize(width: 1280, height: 800), dark: false, store: moving.store, prepare: { _ in
+            var event = DaemonEvent(type: "sessions")
+            event.sessions = moving.store.sessions.map { session in
+                var session = session
+                if session.id == "c" { session.question = wraps }
+                return session
+            }
+            moving.store.apply(event)
+        }, to: shots.appendingPathComponent("ask-wraps-moved.png"))
         // A narrow window: the steps give way to the one on screen, the keys
         // to the first two.
         try shootAsking(form, name: "ask-form-narrow", size: CGSize(width: 860, height: 760), shots: shots)

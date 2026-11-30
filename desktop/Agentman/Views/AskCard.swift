@@ -57,6 +57,9 @@ struct AskCard: View {
                             submitBar
                         }
                     }
+                    // Built afresh for each question of a form, so a row sized
+                    // for the last question's words isn't kept for these.
+                    .id("\(question.id ?? "")·\(question.step ?? 0)·\(question.prompt.hashValue)")
                     // The form is moving to another question: these are going.
                     .opacity(moving == nil && !closing ? 1 : 0.45)
                     .disabled(moving != nil || closing || busy)
