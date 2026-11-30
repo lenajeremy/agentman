@@ -25,6 +25,7 @@ struct TodayView: View {
     private var manager: ManagerStore { store.manager }
 
     var body: some View {
+        let _ = ProjectPrefs.shared.revision
         let today = store.today
         HStack(spacing: 0) {
             VStack(spacing: 0) {

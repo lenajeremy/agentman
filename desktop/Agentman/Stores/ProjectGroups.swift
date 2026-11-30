@@ -73,7 +73,8 @@ enum ProjectGroups {
     /// The project a folder belongs to: its key and its name.
     static func project(of cwd: String, root: (String) -> String = RepositoryRoots.root) -> (id: String, name: String) {
         let name = Worktrees.parts(of: cwd)?.repo ?? (root(cwd) as NSString).lastPathComponent
-        return (name.lowercased(), name)
+        // Named by the user, it keeps its key: what's kept for it stays.
+        return (name.lowercased(), ProjectPrefs.nameSnapshot[name.lowercased()] ?? name)
     }
 
     /// The order the agents show in, top to bottom, for the arrow keys:

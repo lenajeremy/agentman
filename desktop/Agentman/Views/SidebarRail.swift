@@ -19,7 +19,10 @@ struct SidebarRail: View {
 
     var body: some View {
         let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
+        let prefs = ProjectPrefs.shared
+        let _ = prefs.revision
         let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+            .filter { !prefs.hidden.contains($0.id) }
         VStack(spacing: 10) {
             // Under the window's buttons.
             Color.clear.frame(height: 30)

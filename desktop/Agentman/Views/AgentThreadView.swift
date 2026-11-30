@@ -972,6 +972,7 @@ private struct ThreadTitle: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            let _ = ProjectPrefs.shared.revision
             if editing {
                 TextField("Name", text: $name)
                     .textFieldStyle(.plain)
@@ -1017,7 +1018,9 @@ private struct ThreadTitle: View {
                     }
                 }
             }
-            Text(Worktrees.label(session.cwd))
+            // The project's name (the user's, when they gave one), and the
+            // copy's after it.
+            Text(ProjectGroups.project(of: session.cwd).name + (Worktrees.parts(of: session.cwd).map { " · " + $0.name } ?? ""))
                 .font(Look.site ? Fonts.sans(12.5) : TextStyle.caption)
                 .foregroundStyle(Palette.faint)
                 .lineLimit(1)

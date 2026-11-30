@@ -11,6 +11,8 @@ struct Sidebar: View {
     @Environment(AgentsStore.self) private var store
     @AppStorage(Sidebar.hiddenKey) private var hidden = false
     @AppStorage("sidebarArchivedOpen") private var earlierOpen = false
+    /// The project whose name is being edited in place.
+    @State private var renamingProject: String?
     /// Projects whose earlier sessions are shown.
     @State private var openEarlier: Set<String> = Sidebar.pictureEarlier
 
@@ -40,19 +42,30 @@ struct Sidebar: View {
         // The whole list, whatever was typed in search before: searching is
         // ⌘K's now.
         let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
-        // Pinned agents first in their project.
+        // Pinned agents first in their project; the hidden left out (under
+        // Earlier). Names and pictures the user set show at once.
+        let prefs = ProjectPrefs.shared
+        let _ = prefs.revision
         let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+            .filter { !prefs.hidden.contains($0.id) }
         let closed = closed
         List {
             if !groups.isEmpty {
                 ProjectsHeading { startInAnotherProject() }
             }
             ForEach(groups) { group in
-                ProjectHeader(group: group, open: !closed.contains(group.id)) { toggle(group.id) }
+                ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) { toggle(group.id) }
                     .contextMenu {
                         Button("New Task in \(group.name)") { store.newAgent(in: group.folder) }
                         Divider()
+                        Button("Rename…") { renamingProject = group.id }
+                        Button("Choose Picture…") { prefs.choosePicture(for: group.id) }
+                        if prefs.icons[group.id] != nil {
+                            Button("Remove Picture") { prefs.removePicture(of: group.id) }
+                        }
+                        Divider()
                         FolderMuteButton(folder: group.folder)
+                        Button("Hide Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
                     }
                 if !closed.contains(group.id) {
                     ForEach(group.sessions) { row($0) }
@@ -70,11 +83,12 @@ struct Sidebar: View {
             if !sections.archived.isEmpty || !past.isEmpty {
                 SectionHeading(title: "Earlier", count: sections.archived.count + past.count, open: $earlierOpen)
                 if earlierOpen {
-                    ForEach(sections.archived) { row($0, showProject: true) }
-                    // Projects with no agent now, each with what ran there.
+                    ForEach(sections.archived.filter { !prefs.hidden.contains(ProjectGroups.project(of: $0.cwd).id) }) { row($0, showProject: true) }
+                    // Projects with no agent now, and the hidden, each with
+                    // what ran there.
                     ForEach(past, id: \.id) { project in
                         PastProjectRow(id: project.id, name: project.name, agents: project.agents,
-                                       open: openEarlier.contains(project.id)) {
+                                       open: openEarlier.contains(project.id), hidden: prefs.hidden.contains(project.id)) {
                             toggleEarlier(project.id)
                             if openEarlier.contains(project.id) {
                                 Task { await store.loadEarlier(project: project.id, folders: project.folders) }
@@ -369,16 +383,38 @@ private struct ProjectsHeading: View {
 private struct ProjectHeader: View {
     let group: ProjectGroup
     let open: Bool
+    @Binding var renaming: String?
     let toggle: () -> Void
     @State private var hovering = false
+    @State private var name = ""
+    @FocusState private var editing: Bool
 
     var body: some View {
         HStack(spacing: 9) {
             ProjectTile(group: group, size: 18)
-            Text(group.name)
-                .font(Fonts.sans(13.5, .semibold))
-                .foregroundStyle(Palette.text)
-                .lineLimit(1)
+            if renaming == group.id {
+                // Return keeps it; Escape, or leaving it, doesn't; empty
+                // gives back the folder's name.
+                TextField("Name", text: $name)
+                    .textFieldStyle(.plain)
+                    .font(Fonts.sans(13.5, .semibold))
+                    .focused($editing)
+                    .onSubmit {
+                        ProjectPrefs.shared.rename(group.id, to: name)
+                        renaming = nil
+                    }
+                    .onExitCommand { renaming = nil }
+                    .onAppear {
+                        name = group.name
+                        DispatchQueue.main.async { editing = true }
+                    }
+                    .onChange(of: editing) { _, now in if !now, renaming == group.id { renaming = nil } }
+            } else {
+                Text(group.name)
+                    .font(Fonts.sans(13.5, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 4)
             if !open {
                 if group.sessions.contains(where: { AgentsStore.filterState($0) == .waitingInput }) {
@@ -424,7 +460,7 @@ struct ProjectTile: View {
     ]
 
     var body: some View {
-        if let image = logo {
+        if let image = ProjectPrefs.shared.picture(for: group.id) ?? logo {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)
@@ -490,6 +526,7 @@ private struct PastProjectRow: View {
     let name: String
     let agents: Int
     let open: Bool
+    var hidden = false
     let toggle: () -> Void
     @State private var hovering = false
 
@@ -502,6 +539,9 @@ private struct PastProjectRow: View {
                     .font(Fonts.sans(13.5, .semibold))
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
+                if hidden {
+                    Text("hidden").font(Fonts.sans(11)).foregroundStyle(Palette.faint)
+                }
                 Spacer(minLength: 4)
                 Text(String(agents)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
                 Image(systemName: "chevron.down")
@@ -516,6 +556,12 @@ private struct PastProjectRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+        .contextMenu {
+            if hidden {
+                Button("Show Project") { withAnimation(.easeOut(duration: 0.15)) { ProjectPrefs.shared.setHidden(id, false) } }
+            }
+            Button("Choose Picture…") { ProjectPrefs.shared.choosePicture(for: id) }
+        }
         .listRowInsets(EdgeInsets(top: 0, leading: SidebarMetrics.margin, bottom: 0, trailing: SidebarMetrics.margin))
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
