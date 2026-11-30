@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"errors"
+	"fmt"
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
@@ -168,5 +170,44 @@ func TestTokenOf(t *testing.T) {
 		if got := tokenOf(name); got != want {
 			t.Errorf("%q: %q, want %q", name, got, want)
 		}
+	}
+}
+
+// A removal that can't be saved changes nothing: one kept only in memory
+// would be undone by a restart, letting the device back.
+func TestARemovalThatCantBeSavedChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	d, _ := newTokenDevices(t, filepath.Join(dir, "devices.json"))
+	d.Seen(conn("p01", tokA, 1))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	if _, _, err := d.Remove("acc-p01"); err == nil {
+		t.Fatal("a removal that wasn't saved said it was done")
+	}
+	if d.Refused(conn("p01", tokA, 2)) || len(d.List()) != 1 {
+		t.Fatal("an unsaved removal took effect anyway")
+	}
+}
+
+// Past the cap, a removal is refused rather than an older one forgotten:
+// forgetting it would let that device back. One whose token has expired
+// is let go.
+func TestRemovalsPastTheCapAreRefused(t *testing.T) {
+	d, _ := newTokenDevices(t, filepath.Join(t.TempDir(), "devices.json"))
+	now := d.now().UnixMilli()
+	d.mu.Lock()
+	for i := range maxRemovedKept {
+		d.tokens.removed[fmt.Sprintf("tf%015x", i)] = now
+	}
+	d.tokens.removed["texpired000000000"] = now - (removedKept + time.Hour).Milliseconds()
+	d.mu.Unlock()
+	d.Seen(conn("p01", tokA, 1))
+	if _, _, err := d.Remove("acc-p01"); !errors.Is(err, ErrTooManyRemoved) {
+		t.Fatalf("past the cap: %v", err)
+	}
+	if !d.Refused(conn("p99", "tf000000000000000", 1)) {
+		t.Fatal("an earlier removal was forgotten")
 	}
 }

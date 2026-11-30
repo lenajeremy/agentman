@@ -3,6 +3,8 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
+	"github.com/lenajeremy/agentman/internal/relay"
 )
 
 // A device is removed by its tokens. The relay names each connection
@@ -60,8 +63,14 @@ type tokenBookOnDisk struct {
 	Sealing bool `json:"sealing,omitempty"`
 }
 
-// maxRemovedKept bounds the removed list; the relay keeps as many.
+// maxRemovedKept bounds the removed list; the relay keeps as many. Past it
+// a removal is refused rather than an older one forgotten, which would let
+// that device back: Reset all pairings cuts every device off instead.
 const maxRemovedKept = 1024
+
+// removedKept is how long a removal is kept: as long as the removed token
+// could still be good. Every token was issued before it was removed.
+const removedKept = relay.DeviceTokenTTL + 24*time.Hour
 
 // tokenOf is the token in a connection's name, or "" for one an older relay
 // named.
@@ -191,9 +200,14 @@ var ErrUnknownDevice = errors.New("that device isn't on this Mac's list")
 // tokens were, and not connected since.
 var ErrNoTokens = errors.New("that device hasn't connected since this Mac began keeping track of what to remove; use Reset all pairings to cut it off")
 
+// ErrTooManyRemoved is a removal past maxRemovedKept.
+var ErrTooManyRemoved = errors.New("this Mac has removed too many devices to keep track of another; use Reset all pairings to cut every device off instead")
+
 // Remove takes a device off the list and removes every token it has
 // connected with. It returns the tokens removed, for its push
-// registrations, and the whole removed list, for the relay.
+// registrations, and the whole removed list, for the relay. Nothing
+// changes unless the removal is saved: one only in memory would be undone
+// by a restart, letting the device back.
 func (d *Devices) Remove(id string) (tokens, all []string, err error) {
 	d.mu.Lock()
 	if _, listed := d.list[id]; !listed {
@@ -202,18 +216,33 @@ func (d *Devices) Remove(id string) (tokens, all []string, err error) {
 	}
 	book := &d.tokens
 	now := d.now().UnixMilli()
+	removed, keys, unsealed := maps.Clone(book.removed), maps.Clone(book.keys), maps.Clone(book.unsealed)
 	for token, owner := range book.owner {
 		if owner == id {
 			tokens = append(tokens, token)
-			book.removed[token] = now
-			delete(book.keys, token)
-			delete(book.unsealed, token)
+			removed[token] = now
+			delete(keys, token)
+			delete(unsealed, token)
 		}
 	}
 	if len(tokens) == 0 {
 		d.mu.Unlock()
 		return nil, nil, ErrNoTokens
 	}
+	for token, at := range removed {
+		if now-at > removedKept.Milliseconds() {
+			delete(removed, token)
+		}
+	}
+	if len(removed) > maxRemovedKept {
+		d.mu.Unlock()
+		return nil, nil, ErrTooManyRemoved
+	}
+	if err := d.writeTokensLocked(tokenBookOnDisk{Owner: book.owner, Removed: removed, Keys: keys, Unsealed: unsealed}); err != nil {
+		d.mu.Unlock()
+		return nil, nil, fmt.Errorf("couldn't save the removal: %w", err)
+	}
+	book.removed, book.keys, book.unsealed = removed, keys, unsealed
 	delete(d.list, id)
 	delete(book.known, id)
 	for conn, device := range d.open {
@@ -221,16 +250,6 @@ func (d *Devices) Remove(id string) (tokens, all []string, err error) {
 			delete(d.open, conn)
 		}
 	}
-	for len(book.removed) > maxRemovedKept {
-		oldest, at := "", int64(0)
-		for token, when := range book.removed {
-			if oldest == "" || when < at {
-				oldest, at = token, when
-			}
-		}
-		delete(book.removed, oldest)
-	}
-	d.saveTokensLocked()
 	all = d.removedLocked()
 	list := d.listLocked()
 	onChange := d.onChange
@@ -300,20 +319,28 @@ func (d *Devices) ForgetAll() {
 // held.
 func (d *Devices) saveTokensLocked() {
 	book := &d.tokens
+	_ = d.writeTokensLocked(tokenBookOnDisk{Owner: book.owner, Removed: book.removed, Keys: book.keys, Unsealed: book.unsealed})
+}
+
+// writeTokensLocked writes the tokens as given. d.mu is held.
+func (d *Devices) writeTokensLocked(kept tokenBookOnDisk) error {
+	book := &d.tokens
 	if book.path == "" {
-		return
+		return nil
 	}
-	data, err := json.MarshalIndent(tokenBookOnDisk{
-		Owner: book.owner, Removed: book.removed, Keys: book.keys, Unsealed: book.unsealed, Sealing: true,
-	}, "", "  ")
+	kept.Sealing = true
+	data, err := json.MarshalIndent(kept, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	_ = os.MkdirAll(filepath.Dir(book.path), 0o700)
+	if err := os.MkdirAll(filepath.Dir(book.path), 0o700); err != nil {
+		return err
+	}
 	temp := book.path + ".tmp"
-	if os.WriteFile(temp, data, 0o600) == nil {
-		_ = os.Rename(temp, book.path)
+	if err := os.WriteFile(temp, data, 0o600); err != nil {
+		return err
 	}
+	return os.Rename(temp, book.path)
 }
 
 // TokenKey is the public key a token's device sealed with, if it has.

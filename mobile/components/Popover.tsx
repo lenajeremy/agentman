@@ -74,7 +74,7 @@ export function Popover({
   align?: "left" | "right";
   title?: string;
 }) {
-  const { locked } = useAppLock();
+  const { hidden } = useAppLock();
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const insets = useSafeAreaInsets();
@@ -91,7 +91,7 @@ export function Popover({
   if (items.length === 0) return null;
 
   return (
-    <Modal visible={visible && !locked} transparent animationType="none" onRequestClose={onDismiss}>
+    <Modal visible={visible && !hidden} transparent animationType="none" onRequestClose={onDismiss}>
       {/* The backdrop is the dismiss target, so putting the menu away is the
           same gesture as losing interest in it. */}
       <Pressable style={styles.backdrop} onPress={onDismiss} accessibilityLabel="Close menu" />

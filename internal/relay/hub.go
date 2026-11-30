@@ -84,14 +84,13 @@ type removedTokens struct {
 	updated time.Time
 }
 
-const (
-	// maxRemovedTokens bounds one account's list; a daemon sends its newest.
-	maxRemovedTokens = 1024
-	// maxRemovedAccounts bounds how many accounts' lists are held; the
-	// longest unchanged goes first, and its daemon sends it again when it
-	// next connects.
-	maxRemovedAccounts = 100_000
-)
+// maxRemovedTokens bounds one account's list; a daemon sends its newest.
+const maxRemovedTokens = 1024
+
+// maxRemovedAccounts bounds how many accounts' lists are held; the longest
+// unchanged of a daemon that is away goes first, and its daemon sends it
+// again when it next connects. A variable for tests.
+var maxRemovedAccounts = 100_000
 
 type pairing struct {
 	account AccountID
@@ -226,13 +225,22 @@ func (h *Hub) SetRemoved(account AccountID, tokens []string) (dropped []Conn) {
 		}
 	}
 	if _, known := h.removed[account]; !known && len(h.removed) >= maxRemovedAccounts {
+		// Forget the oldest list of an account whose daemon is away: it
+		// sends the whole list first thing when it is back, and until then
+		// there is nothing to reach. A live daemon's list is never
+		// forgotten, or its removed devices would hear its broadcasts.
 		oldest, at := AccountID(""), time.Time{}
 		for other, list := range h.removed {
+			if _, live := h.daemons[other]; live {
+				continue
+			}
 			if oldest == "" || list.updated.Before(at) {
 				oldest, at = other, list.updated
 			}
 		}
-		delete(h.removed, oldest)
+		if oldest != "" {
+			delete(h.removed, oldest)
+		}
 	}
 	h.removed[account] = set
 	for deviceID, conn := range h.apps[account] {

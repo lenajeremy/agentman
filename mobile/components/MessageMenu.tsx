@@ -76,7 +76,7 @@ export function MessageMenu({
   children: ReactNode;
   align?: "left" | "right";
 }) {
-  const { locked } = useAppLock();
+  const { hidden } = useAppLock();
   const styles = useStyles(makeStyles);
   const { color, scheme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -149,7 +149,7 @@ export function MessageMenu({
 
   return (
     <Modal
-      visible={!leaving && !locked}
+      visible={!leaving && !hidden}
       transparent
       animationType="none"
       statusBarTranslucent

@@ -30,16 +30,17 @@ interface AppLockValue {
   setEnabled(next: boolean): Promise<string | null>;
   /** What unlocks it here: "Face ID", "Touch ID", or "Passcode". */
   method: string;
-  /** Whether it is locked now. A pop-up (a menu, a viewer) is drawn above
-   *  everything, the cover too, so each one hides itself while this is. */
-  locked: boolean;
+  /** Whether the app is hidden now: locked, or, with the lock on, away. A
+   *  pop-up (a menu, a viewer) is drawn above everything, the cover too, so
+   *  each one hides itself while this is, from the app switcher too. */
+  hidden: boolean;
 }
 
 const AppLockContext = createContext<AppLockValue>({
   enabled: false,
   setEnabled: async () => "Not available here.",
   method: "Face ID",
-  locked: false,
+  hidden: false,
 });
 
 export function useAppLock(): AppLockValue {
@@ -142,7 +143,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   // hides the app while it is away, from the app switcher.
   const covered = !loaded || state.locked || (away && enabled);
   return (
-    <AppLockContext.Provider value={{ enabled, setEnabled, method, locked: loaded && state.locked }}>
+    <AppLockContext.Provider value={{ enabled, setEnabled, method, hidden: loaded && (state.locked || (away && enabled)) }}>
       {children}
       {covered ? <LockCover locked={loaded && state.locked} method={method} onUnlock={() => void unlock()} /> : null}
     </AppLockContext.Provider>
