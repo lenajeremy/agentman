@@ -327,7 +327,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		s.issueDeviceToken(w, account, body.DeviceID)
+		s.issueDeviceToken(w, account, body.DeviceID, code)
 		return
 	}
 
@@ -359,7 +359,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.issueDeviceToken(w, account, body.DeviceID)
+	s.issueDeviceToken(w, account, body.DeviceID, code)
 }
 
 func isTimeout(err error) bool {
@@ -368,7 +368,7 @@ func isTimeout(err error) bool {
 }
 
 // issueDeviceToken completes a successful pairing.
-func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, deviceID string) {
+func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, deviceID, code string) {
 	if deviceID == "" {
 		deviceID = "device"
 	}
@@ -384,6 +384,12 @@ func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, devi
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not issue token"})
 		return
+	}
+	// The daemon that asked for the code hears which token it went to,
+	// before the phone can connect with it: a phone that typed the code can
+	// prove nothing to the Mac itself.
+	if _, _, tokenID, err := VerifyDeviceTokenID(s.secret, token); err == nil {
+		s.notifyDaemon(account, protocol.Control{Type: protocol.CtlPaired, Code: code, TokenID: tokenID})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})

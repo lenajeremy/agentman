@@ -21,13 +21,16 @@ import (
 //     it, which the relay never sees;
 //   - a phone paired before sealing, once, trusting the relay as it always
 //     had;
-//   - a phone that has just paired with a typed code, moments after the
-//     code was made, once per code: it trusts the relay this once, which
-//     sees the code it typed.
+//   - a phone that has just paired with a typed code: the token the relay
+//     says it gave for that code (protocol.CtlPaired), once. It trusts the
+//     relay this once, which sees the code it typed; a token minted with
+//     the relay's secret alone redeemed no code, and gets nothing.
 //
 // A token with a key must open with that key, and seal everything. A token
 // of a device paired before sealing may talk unsealed until it seals; any
-// other must seal.
+// other must seal. A connection without a token in its name, as an old
+// relay named them, gets nothing: a relay can name a connection any way it
+// likes, and one that could pass as old would be sent everything unsealed.
 type Secure struct {
 	mu      sync.Mutex
 	path    string
@@ -58,12 +61,15 @@ type secureConn struct {
 	unsealed bool
 }
 
-// pendingPairing is a code this Mac has made: its QR secret, and whether a
-// phone has opened a session with it.
+// pendingPairing is a code this Mac has made: the digits and the QR token
+// the relay gave for it, the QR code's secret, the device token the relay
+// says redeemed it, and whether a phone has opened a session with it.
 type pendingPairing struct {
-	secret           []byte
-	created, expires time.Time
-	used             bool
+	code, qr   string
+	secret     []byte
+	expires    time.Time
+	redeemedBy string
+	used       bool
 }
 
 const (
@@ -92,10 +98,9 @@ var (
 	// ErrKeyChanged is a session offered with another key than the one
 	// this device sealed with before.
 	ErrKeyChanged = errors.New("this phone's key isn't the one this Mac knows; pair it again")
-	// ErrSealingUnsupported is a session asked through a relay that doesn't
-	// name connections by token, so a key couldn't be kept for one. Worded
-	// as an older daemon's refusal, which is what a phone falls back on.
-	ErrSealingUnsupported = errors.New("unsupported request: e2e_open")
+	// ErrRelayTooOld is a connection a relay named without its token: an
+	// old relay, or one passing as old.
+	ErrRelayTooOld = errors.New("this Mac's relay is too old to reach it from a phone; update the relay")
 )
 
 type secureKeyFile struct {
@@ -157,9 +162,10 @@ func (s *Secure) PublicKey() string {
 	return e2e.Encode(s.mac.PublicKey().Bytes())
 }
 
-// NewPairing remembers a code made now, good until expires, and returns
-// this Mac's public key and the secret for its QR code.
-func (s *Secure) NewPairing(expires time.Time) (macKey, secret string) {
+// NewPairing remembers a code the relay gave, its digits and QR token, good
+// until expires, and returns this Mac's public key and the secret for its
+// QR code.
+func (s *Secure) NewPairing(code, qr string, expires time.Time) (macKey, secret string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -171,18 +177,34 @@ func (s *Secure) NewPairing(expires time.Time) (macKey, secret string) {
 	}
 	s.pending = kept
 	raw := e2e.Random(16)
-	s.pending = append(s.pending, &pendingPairing{secret: raw, created: now, expires: expires})
+	s.pending = append(s.pending, &pendingPairing{code: code, qr: qr, secret: raw, expires: expires})
 	if len(s.pending) > maxPendingPairings {
 		s.pending = s.pending[len(s.pending)-maxPendingPairings:]
 	}
 	return e2e.Encode(s.mac.PublicKey().Bytes()), e2e.Encode(raw)
 }
 
+// Redeemed hears from the relay that code, the digits or the QR token of a
+// code this Mac made, went to device token tokenID.
+func (s *Secure) Redeemed(code, tokenID string) {
+	if code == "" || tokenID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.pending {
+		if p.redeemedBy == "" && (p.code == code || p.qr == code) {
+			p.redeemedBy = tokenID
+			return
+		}
+	}
+}
+
 // Open answers a phone's request for a session on connection conn.
 func (s *Secure) Open(conn string, open *protocol.E2EOpen) (protocol.Event, error) {
 	token := tokenOf(conn)
 	if token == "" {
-		return protocol.Event{}, ErrSealingUnsupported
+		return protocol.Event{}, ErrRelayTooOld
 	}
 	if open == nil {
 		return protocol.Event{}, ErrPairAgain
@@ -228,7 +250,7 @@ func (s *Secure) Open(conn string, open *protocol.E2EOpen) (protocol.Event, erro
 	}
 
 	grant, err := json.Marshal(protocol.SessionGrant{
-		Nonce: open.Nonce, Session: session.id, Epoch: s.epoch, Group: e2e.Encode(s.group),
+		Nonce: open.Nonce, Session: session.id, Epoch: s.epoch, Group: e2e.Encode(s.group), Seq: s.seq,
 	})
 	if err != nil {
 		return protocol.Event{}, err
@@ -263,12 +285,8 @@ func (s *Secure) mayBindLocked(token, proof string, phonePub, macPub []byte) boo
 	if s.devices.MayTalkUnsealed(token) {
 		return true
 	}
-	first := s.devices.FirstSeen(token)
-	if first.IsZero() {
-		return false
-	}
 	for _, p := range s.pending {
-		if live(p) && !first.Before(p.created) {
+		if live(p) && p.redeemedBy == token {
 			p.used = true
 			return true
 		}
@@ -329,13 +347,14 @@ func (s *Secure) Unseal(conn string, envelope protocol.Envelope) (protocol.Reque
 // conn: nil to take it.
 func (s *Secure) Unsealed(conn string) error {
 	token := tokenOf(conn)
-	if token != "" {
-		if s.devices.TokenKey(token) != "" {
-			return ErrMustSeal
-		}
-		if !s.devices.MayTalkUnsealed(token) {
-			return ErrUpdatePhone
-		}
+	if token == "" {
+		return ErrRelayTooOld
+	}
+	if s.devices.TokenKey(token) != "" {
+		return ErrMustSeal
+	}
+	if !s.devices.MayTalkUnsealed(token) {
+		return ErrUpdatePhone
 	}
 	s.mu.Lock()
 	s.connLocked(conn).unsealed = true

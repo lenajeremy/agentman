@@ -66,6 +66,10 @@ type SessionGrant struct {
 	// Epoch names the group key, which the Mac's events are sealed with.
 	Epoch string `json:"epoch"`
 	Group string `json:"group"`
+	// Seq is the number of the last event sealed with it so far: the phone
+	// takes only later ones, so none sent before this session can be
+	// played to it again.
+	Seq uint64 `json:"seq"`
 }
 
 // MaxFrameHeader, on the relay's answer to a daemon's connection, is the

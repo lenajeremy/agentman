@@ -51,7 +51,7 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 			if hooks.secure != nil {
 				// The QR code carries this Mac's key and a secret the relay
 				// never sees: a phone that scans it seals from the start.
-				macKey, secret := hooks.secure.NewPairing(time.UnixMilli(control.ExpiresAt))
+				macKey, secret := hooks.secure.NewPairing(control.Code, control.Token, time.UnixMilli(control.ExpiresAt))
 				link = SealedPairingURL(link, macKey, secret)
 			}
 			return protocol.Event{Type: protocol.EvtPairCode, PairCode: &protocol.PairCode{

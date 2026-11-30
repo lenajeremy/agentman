@@ -727,6 +727,12 @@ const (
 	// CtlDeviceRemoved is the relay telling a device, as it closes it, that
 	// the computer it was paired with removed it.
 	CtlDeviceRemoved ControlType = "device_removed"
+	// CtlPaired is the relay telling the daemon that Code, one it asked
+	// for (the digits or the QR token), was just redeemed, and the device
+	// token it gave for it, as TokenID. A phone that paired by typing the
+	// code can't prove it saw the code to the Mac, so the Mac takes this
+	// token's first session, and no other's, on the relay's word.
+	CtlPaired ControlType = "paired"
 )
 
 // Control is a frame the relay itself originates or consumes.
@@ -745,6 +751,8 @@ type Control struct {
 	Message    string `json:"message,omitempty"`
 	// Tokens are the removed device tokens, on CtlRemovedDevices.
 	Tokens []string `json:"tokens,omitempty"`
+	// TokenID is the device token a code was redeemed for, on CtlPaired.
+	TokenID string `json:"tokenId,omitempty"`
 }
 
 // NewEnvelope marshals a payload into an envelope addressed to peer.

@@ -44,9 +44,6 @@ type tokenBook struct {
 	// unsealed are the tokens of devices paired before sealing, which may
 	// talk unsealed until they first open a session.
 	unsealed map[string]bool
-	// fresh is when each token new to this run was first seen: a phone that
-	// pairs with a typed code opens its session moments after.
-	fresh map[string]time.Time
 	// onPaired hears of a device that has just paired.
 	onPaired func(protocol.Device)
 	// pairedDelay lets the device name itself before the alert says who.
@@ -83,7 +80,7 @@ func (d *Devices) loadTokens() {
 	defer d.mu.Unlock()
 	book := &d.tokens
 	book.owner, book.removed, book.known = map[string]string{}, map[string]int64{}, map[string]bool{}
-	book.keys, book.unsealed, book.fresh = map[string]string{}, map[string]bool{}, map[string]time.Time{}
+	book.keys, book.unsealed = map[string]string{}, map[string]bool{}
 	book.pairedDelay = 2 * time.Second
 	if d.path != "" {
 		book.path = filepath.Join(filepath.Dir(d.path), "device-tokens.json")
@@ -133,7 +130,6 @@ func (d *Devices) noteTokenLocked(conn, id string) string {
 		return ""
 	}
 	book.owner[token] = id
-	book.fresh[token] = d.now()
 	if book.known[id] {
 		// Paired before tokens were kept, and so before sealing: this is the
 		// token it had, which may talk unsealed until it seals.
@@ -290,7 +286,7 @@ func (d *Devices) ForgetAll() {
 	d.list = map[string]*protocol.Device{}
 	d.open = map[string]string{}
 	d.tokens.owner, d.tokens.removed, d.tokens.known = map[string]string{}, map[string]int64{}, map[string]bool{}
-	d.tokens.keys, d.tokens.unsealed, d.tokens.fresh = map[string]string{}, map[string]bool{}, map[string]time.Time{}
+	d.tokens.keys, d.tokens.unsealed = map[string]string{}, map[string]bool{}
 	d.saveTokensLocked()
 	onChange := d.onChange
 	d.mu.Unlock()
@@ -351,11 +347,4 @@ func (d *Devices) MayTalkUnsealed(token string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.tokens.unsealed[token] && d.tokens.keys[token] == ""
-}
-
-// FirstSeen is when a token new to this run was first seen, or zero.
-func (d *Devices) FirstSeen(token string) time.Time {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.tokens.fresh[token]
 }

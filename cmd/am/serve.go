@@ -312,7 +312,7 @@ func runServe(ctx context.Context, args []string) error {
 		client.OnPairCode = func(code, token string, expiresAt time.Time) {
 			link := PairingURL(relayURL, token)
 			if relayClient.Secure != nil {
-				macKey, secret := relayClient.Secure.NewPairing(expiresAt)
+				macKey, secret := relayClient.Secure.NewPairing(code, token, expiresAt)
 				link = SealedPairingURL(link, macKey, secret)
 			}
 			printPairCode(link, code, expiresAt)

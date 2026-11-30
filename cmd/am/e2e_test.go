@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -206,7 +208,7 @@ func (p *sealPhone) open(secret []byte) string {
 	p.session, p.epoch = grant.Session, grant.Epoch
 	p.reqKey, _ = e2e.RequestKey(deviceKey, session)
 	p.group, _ = e2e.Decode(grant.Group)
-	p.seq, p.last = 0, 0
+	p.seq, p.last = 0, grant.Seq
 	return ""
 }
 
@@ -400,6 +402,12 @@ func TestTheQRSecretIsNeeded(t *testing.T) {
 func TestSealingAfterATypedCode(t *testing.T) {
 	h := newSealHarness(t, t.TempDir())
 	code, _ := h.pairCode()
+	// While the code waits to be typed, a token minted with the relay's
+	// secret alone redeemed nothing, and gets nothing.
+	early := h.dial(mintToken(t, h.client.Account(), "install-early000001"))
+	if problem := early.open(nil); !strings.Contains(problem, "pair it again") {
+		t.Fatalf("a minted token took the waiting code: %q", problem)
+	}
 	phone := h.dial(h.redeem(code, "install-typed000001"))
 	if problem := phone.open(nil); problem != "" {
 		t.Fatalf("the typed-code phone was refused: %s", problem)
@@ -535,4 +543,62 @@ func TestRemovingAPhoneReplacesTheGroupKey(t *testing.T) {
 		t.Fatal("not sealed")
 	}
 	_ = gone
+}
+
+// A phone that opens a session again takes only events sealed after it:
+// one from before, which the relay could have kept, is not played to it.
+func TestASessionTakesOnlyLaterEvents(t *testing.T) {
+	h := newSealHarness(t, t.TempDir())
+	_, link := h.pairCode()
+	mac, secret := qrSecret(t, link)
+	phone := h.dial(h.redeem(qrToken(t, link), "install-later000001"))
+	phone.mac = mac
+	if problem := phone.open(secret); problem != "" {
+		t.Fatal(problem)
+	}
+	phone.await(phone.sealed(protocol.Request{Type: protocol.ReqListSessions}))
+	seen := phone.last
+	if seen == 0 {
+		t.Fatal("no event was numbered")
+	}
+	if problem := phone.open(nil); problem != "" {
+		t.Fatal(problem)
+	}
+	if phone.last < seen {
+		t.Fatalf("the new session takes events from %d, before the %d already sent", phone.last, seen)
+	}
+}
+
+// Events sent at once from many goroutines reach the phone in the order
+// they were numbered: none is dropped as a replay.
+func TestConcurrentEventsArriveInOrder(t *testing.T) {
+	h := newSealHarness(t, t.TempDir())
+	_, link := h.pairCode()
+	mac, secret := qrSecret(t, link)
+	phone := h.dial(h.redeem(qrToken(t, link), "install-burst000001"))
+	phone.mac = mac
+	if problem := phone.open(secret); problem != "" {
+		t.Fatal(problem)
+	}
+	phone.await(phone.sealed(protocol.Request{Type: protocol.ReqListSessions}))
+	const n = 200
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = h.client.Send(protocol.Event{Type: "session_update", SessionID: fmt.Sprintf("burst-%d", i)})
+		}()
+	}
+	wg.Wait()
+	got := 0
+	for got < n {
+		event, _, sealed, err := phone.next() // fails the test on one out of order
+		if err != nil {
+			t.Fatalf("after %d of %d: %v", got, n, err)
+		}
+		if sealed && strings.HasPrefix(event.SessionID, "burst-") {
+			got++
+		}
+	}
 }

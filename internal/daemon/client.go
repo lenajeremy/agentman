@@ -74,6 +74,9 @@ type Client struct {
 	// Secure seals what goes to phones and opens what comes from them;
 	// without it nothing is sealed.
 	Secure *Secure
+	// sealMu keeps sealed events in the order they are numbered: a phone
+	// takes none numbered lower than the last it took.
+	sealMu sync.Mutex
 }
 
 // NewClient creates a relay client. The URL may use http(s) or ws(s).
@@ -143,6 +146,28 @@ func (c *Client) Send(event protocol.Event) error {
 	return c.emit(conn, "", event, false)
 }
 
+// sendSealed numbers, seals and queues one event, all three in one go:
+// two events numbered in one order and queued in the other would have the
+// phone drop the first as a replay.
+func (c *Client) sendSealed(conn *daemonRelayConn, replyTo string, payload json.RawMessage) error {
+	c.sealMu.Lock()
+	defer c.sealMu.Unlock()
+	envelope := protocol.Envelope{V: protocol.Version, ID: newID(), ReplyTo: replyTo, To: protocol.PeerApp}
+	sealed, err := c.Secure.SealEvent(envelope.ID, replyTo, payload)
+	if err != nil {
+		return err
+	}
+	envelope.Sealed = sealed
+	frame, err := json.Marshal(envelope)
+	if err != nil {
+		return err
+	}
+	if len(frame) > conn.limit {
+		return fmt.Errorf("daemon: event exceeds websocket frame limit")
+	}
+	return conn.Send(frame)
+}
+
 // SendUnsealed sends an event every phone can read, sealing or not: only
 // for one that says nothing a phone may not, such as EvtE2EReopen.
 func (c *Client) SendUnsealed(event protocol.Event) error {
@@ -168,18 +193,7 @@ func (c *Client) emit(conn *daemonRelayConn, replyTo string, event protocol.Even
 		sealed, unsealed = c.Secure.Audience()
 	}
 	if sealed {
-		envelope := protocol.Envelope{V: protocol.Version, ID: newID(), ReplyTo: replyTo, To: protocol.PeerApp}
-		if envelope.Sealed, err = c.Secure.SealEvent(envelope.ID, replyTo, payload); err != nil {
-			return err
-		}
-		frame, err := json.Marshal(envelope)
-		if err != nil {
-			return err
-		}
-		if len(frame) > conn.limit {
-			return fmt.Errorf("daemon: event exceeds websocket frame limit")
-		}
-		if err := conn.Send(frame); err != nil {
+		if err := c.sendSealed(conn, replyTo, payload); err != nil {
 			return err
 		}
 	}
@@ -530,6 +544,10 @@ func (c *Client) handleControl(envelope protocol.Envelope) string {
 			}
 			return ""
 		}
+	}
+	if control.Type == protocol.CtlPaired && c.Secure != nil {
+		c.Secure.Redeemed(control.Code, control.TokenID)
+		return ""
 	}
 	if control.Type == protocol.CtlPairCode && c.OnPairCode != nil {
 		c.OnPairCode(control.Code, control.Token, time.UnixMilli(control.ExpiresAt))
