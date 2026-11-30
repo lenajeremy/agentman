@@ -90,6 +90,8 @@ type Daemon struct {
 	// folderIcons is each folder's favicon or logo, for the apps to show
 	// beside its agents in place of initials.
 	folderIcons *folderIcons
+	// projects is each folder's repository, for the apps to group by.
+	projects *projectRoots
 	// usage reads what the agents spent, for ReqUsage.
 	usage     *usage.Scanner
 	usageOnce sync.Once
@@ -246,6 +248,7 @@ func New(registry *source.Registry, sink Transport) *Daemon {
 		pushedQuestions:    map[string]string{},
 		serverLists:        map[string][]protocol.Server{},
 		folderIcons:        newFolderIcons(),
+		projects:           newProjectRoots(),
 		serverScanInterval: serverScanInterval,
 		seen:               newSeenPaths(),
 		launches:           map[string]string{},
@@ -566,6 +569,11 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 	if d.folderIcons != nil {
 		for i := range found {
 			found[i].FolderIcon = d.folderIcons.lookup(found[i].Cwd)
+		}
+	}
+	if d.projects != nil {
+		for i := range found {
+			found[i].Project = d.projects.lookup(found[i].Cwd)
 		}
 	}
 	d.mu.Lock()

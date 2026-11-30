@@ -157,6 +157,10 @@ type Session struct {
 	// favicon, logo.png or icon.png — relative to Cwd, for the apps to show
 	// in place of the folder's initials. Empty when the folder has none.
 	FolderIcon string `json:"folderIcon,omitempty"`
+	// Project is the repository the agent works in: the folder of its main
+	// checkout, the same from any of its worktrees or subfolders, so the
+	// apps group a project's agents together. Empty outside a repository.
+	Project string `json:"project,omitempty"`
 	// Limit is set while the agent is out of usage: its last turn ended at
 	// its plan's limit, no turn has started since, and the time the plan
 	// said it resets, when it said one, has not come. The apps mark the
@@ -267,7 +271,7 @@ func (s Session) SameAs(other Session) bool {
 		slices.Equal(s.Queued, other.Queued) && slices.Equal(s.QueuedMessageIDs, other.QueuedMessageIDs) &&
 		s.CanSendQueued == other.CanSendQueued && s.Previous == other.Previous &&
 		s.Handoff == other.Handoff && s.FolderIcon == other.FolderIcon &&
-		s.Limit.sameAs(other.Limit)
+		s.Project == other.Project && s.Limit.sameAs(other.Limit)
 }
 
 // Limit is an agent's plan running out: what the agent said, and when it

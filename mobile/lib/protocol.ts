@@ -154,6 +154,10 @@ export interface Session {
   /** The folder's logo (its favicon, logo.png or icon.png), relative to cwd,
    *  shown in place of its initials. Absent when it has none. */
   folderIcon?: string;
+  /** The repository the agent works in: its main checkout's folder, the
+   *  same from any worktree or subfolder of it. Absent outside a repository
+   *  and from daemons before 0.52. */
+  project?: string;
   /** Set while the agent is out of usage: its last turn ended at its plan's
    *  limit, and the reset it named hasn't come. */
   limit?: AgentLimit;
