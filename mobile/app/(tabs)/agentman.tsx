@@ -16,31 +16,32 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AgentIcon } from "../components/AgentIcon";
-import { AttachmentStrip } from "../components/AttachmentStrip";
-import { BrandMark } from "../components/BrandMark";
-import { ManagerCardView } from "../components/ManagerCards";
-import { Markdown } from "../components/Markdown";
-import { MotionPressable } from "../components/MotionPressable";
-import { Popover, type PopoverItem } from "../components/Popover";
-import { SwipeToDismiss } from "../components/SwipeToDismiss";
-import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../components/ScrollToLatest";
-import { SeenImage } from "../components/SeenImage";
-import { Thinking } from "../components/Thinking";
-import { VoiceButton } from "../components/VoiceButton";
-import { useStyles, useTheme } from "../lib/appearance";
-import { hostName, useFleet } from "../lib/fleet";
-import { useManager } from "../lib/manager";
-import { chatItems, type ChatItem } from "../lib/manager-feed";
-import { MANAGER_MODELS, modelName } from "../lib/manager-models";
-import type { ManagerEntry, ManagerSchedule } from "../lib/protocol";
-import { useStore } from "../lib/store";
-import { font, Palette, radius, size, space, scaled } from "../lib/theme";
-import { useAttachments } from "../lib/use-attachments";
-import { chooseImageSource } from "../lib/image-source-sheet";
-import { addSpoken } from "../lib/voice";
-import { addPastedImagesListener, pasteTakesImages } from "../modules/image-paste";
-import { StickerOnDots, edged, heading } from "../components/Brand";
+import { AgentIcon } from "../../components/AgentIcon";
+import { AttachmentStrip } from "../../components/AttachmentStrip";
+import { BrandMark } from "../../components/BrandMark";
+import { ManagerCardView } from "../../components/ManagerCards";
+import { Markdown } from "../../components/Markdown";
+import { MotionPressable } from "../../components/MotionPressable";
+import { Popover, type PopoverItem } from "../../components/Popover";
+import { SwipeToDismiss } from "../../components/SwipeToDismiss";
+import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../../components/ScrollToLatest";
+import { SeenImage } from "../../components/SeenImage";
+import { Thinking } from "../../components/Thinking";
+import { VoiceButton } from "../../components/VoiceButton";
+import { useStyles, useTheme } from "../../lib/appearance";
+import { hostName, useFleet } from "../../lib/fleet";
+import { useManager } from "../../lib/manager";
+import { chatItems, type ChatItem } from "../../lib/manager-feed";
+import { MANAGER_MODELS, modelName } from "../../lib/manager-models";
+import type { ManagerEntry, ManagerSchedule } from "../../lib/protocol";
+import { useStore } from "../../lib/store";
+import { font, Palette, radius, size, space, scaled } from "../../lib/theme";
+import { useAttachments } from "../../lib/use-attachments";
+import { chooseImageSource } from "../../lib/image-source-sheet";
+import { addSpoken } from "../../lib/voice";
+import { useKeyboardShown, useTabBarSpace } from "../../components/home/TabBar";
+import { addPastedImagesListener, pasteTakesImages } from "../../modules/image-paste";
+import { StickerOnDots, edged, heading } from "../../components/Brand";
 
 /**
  * The conversation with Agentman: the one place to ask what every agent is
@@ -63,6 +64,9 @@ function AgentmanScreen() {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const insets = useSafeAreaInsets();
+  // A tab now: its box sits over the tab bar, which steps aside for the keyboard.
+  const tabBarSpace = useTabBarSpace();
+  const keyboardShown = useKeyboardShown();
   const router = useRouter();
   const fleet = useFleet();
   const store = useStore();
@@ -159,10 +163,6 @@ function AgentmanScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={styles.header}>
-        <MotionPressable onPress={() => router.back()} hitSlop={12} style={styles.back}
-          accessibilityRole="button" accessibilityLabel="Back">
-          <Feather name="chevron-left" size={26} color={color.text} />
-        </MotionPressable>
         <BrandMark size={34} ring={color.paper} />
         <View style={styles.headerBody}>
           <Text style={styles.title}>Agentman</Text>
@@ -242,7 +242,7 @@ function AgentmanScreen() {
       </View>
 
       <View
-        style={[styles.composer, { paddingBottom: Math.max(insets.bottom, space.sm) }]}
+        style={[styles.composer, { paddingBottom: keyboardShown ? space.sm : tabBarSpace - 6 }]}
         onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
       >
         {manager.problem ? <Text style={styles.problem}>{manager.problem}</Text> : null}

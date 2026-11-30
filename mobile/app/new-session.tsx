@@ -1,5 +1,5 @@
 import Feather from "@expo/vector-icons/Feather";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -55,7 +55,12 @@ export default function NewSession() {
     : store.daemonInfo?.deviceName || "this computer";
 
   const [kind, setKind] = useState<LaunchKind>("claude");
-  const [path, setPath] = useState("");
+  // A project's New task starts in its folder, which a launch names from
+  // the Mac's home.
+  const { folder } = useLocalSearchParams<{ folder?: string }>();
+  const [path, setPath] = useState(() =>
+    typeof folder === "string" ? folder.replace(/^\/Users\/[^/]+\/?/, "").replace(/\/+$/, "") : "",
+  );
   const [directories, setDirectories] = useState<string[]>([]);
   const [loadingDirectories, setLoadingDirectories] = useState(false);
   const [prompt, setPrompt] = useState("Wait for my next instruction.");

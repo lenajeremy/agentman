@@ -102,6 +102,34 @@ const light = {
   stickerSpot: "transparent",
   /** Your own messages' bubble: the site's cream. */
   bubble: "#FFF3E3",
+
+  /* The 2026-12 redesign's screens (Today, Projects, a project), drawn on
+     the board in warm greys: the page, cards on it and their edges and
+     dividers, the tile behind an agent's mark, the well a command sits in,
+     the light pill a primary button is, an outlined button's edge, the two
+     greys under a title, and the glass the tab bar and round buttons float
+     in where Liquid Glass isn't. */
+  page: "#F3F0EC",
+  card: "#FFFFFF",
+  cardEdge: "#EAE5DF",
+  divider: "#F0ECE7",
+  tile: "#F2EFEB",
+  well: "#F5F3F0",
+  wellEdge: "#ECE7E1",
+  wellText: "#262321",
+  wellPrompt: "#A8A29C",
+  primary: "#141210",
+  onPrimary: "#FFFFFF",
+  outline: "#DDD7D0",
+  subtle: "#4A4540",
+  quiet: "#8A8580",
+  hint: "#B3ADA7",
+  glass: "rgba(255, 255, 255, 0.72)",
+  glassEdge: "rgba(20, 18, 16, 0.07)",
+  glassSelected: "rgba(20, 18, 16, 0.07)",
+  /** A change's added and removed counts. */
+  added: "#12A66A",
+  removed: "#E5484D",
 };
 
 export type Palette = { [K in keyof typeof light]: string };
@@ -156,6 +184,26 @@ const dark: Palette = {
   inverseShadow: "rgba(255, 255, 255, 0.22)",
   stickerSpot: "#F3E6D8",
   bubble: "#2A1F18",
+  page: "#0B0A09",
+  card: "#161412",
+  cardEdge: "#2A2622",
+  divider: "#1F1C19",
+  tile: "#231F1C",
+  well: "#0E0D0C",
+  wellEdge: "#24201D",
+  wellText: "#E6E1DC",
+  wellPrompt: "#6E6862",
+  primary: "#F2ECE6",
+  onPrimary: "#101010",
+  outline: "#3A3530",
+  subtle: "#C8C2BC",
+  quiet: "#8A8580",
+  hint: "#6E6862",
+  glass: "rgba(32, 29, 27, 0.62)",
+  glassEdge: "rgba(255, 255, 255, 0.09)",
+  glassSelected: "rgba(255, 255, 255, 0.10)",
+  added: "#2BC784",
+  removed: "#FF6B6B",
   look: "site",
 };
 

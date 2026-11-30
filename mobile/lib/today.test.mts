@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { colourIndex, hasNews, projectGroups, projectName, todayParts, when, type Seen } from "./today.ts";
+import type { Session } from "./protocol.ts";
+
+const now = new Date(2026, 11, 1, 15, 0).getTime();
+const hour = 3_600_000;
+
+function session(over: Partial<Session> = {}): Session {
+  return {
+    id: over.id ?? "s", kind: "claude", nativeId: "n", name: over.id ?? "s",
+    cwd: "/Users/me/code/app", state: "idle", inject: "tmux",
+    startedAt: now - 5 * hour, lastActivityAt: now - hour, ...over,
+  } as Session;
+}
+
+test("Today sorts agents the way the Mac does", () => {
+  const rows = [
+    { session: session({ id: "asking-late", state: "waiting_input", lastActivityAt: now - 1000 }) },
+    { session: session({ id: "asking-early", state: "idle", question: { id: "q", prompt: "?", options: [] }, lastActivityAt: now - hour }) },
+    { session: session({ id: "busy", state: "busy" }) },
+    { session: session({ id: "new", state: "idle", lastActivityAt: now - 2 * hour }) },
+    { session: session({ id: "seen-today", state: "idle", lastActivityAt: now - 3 * hour }) },
+    { session: session({ id: "seen-yesterday", state: "idle", lastActivityAt: now - 20 * hour }) },
+    { session: session({ id: "ended", state: "ended" }) },
+  ];
+  const parts = todayParts(rows, (row) => row.session.id === "new", now);
+  assert.deepEqual(parts.needsYou.map((row) => row.session.id), ["asking-early", "asking-late"]);
+  assert.deepEqual(parts.working.map((row) => row.session.id), ["busy"]);
+  assert.deepEqual(parts.ready.map((row) => row.session.id), ["new"]);
+  assert.deepEqual(parts.finished.map((row) => row.session.id), ["seen-today"]);
+});
+
+test("an agent is news until it is seen as it is", () => {
+  const seen: Seen = { since: now - 10 * hour, seen: { a: now - hour } };
+  assert.equal(hasNews(seen, "a", session({ lastActivityAt: now - hour })), false, "seen as it is");
+  assert.equal(hasNews(seen, "a", session({ lastActivityAt: now - 1000 })), true, "active since");
+  assert.equal(hasNews(seen, "b", session({ lastActivityAt: now - hour })), true, "never seen, since tracking began");
+  assert.equal(hasNews(seen, "b", session({ lastActivityAt: now - 11 * hour })), false, "before tracking began");
+  assert.equal(hasNews(seen, "b", session({ state: "busy" })), false, "working isn't done");
+  assert.equal(hasNews(seen, "b", session({ state: "waiting_input" })), false, "asking isn't done");
+});
+
+test("projects group a repository's worktrees and folders, by name", () => {
+  const rows = [
+    { host: "mac", session: session({ id: "site", cwd: "/Users/me/code/site", project: "/Users/me/code/site" }) },
+    { host: "mac", session: session({ id: "wt", cwd: "/Users/me/Agentman/Worktrees/agentman/redesign", project: "/Users/me/code/agentman", lastActivityAt: now - 2 * hour }) },
+    { host: "mac", session: session({ id: "sub", cwd: "/Users/me/code/agentman/mobile", project: "/Users/me/code/agentman", state: "waiting_input" }) },
+    { host: "mac", session: session({ id: "old-daemon", cwd: "/Users/me/notes" }) },
+    { host: "mini", session: session({ id: "other-mac", cwd: "/Users/me/code/site", project: "/Users/me/code/site" }) },
+  ];
+  const groups = projectGroups(rows, (row) => row.host);
+  assert.deepEqual(groups.map((group) => [group.name, group.rows.map((row) => row.session.id)]), [
+    ["agentman", ["sub", "wt"]],
+    ["notes", ["old-daemon"]],
+    ["site", ["site"]],
+    ["site", ["other-mac"]],
+  ]);
+  assert.equal(groups[0].needsYou, 1);
+  assert.equal(groups[0].folder, "/Users/me/code/agentman");
+  assert.equal(projectName("/Users/me"), "~");
+  assert.equal(new Set(groups.map((group) => group.colour)).size, 4, "each its own colour while any is free");
+});
+
+test("a project's colour is the Mac's hash of its folder", () => {
+  // Swift: key.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value } % 7
+  let hash = 0n;
+  for (const char of "/Users/me/code/agentman") hash = (hash * 31n + BigInt(char.codePointAt(0)!)) % 2n ** 32n;
+  assert.equal(colourIndex("/Users/me/code/agentman"), Number(hash % 7n));
+  assert.equal(colourIndex("/Users/me/code/agentman"), colourIndex("/Users/me/code/agentman"));
+});
+
+test("when says how long ago in a row's words", () => {
+  assert.equal(when(now - 10_000, now), "now");
+  assert.equal(when(now - 4 * 60_000, now), "4m");
+  assert.equal(when(now - 3 * hour, now), "3h");
+  assert.equal(when(now - 20 * hour, now), "Yesterday");
+  assert.equal(when(now - 3 * 24 * hour, now), "3 days ago");
+  assert.equal(when(now - 9 * 24 * hour, now), "Last week");
+});

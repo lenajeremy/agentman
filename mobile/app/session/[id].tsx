@@ -80,6 +80,7 @@ import { sessionNeedsAnswer } from "../../lib/question-alerts";
 import { Handoff, handoffError, handoffItem } from "../../lib/handoff";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { PendingSend, useStore } from "../../lib/store";
+import { markSeen } from "../../lib/seen";
 import { addSpoken } from "../../lib/voice";
 import { edged, eyebrow, heading } from "../../components/Brand";
 import {
@@ -222,6 +223,12 @@ function SessionScreen() {
   const [target, setTarget] = useState<string | null>(foundMessage ?? null);
 
   const session = store.findSession(sessionId);
+  // What it did is seen while it's open: Today stops offering it to review.
+  const seenAt = session?.lastActivityAt;
+  useFocusEffect(useCallback(() => {
+    if (session && active) markSeen(active, session);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, session?.id, seenAt]));
   // A conversation cleared (/clear) or switched away from (/resume) in its
   // terminal goes on as another: the thread follows it there.
   const successor = store.sessions.find((candidate) => candidate.previous === sessionId)?.id;
