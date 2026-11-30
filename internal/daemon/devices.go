@@ -226,9 +226,17 @@ func (d *Devices) List() []protocol.Device {
 }
 
 func (d *Devices) listLocked() []protocol.Device {
+	sealed := map[string]bool{}
+	for token, owner := range d.tokens.owner {
+		if d.tokens.keys[token] != "" {
+			sealed[owner] = true
+		}
+	}
 	out := make([]protocol.Device, 0, len(d.list))
 	for _, device := range d.list {
-		out = append(out, *device)
+		copied := *device
+		copied.Encrypted = sealed[device.ID]
+		out = append(out, copied)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Connected != out[j].Connected {

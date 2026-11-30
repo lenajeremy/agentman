@@ -25,6 +25,9 @@ type deviceHooks struct {
 	newIdentity func() (string, error)
 	// switchTo are told the new identity, each a user of the relay.
 	switchTo []func(string)
+	// secure seals for this Mac: its key goes in a QR code, its group key
+	// is replaced when a device goes, and its key when every pairing does.
+	secure *daemon.Secure
 }
 
 func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices, relayURL string, hooks *deviceHooks) handler {
@@ -44,13 +47,20 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 			if err != nil {
 				return protocol.Event{Type: protocol.EvtError, Error: "The relay couldn't give a code: " + err.Error() + "."}
 			}
+			link := PairingURL(relayURL, control.Token)
+			if hooks.secure != nil {
+				// The QR code carries this Mac's key and a secret the relay
+				// never sees: a phone that scans it seals from the start.
+				macKey, secret := hooks.secure.NewPairing(time.UnixMilli(control.ExpiresAt))
+				link = SealedPairingURL(link, macKey, secret)
+			}
 			return protocol.Event{Type: protocol.EvtPairCode, PairCode: &protocol.PairCode{
-				Code: control.Code, URL: PairingURL(relayURL, control.Token), ExpiresAt: control.ExpiresAt,
+				Code: control.Code, URL: link, ExpiresAt: control.ExpiresAt,
 			}}
 		case protocol.ReqDevices:
 			return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
 		case protocol.ReqRemoveDevice:
-			return removeDevice(req.DeviceID, client, devices, hooks.forgetPush)
+			return removeDevice(req.DeviceID, client, devices, hooks)
 		case protocol.ReqResetPairings:
 			return resetPairings(client, devices, hooks)
 		}
@@ -71,7 +81,7 @@ func namingDevices(next handler, devices *daemon.Devices) handler {
 
 // removeDevice cuts a device off: its tokens removed here, the relay told
 // to refuse them and drop it if connected, and its notifications stopped.
-func removeDevice(id string, client *daemon.Client, devices *daemon.Devices, forgetPush func([]string)) protocol.Event {
+func removeDevice(id string, client *daemon.Client, devices *daemon.Devices, hooks *deviceHooks) protocol.Event {
 	tokens, all, err := devices.Remove(id)
 	if errors.Is(err, daemon.ErrUnknownDevice) || errors.Is(err, daemon.ErrNoTokens) {
 		return protocol.Event{Type: protocol.EvtError, Error: err.Error() + "."}
@@ -79,13 +89,21 @@ func removeDevice(id string, client *daemon.Client, devices *daemon.Devices, for
 	if err != nil {
 		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't remove it: " + err.Error() + "."}
 	}
-	if forgetPush != nil {
-		forgetPush(tokens)
+	if hooks.forgetPush != nil {
+		hooks.forgetPush(tokens)
 	}
 	if client != nil {
 		// Not connected: the list goes with the next connection, before
 		// anything else.
 		_ = client.SendRemoved(all)
+	}
+	if hooks.secure != nil {
+		// A new group key, so nothing sent from now on is any use to the
+		// removed phone, should it have it; the others open sessions again.
+		hooks.secure.Rotate()
+		if client != nil {
+			_ = client.SendUnsealed(protocol.Event{Type: protocol.EvtE2EReopen})
+		}
 	}
 	return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
 }
@@ -110,6 +128,13 @@ func resetPairings(client *daemon.Client, devices *daemon.Devices, hooks *device
 	devices.ForgetAll()
 	if hooks.forgetAllPush != nil {
 		hooks.forgetAllPush()
+	}
+	if hooks.secure != nil {
+		// A new key too: a QR code made before shows one no phone can open
+		// a session with.
+		if err := hooks.secure.NewIdentity(); err != nil {
+			return protocol.Event{Type: protocol.EvtError, Error: "Couldn't make a new key: " + err.Error() + "."}
+		}
 	}
 	for _, switchTo := range hooks.switchTo {
 		switchTo(token)

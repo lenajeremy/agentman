@@ -38,6 +38,15 @@ type tokenBook struct {
 	// known are the devices kept before tokens were: their first token is
 	// taken without an alert, once.
 	known map[string]bool
+	// keys is each token's public key, once its device has opened a sealed
+	// session: from then on it must seal everything.
+	keys map[string]string
+	// unsealed are the tokens of devices paired before sealing, which may
+	// talk unsealed until they first open a session.
+	unsealed map[string]bool
+	// fresh is when each token new to this run was first seen: a phone that
+	// pairs with a typed code opens its session moments after.
+	fresh map[string]time.Time
 	// onPaired hears of a device that has just paired.
 	onPaired func(protocol.Device)
 	// pairedDelay lets the device name itself before the alert says who.
@@ -45,8 +54,13 @@ type tokenBook struct {
 }
 
 type tokenBookOnDisk struct {
-	Owner   map[string]string `json:"owner"`
-	Removed map[string]int64  `json:"removed,omitempty"`
+	Owner    map[string]string `json:"owner"`
+	Removed  map[string]int64  `json:"removed,omitempty"`
+	Keys     map[string]string `json:"keys,omitempty"`
+	Unsealed map[string]bool   `json:"unsealed,omitempty"`
+	// Sealing marks a file kept by a daemon that seals. In one from before,
+	// every token is a device paired before sealing.
+	Sealing bool `json:"sealing,omitempty"`
 }
 
 // maxRemovedKept bounds the removed list; the relay keeps as many.
@@ -69,6 +83,7 @@ func (d *Devices) loadTokens() {
 	defer d.mu.Unlock()
 	book := &d.tokens
 	book.owner, book.removed, book.known = map[string]string{}, map[string]int64{}, map[string]bool{}
+	book.keys, book.unsealed, book.fresh = map[string]string{}, map[string]bool{}, map[string]time.Time{}
 	book.pairedDelay = 2 * time.Second
 	if d.path != "" {
 		book.path = filepath.Join(filepath.Dir(d.path), "device-tokens.json")
@@ -82,6 +97,19 @@ func (d *Devices) loadTokens() {
 				}
 				for token, at := range kept.Removed {
 					book.removed[token] = at
+				}
+				for token, key := range kept.Keys {
+					book.keys[token] = key
+				}
+				for token := range kept.Unsealed {
+					book.unsealed[token] = true
+				}
+				if !kept.Sealing {
+					for token := range kept.Owner {
+						if book.keys[token] == "" {
+							book.unsealed[token] = true
+						}
+					}
 				}
 				return
 			}
@@ -105,12 +133,16 @@ func (d *Devices) noteTokenLocked(conn, id string) string {
 		return ""
 	}
 	book.owner[token] = id
-	d.saveTokensLocked()
+	book.fresh[token] = d.now()
 	if book.known[id] {
-		// Paired before tokens were kept: this is the token it had.
+		// Paired before tokens were kept, and so before sealing: this is the
+		// token it had, which may talk unsealed until it seals.
 		delete(book.known, id)
+		book.unsealed[token] = true
+		d.saveTokensLocked()
 		return ""
 	}
+	d.saveTokensLocked()
 	return token
 }
 
@@ -178,6 +210,8 @@ func (d *Devices) Remove(id string) (tokens, all []string, err error) {
 		if owner == id {
 			tokens = append(tokens, token)
 			book.removed[token] = now
+			delete(book.keys, token)
+			delete(book.unsealed, token)
 		}
 	}
 	if len(tokens) == 0 {
@@ -256,6 +290,7 @@ func (d *Devices) ForgetAll() {
 	d.list = map[string]*protocol.Device{}
 	d.open = map[string]string{}
 	d.tokens.owner, d.tokens.removed, d.tokens.known = map[string]string{}, map[string]int64{}, map[string]bool{}
+	d.tokens.keys, d.tokens.unsealed, d.tokens.fresh = map[string]string{}, map[string]bool{}, map[string]time.Time{}
 	d.saveTokensLocked()
 	onChange := d.onChange
 	d.mu.Unlock()
@@ -272,7 +307,9 @@ func (d *Devices) saveTokensLocked() {
 	if book.path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(tokenBookOnDisk{Owner: book.owner, Removed: book.removed}, "", "  ")
+	data, err := json.MarshalIndent(tokenBookOnDisk{
+		Owner: book.owner, Removed: book.removed, Keys: book.keys, Unsealed: book.unsealed, Sealing: true,
+	}, "", "  ")
 	if err != nil {
 		return
 	}
@@ -281,4 +318,44 @@ func (d *Devices) saveTokensLocked() {
 	if os.WriteFile(temp, data, 0o600) == nil {
 		_ = os.Rename(temp, book.path)
 	}
+}
+
+// TokenKey is the public key a token's device sealed with, if it has.
+func (d *Devices) TokenKey(token string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tokens.keys[token]
+}
+
+// BindKey keeps the public key a token's device has opened a sealed
+// session with: from now on it must seal everything.
+func (d *Devices) BindKey(token, key string) {
+	d.mu.Lock()
+	if d.tokens.keys == nil {
+		d.mu.Unlock()
+		return
+	}
+	d.tokens.keys[token] = key
+	delete(d.tokens.unsealed, token)
+	d.saveTokensLocked()
+	onChange := d.onChange
+	d.mu.Unlock()
+	if onChange != nil {
+		onChange(d.List())
+	}
+}
+
+// MayTalkUnsealed reports whether a token's device was paired before
+// sealing and hasn't sealed since.
+func (d *Devices) MayTalkUnsealed(token string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tokens.unsealed[token] && d.tokens.keys[token] == ""
+}
+
+// FirstSeen is when a token new to this run was first seen, or zero.
+func (d *Devices) FirstSeen(token string) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tokens.fresh[token]
 }
