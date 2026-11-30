@@ -51,6 +51,24 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(replay.rows[1].title, "Claude Code, Codex and 2 more are connected")
     }
 
+    // The agents sit evenly round Agentman, the sides mirroring: an odd
+    // number from the top, an even one turned half a step.
+    func testTheAgentsAreSpacedEvenly() {
+        for count in 1...7 {
+            let angles = HubArt.angles(count: count)
+            XCTAssertEqual(angles.count, count)
+            // Evenly round: the points balance out.
+            if count > 1 {
+                XCTAssertEqual(angles.map(cos).reduce(0, +), 0, accuracy: 1e-9, "\(count) lean sideways")
+                XCTAssertEqual(angles.map(sin).reduce(0, +), 0, accuracy: 1e-9, "\(count) lean up or down")
+            }
+            // Left and right mirror each other.
+            let xs = angles.map { (cos($0) * 1e6).rounded() / 1e6 }.sorted()
+            XCTAssertEqual(xs, xs.map { -$0 }.sorted(), "\(count) aren't mirrored")
+        }
+        XCTAssertEqual(HubArt.angles(count: 7)[0], -Double.pi / 2, accuracy: 1e-9)
+    }
+
     func testTheChecklistTicksWhatIsDone() {
         let items = Onboarding.checklist(connected: true, startedATask: true, notifications: false, phone: false, metAgentman: true)
         XCTAssertEqual(items.map(\.done), [true, true, false, false, true])

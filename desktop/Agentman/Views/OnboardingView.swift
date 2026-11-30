@@ -890,7 +890,7 @@ private struct WelcomeArt: View {
 
 /// Agentman in the middle, the agents found around it (dashed, those not
 /// installed), connected as setting up goes.
-private struct HubArt: View {
+struct HubArt: View {
     @Environment(AgentsStore.self) private var store
     let page: Onboarding.Page
 
@@ -904,10 +904,9 @@ private struct HubArt: View {
         let nodes = found.map { ($0, true) } + missing.map { ($0, false) }
         GeometryReader { geometry in
             let centre = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2 - 10)
-            let radius = CGSize(width: geometry.size.width * 0.34, height: geometry.size.height * 0.33)
-            let points = nodes.indices.map { index -> CGPoint in
-                let angle = -Double.pi * 0.75 + Double(index) * (Double.pi * 1.5 / Double(max(nodes.count - 1, 1)))
-                return CGPoint(x: centre.x + radius.width * CGFloat(cos(angle)), y: centre.y + radius.height * CGFloat(sin(angle)))
+            let radius = CGSize(width: geometry.size.width * 0.32, height: geometry.size.height * 0.32)
+            let points = Self.angles(count: nodes.count).map { angle in
+                CGPoint(x: centre.x + radius.width * CGFloat(cos(angle)), y: centre.y + radius.height * CGFloat(sin(angle)))
             }
             ZStack {
                 Canvas { context, _ in
@@ -965,6 +964,16 @@ private struct HubArt: View {
                     .position(x: geometry.size.width / 2, y: geometry.size.height - 34)
             }
         }
+    }
+
+    /// Where each agent sits around Agentman: evenly round the whole
+    /// circle, clockwise in the list's order. An odd number starts at the
+    /// top; an even number is turned half a step, so the two sides mirror.
+    nonisolated static func angles(count: Int) -> [Double] {
+        guard count > 0 else { return [] }
+        let step = 2 * Double.pi / Double(count)
+        let start = -Double.pi / 2 + (count.isMultiple(of: 2) ? step / 2 : 0)
+        return (0..<count).map { start + Double($0) * step }
     }
 
     private func state(_ kind: String, _ progress: SetupProgress) -> String {
