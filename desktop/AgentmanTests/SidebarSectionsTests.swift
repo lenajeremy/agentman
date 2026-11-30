@@ -243,5 +243,16 @@ final class SidebarSectionsTests: XCTestCase {
             }
         }
     }
-}
 
+    // Dragged narrow the sidebar folds into the rail; dragged out of the
+    // rail it opens, at a width it can be.
+    func testDraggingTheEdgeFoldsAndOpens() {
+        let clamp: (Double) -> CGFloat = { CGFloat(min(max($0, Sidebar.minWidth), 500)) }
+        XCTAssertEqual(SidebarEdge.dragged(to: 300, clamp: clamp).folded, false)
+        XCTAssertEqual(SidebarEdge.dragged(to: 300, clamp: clamp).width, 300)
+        XCTAssertEqual(SidebarEdge.dragged(to: 170, clamp: clamp).width, Sidebar.minWidth)
+        XCTAssertEqual(SidebarEdge.dragged(to: 120, clamp: clamp).folded, true)
+        XCTAssertNil(SidebarEdge.dragged(to: 120, clamp: clamp).width)
+        XCTAssertEqual(SidebarEdge.dragged(to: 900, clamp: clamp).width, 500)
+    }
+}

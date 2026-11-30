@@ -24,10 +24,6 @@ struct ContentView: View {
                 } else {
                     Sidebar()
                         .frame(width: Sidebar.clamp(sidebarWidth, window: geometry.size.width))
-                        .overlay(alignment: .trailing) {
-                            PaneResizeHandle(width: $sidebarWidth, line: false, clamp: { Sidebar.clamp($0, window: geometry.size.width) },
-                                             reset: Sidebar.defaultWidth)
-                        }
                         .transition(.move(edge: .leading))
                 }
                 Detail()
@@ -41,6 +37,13 @@ struct ContentView: View {
                     .animation(.easeOut(duration: 0.2), value: store.status)
             }
             .animation(.easeOut(duration: 0.18), value: sidebarHidden)
+            // The edge between the sidebar and the page, to drag: one for
+            // both the sidebar and the rail, so a drag that folds or opens it
+            // goes on through.
+            .overlay(alignment: .leading) {
+                SidebarEdge(width: $sidebarWidth, folded: $sidebarHidden, clamp: { Sidebar.clamp($0, window: geometry.size.width) })
+                    .offset(x: (sidebarHidden ? SidebarRail.width : Sidebar.clamp(sidebarWidth, window: geometry.size.width)) - 4)
+            }
             .confirmationDialog("End this session?", isPresented: Binding(get: { store.confirmEnd != nil }, set: { if !$0 { store.confirmEnd = nil } }),
                                 presenting: store.confirmEnd.flatMap { store.session($0) }) { session in
                 Button("End Session") { Task { store.actionError[session.id] = await store.end(session.id) } }
