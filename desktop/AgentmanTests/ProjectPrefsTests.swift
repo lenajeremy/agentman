@@ -116,5 +116,10 @@ extension SiteShotsTests {
             try shoot(ContentView(), size: CGSize(width: 1440, height: 900), dark: dark, store: world.store, wait: 2.5,
                       to: shots.appendingPathComponent("projects-named-\(dark ? "dark" : "light").png"))
         }
+        // Hidden, a project is still in the filter, marked.
+        Sidebar.pictureFilterMenu = true
+        defer { Sidebar.pictureFilterMenu = false }
+        try shoot(ContentView(), size: CGSize(width: 1440, height: 900), dark: false, store: world.store, wait: 2.5,
+                  to: shots.appendingPathComponent("projects-named-filter.png"))
     }
 }

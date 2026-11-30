@@ -4,21 +4,19 @@ import SwiftUI
 /// working in it, one mark beside each for how it stands: an orange dot when
 /// it needs you, the loader while it works, a tick when it finished
 /// something you haven't looked at yet. Pinned agents come first in their
-/// project, and the archived fold away at the foot under Earlier. Folded
-/// (⌃⌘S), the sidebar is the rail (SidebarRail): the same things as tiles.
+/// project. The filter shows one project alone, and under its agents what
+/// ran there before, the archived too. Folded (⌃⌘S), the sidebar is the
+/// rail (SidebarRail): the same things as tiles.
 struct Sidebar: View {
     @Environment(\.windowHeaderLeading) private var headerLeading
     @Environment(AgentsStore.self) private var store
     @AppStorage(Sidebar.hiddenKey) private var hidden = false
-    @AppStorage("sidebarArchivedOpen") private var earlierOpen = false
     /// The project whose name is being edited in place.
     @State private var renamingProject: String?
-    /// Projects whose earlier sessions are shown.
-    @State private var openEarlier: Set<String> = Sidebar.pictureEarlier
-
-    /// For pictures: projects shown with their earlier sessions open.
-    nonisolated(unsafe) static var pictureEarlier: Set<String> = []
     @AppStorage(Sidebar.closedKey) private var closedProjects = ""
+
+    /// For pictures: the filter's menu open.
+    nonisolated(unsafe) static var pictureFilterMenu = false
 
     // Its width as T3 Code's: dragged, kept, double-click for the default;
     // never so wide that the conversation is squeezed.
@@ -42,79 +40,58 @@ struct Sidebar: View {
         // The whole list, whatever was typed in search before: searching is
         // ⌘K's now.
         let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
-        // Pinned agents first in their project; the hidden left out (under
-        // Earlier). Names and pictures the user set show at once.
+        // Pinned agents first in their project. Names and pictures the user
+        // set show at once.
         let prefs = ProjectPrefs.shared
         let _ = prefs.revision
-        let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
-            .filter { !prefs.hidden.contains($0.id) }
+        let live = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+        let filter = store.projectFilter
+        // Unfiltered, every project at work but the hidden; filtered, the
+        // one, hidden or not, with what ran there before.
+        let groups = live.filter { !prefs.hidden.contains($0.id) }
+        let chosen = filter.map { filter in
+            live.first { $0.id == filter.id }
+                ?? ProjectGroup(id: filter.id, name: ProjectGroups.project(of: filter.folder).name, folder: filter.folder,
+                                sessions: [], colour: ProjectGroups.colourIndex(for: filter.id))
+        }
+        let earlier = filter.map { filter in
+            sections.archived.filter { ProjectGroups.project(of: $0.cwd).id == filter.id } + (store.earlierByProject[filter.id] ?? [])
+        } ?? []
         let closed = closed
+        let order = chosen.map { $0.sessions.map(\.id) + earlier.map(\.id) }
+            ?? ProjectGroups.shown(groups: groups, closed: closed, earlier: nil).map(\.id)
         List {
-            if !groups.isEmpty {
-                ProjectsHeading { startInAnotherProject() }
-            }
-            ForEach(groups) { group in
-                ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) { toggle(group.id) }
-                    .contextMenu {
-                        Button("New Task in \(group.name)") { store.newAgent(in: group.folder) }
-                        Divider()
-                        Button("Rename…") { renamingProject = group.id }
-                        Button("Choose Picture…") { prefs.choosePicture(for: group.id) }
-                        if prefs.icons[group.id] != nil {
-                            Button("Remove Picture") { prefs.removePicture(of: group.id) }
-                        }
-                        Divider()
-                        FolderMuteButton(folder: group.folder)
-                        Button("Hide Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
-                    }
-                if !closed.contains(group.id) {
-                    ForEach(group.sessions) { row($0) }
-                    // What ran here before: to read again, or resume.
-                    let earlier = store.earlierByProject[group.id] ?? []
-                    if !earlier.isEmpty {
-                        EarlierToggle(count: earlier.count, open: openEarlier.contains(group.id)) { toggleEarlier(group.id) }
-                        if openEarlier.contains(group.id) {
-                            ForEach(earlier.prefix(40)) { row($0) }
-                        }
-                    }
+            if let group = chosen {
+                ProjectHeader(group: group, open: true, renaming: $renamingProject) {}
+                    .contextMenu { projectMenu(group) }
+                ForEach(group.sessions) { row($0) }
+                if !earlier.isEmpty {
+                    EarlierHeading(count: earlier.count)
+                    ForEach(earlier) { row($0) }
+                } else if group.sessions.isEmpty, store.earlierByProject[group.id] != nil {
+                    NothingHere(folder: group.folder)
                 }
-            }
-            let past = store.pastProjects(besides: Set(groups.map(\.id)))
-            if !sections.archived.isEmpty || !past.isEmpty {
-                SectionHeading(title: "Earlier", count: sections.archived.count + past.count, open: $earlierOpen)
-                if earlierOpen {
-                    ForEach(sections.archived.filter { !prefs.hidden.contains(ProjectGroups.project(of: $0.cwd).id) }) { row($0, showProject: true) }
-                    // Projects with no agent now, and the hidden, each with
-                    // what ran there.
-                    ForEach(past, id: \.id) { project in
-                        PastProjectRow(id: project.id, name: project.name, agents: project.agents,
-                                       open: openEarlier.contains(project.id), hidden: prefs.hidden.contains(project.id)) {
-                            toggleEarlier(project.id)
-                            if openEarlier.contains(project.id) {
-                                Task { await store.loadEarlier(project: project.id, folders: project.folders) }
-                            }
-                        }
-                        if openEarlier.contains(project.id) {
-                            let earlier = store.earlierByProject[project.id] ?? []
-                            ForEach(earlier.prefix(40)) { row($0) }
-                        }
+            } else {
+                ForEach(groups) { group in
+                    ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) { toggle(group.id) }
+                        .contextMenu { projectMenu(group) }
+                    if !closed.contains(group.id) {
+                        ForEach(group.sessions) { row($0) }
                     }
                 }
             }
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 18)
-        // Each project's earlier sessions, read again as its agents change;
-        // and the folders agents have worked in, for the projects past.
-        .task(id: groups.map { "\($0.id):\($0.sessions.count)" }.joined(separator: ",")) {
+        // Filtered: what ran in the project before, read again as its agents
+        // change, from every folder it has worked in, its old copies too.
+        .task(id: "\(filter?.id ?? "")·\(chosen?.sessions.count ?? 0)·\(sections.archived.count)") {
+            guard let filter else { return }
             await store.loadFolders()
-            for group in groups {
-                // Every folder it has worked in: its copies from before too.
-                let known = store.folders.map(\.path).filter { ProjectGroups.project(of: $0).id == group.id }
-                await store.loadEarlier(project: group.id, folders: [group.folder] + group.sessions.map(\.cwd) + known)
-            }
+            let known = store.folders.map(\.path).filter { ProjectGroups.project(of: $0).id == filter.id }
+            await store.loadEarlier(project: filter.id, folders: [filter.folder] + (chosen?.sessions.map(\.cwd) ?? []) + known)
         }
-        .onMoveCommand { move($0, sections: sections, groups: groups, closed: closed) }
+        .onMoveCommand { move($0, ids: order) }
         .scrollContentBackground(.hidden)
         .background(Palette.sidebar)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -131,8 +108,16 @@ struct Sidebar: View {
                     .padding(.horizontal, SidebarMetrics.margin)
                 TodayRow()
                     .padding(.horizontal, SidebarMetrics.margin)
+                // Above the list, so its menu opens over it.
+                if !live.isEmpty || filter != nil || !store.folders.isEmpty {
+                    ProjectsHeading(choices: FilterChoice.make(live: live, past: store.pastProjects(besides: Set(live.map(\.id))), hidden: prefs.hidden)) {
+                        startInAnotherProject()
+                    }
+                    .padding(.horizontal, SidebarMetrics.margin)
+                    .zIndex(1)
+                }
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, 2)
             .background(Palette.sidebar)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -151,7 +136,7 @@ struct Sidebar: View {
             }
         }
         .overlay {
-            if store.sessions.isEmpty, store.status == .connected {
+            if store.sessions.isEmpty, store.status == .connected, filter == nil {
                 if Look.site {
                     EmptySidebar { store.selection = .newAgent }
                         .padding(.top, 90)
@@ -169,9 +154,22 @@ struct Sidebar: View {
         }
     }
 
-    private func toggleEarlier(_ project: String) {
-        withAnimation(.easeOut(duration: 0.15)) {
-            if openEarlier.contains(project) { openEarlier.remove(project) } else { openEarlier.insert(project) }
+    /// A project's menu, on its name.
+    @ViewBuilder private func projectMenu(_ group: ProjectGroup) -> some View {
+        let prefs = ProjectPrefs.shared
+        Button("New Task in \(group.name)") { store.newAgent(in: group.folder) }
+        Divider()
+        Button("Rename…") { renamingProject = group.id }
+        Button("Choose Picture…") { prefs.choosePicture(for: group.id) }
+        if prefs.icons[group.id] != nil {
+            Button("Remove Picture") { prefs.removePicture(of: group.id) }
+        }
+        Divider()
+        FolderMuteButton(folder: group.folder)
+        if prefs.hidden.contains(group.id) {
+            Button("Show Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, false) } }
+        } else {
+            Button("Hide Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
         }
     }
 
@@ -235,8 +233,7 @@ struct Sidebar: View {
 
     /// Up and down step through the agents as listed; up from the first
     /// opens Today.
-    private func move(_ direction: MoveCommandDirection, sections: SidebarSections, groups: [ProjectGroup], closed: Set<String>) {
-        let ids = ProjectGroups.shown(groups: groups, closed: closed, earlier: earlierOpen ? sections.archived : nil).map(\.id)
+    private func move(_ direction: MoveCommandDirection, ids: [String]) {
         guard !ids.isEmpty, direction == .up || direction == .down else { return }
         guard case .agent(let current) = store.selection, let at = ids.firstIndex(of: current) else {
             if direction == .down { store.selection = .agent(ids[0]) }
@@ -351,16 +348,63 @@ struct SidebarHighlight: View {
     }
 }
 
-/// "Projects", and the + that starts a task in a folder not listed yet.
+/// "Projects"; the filter, which shows one project alone with what ran
+/// there before; and the + that starts a task in a folder not listed yet.
 private struct ProjectsHeading: View {
+    @Environment(AgentsStore.self) private var store
+    let choices: [FilterChoice]
     let add: () -> Void
+    @State private var open = Sidebar.pictureFilterMenu
+    @State private var width: CGFloat = 240
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Text("Projects")
                 .font(Fonts.sans(12.5, .medium))
                 .foregroundStyle(Palette.muted)
             Spacer(minLength: 4)
+            if let filter = store.projectFilter {
+                FilterChip(name: choices.first { $0.id == filter.id }?.group.name ?? ProjectGroups.project(of: filter.folder).name) {
+                    store.projectFilter = nil
+                }
+            }
+            // The card as wide as the heading and under it, not run off the
+            // sidebar's edge: its right edge past the + to the heading's.
+            DropMenu(open: $open, edge: .trailing, width: width, shift: 4 + 20 + SidebarMetrics.inset) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(store.projectFilter != nil || open ? Palette.text : Palette.muted)
+                    .frame(width: 22, height: 20)
+                    .background(open ? AskInk.chip : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .contentShape(Rectangle())
+            } content: {
+                DropMenuHeading(text: "Show the agents in")
+                FilterRow(title: "All projects", chosen: store.projectFilter == nil) {
+                    Image(systemName: "square.grid.2x2").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+                } action: { store.projectFilter = nil }
+                if !choices.isEmpty {
+                    DropMenuDivider()
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(choices) { choice in
+                                FilterRow(title: choice.group.name, note: choice.hidden ? "hidden" : nil,
+                                          trailing: choice.active > 0 ? "\(choice.active) active" : nil,
+                                          chosen: store.projectFilter?.id == choice.id) {
+                                    ProjectTile(group: choice.group, size: 16)
+                                } action: { store.projectFilter = ProjectFilter(folder: choice.group.folder) }
+                            }
+                        }
+                    }
+                    .scrollIndicators(.automatic)
+                    .frame(maxHeight: 300)
+                }
+                DropMenuDivider()
+                DropMenuRow(title: "Choose a folder…") {
+                    Image(systemName: "folder")
+                } action: { chooseFolder() }
+            }
+            .help("Show one project's agents, with those from before")
+            .accessibilityLabel("Filter by project")
             Button(action: add) {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .semibold))
@@ -373,10 +417,101 @@ private struct ProjectsHeading: View {
             .accessibilityLabel("Start a task in another project")
         }
         .padding(.horizontal, SidebarMetrics.inset)
-        .padding(.top, 10)
-        .padding(.bottom, 2)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+        .background { GeometryReader { proxy in Color.clear.onAppear { width = proxy.size.width }
+            .onChange(of: proxy.size.width) { _, now in width = now } } }
+        .padding(.top, 6)
+    }
+
+    /// Any folder: what ran there, even with nothing listed for it.
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Show"
+        panel.message = "Pick a folder to see the agents that worked in it."
+        panel.directoryURL = URL(fileURLWithPath: store.projectFilter?.folder ?? NSHomeDirectory())
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        store.projectFilter = ProjectFilter(folder: url.path)
+    }
+}
+
+/// The project the sidebar is filtered to, beside the filter; × shows them
+/// all again.
+private struct FilterChip: View {
+    let name: String
+    let clear: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: clear) {
+            HStack(spacing: 5) {
+                Text(name)
+                    .font(Fonts.sans(12, .medium))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(hovering ? Palette.text : Palette.muted)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 7)
+            .frame(height: 20)
+            .background(AskInk.chip, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Show every project")
+        .accessibilityLabel("Showing \(name). Show every project")
+    }
+}
+
+/// A row in the filter's menu: the project's tile, its name, a note, how
+/// many agents work there now, and a tick on the one shown.
+private struct FilterRow<Icon: View>: View {
+    @Environment(\.closeDropMenu) private var close
+    let title: String
+    var note: String?
+    var trailing: String?
+    let chosen: Bool
+    @ViewBuilder let icon: () -> Icon
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            close()
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                icon().frame(width: 16, height: 16)
+                Text(title)
+                    .font(Fonts.sans(13.5, chosen ? .medium : .regular))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                if let note {
+                    Text(note).font(Fonts.sans(12)).foregroundStyle(Palette.faint).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if let trailing {
+                    Text(trailing).font(Fonts.sans(12)).foregroundStyle(Palette.faint).lineLimit(1)
+                }
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Palette.text)
+                    .opacity(chosen ? 1 : 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? AskInk.chip : .clear)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -489,82 +624,45 @@ struct ProjectTile: View {
 
 }
 
-/// Under a project's agents: its sessions from before, folded.
-private struct EarlierToggle: View {
+/// Filtered to a project, over what ran there before.
+private struct EarlierHeading: View {
     let count: Int
-    let open: Bool
-    let toggle: () -> Void
-    @State private var hovering = false
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                Text("Earlier").font(Fonts.sans(12.5))
-                Text(String(count)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .rotationEffect(.degrees(open ? 0 : -90))
-                    .foregroundStyle(Palette.faint)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(hovering ? Palette.textSecondary : Palette.muted)
-            .padding(.leading, TaskRow.indent + 18)
-            .frame(height: 24)
-            .contentShape(Rectangle())
+        HStack(spacing: 6) {
+            Text("Earlier").font(Fonts.sans(12.5))
+            Text(String(count)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(open ? "Hide the sessions from before" : "Sessions from before, to read again or resume")
+        .foregroundStyle(Palette.muted)
+        .padding(.leading, TaskRow.indent + 18)
+        .padding(.top, 6)
+        .frame(height: 30)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// A project with no agent now, under Earlier: its tile, its name, how many
-/// agents ran there; opened, what they did.
-private struct PastProjectRow: View {
-    let id: String
-    let name: String
-    let agents: Int
-    let open: Bool
-    var hidden = false
-    let toggle: () -> Void
-    @State private var hovering = false
+/// Filtered to a folder no agent has worked in.
+private struct NothingHere: View {
+    @Environment(AgentsStore.self) private var store
+    let folder: String
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 9) {
-                ProjectTile(group: ProjectGroup(id: id, name: name, folder: "", sessions: [], colour: ProjectGroups.colourIndex(for: id)), size: 18)
-                    .opacity(0.7)
-                Text(name)
-                    .font(Fonts.sans(13.5, .semibold))
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-                if hidden {
-                    Text("hidden").font(Fonts.sans(11)).foregroundStyle(Palette.faint)
-                }
-                Spacer(minLength: 4)
-                Text(String(agents)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .rotationEffect(.degrees(open ? 0 : -90))
-                    .foregroundStyle(Palette.faint)
-            }
-            .padding(.horizontal, SidebarMetrics.inset)
-            .frame(height: 30)
-            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Palette.text.opacity(0.04) : .clear) }
-            .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 8) {
+            Text("No agent has worked here yet.")
+                .font(Fonts.sans(12.5))
+                .foregroundStyle(Palette.muted)
+            Button("New task here") { store.newAgent(in: folder) }
+                .buttonStyle(.plain)
+                .font(Fonts.sans(12.5, .medium))
+                .foregroundStyle(Palette.text)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .contextMenu {
-            if hidden {
-                Button("Show Project") { withAnimation(.easeOut(duration: 0.15)) { ProjectPrefs.shared.setHidden(id, false) } }
-            }
-            Button("Choose Picture…") { ProjectPrefs.shared.choosePicture(for: id) }
-        }
-        .listRowInsets(EdgeInsets(top: 0, leading: SidebarMetrics.margin, bottom: 0, trailing: SidebarMetrics.margin))
+        .padding(.leading, TaskRow.indent + 18)
+        .padding(.vertical, 6)
+        .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
     }
@@ -1258,59 +1356,6 @@ struct PaneResizeHandle: View {
                     .onTapGesture(count: 2) { width = reset }
             }
             .accessibilityHidden(true)
-    }
-}
-
-/// A heading in the list of agents: a section's name, and for one that
-/// folds, how many are in it and a chevron that opens and closes it.
-private struct SectionHeading: View {
-    let title: String
-    var count: Int? = nil
-    var open: Binding<Bool>? = nil
-    /// The title's colour, where the section calls for attention.
-    var tint: Color? = nil
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .font(Look.site ? Fonts.eyebrow : Fonts.sans(12, .medium))
-                .tracking(Look.site ? 1.2 : 0)
-                .textCase(Look.site ? .uppercase : nil)
-                .foregroundStyle(tint ?? (hovering && open != nil ? Palette.text : Palette.muted))
-            Spacer(minLength: 4)
-            if let count {
-                Text(String(count))
-                    .font(Look.site ? Fonts.mono(10, .medium) : TextStyle.label)
-                    .monospacedDigit()
-                    .foregroundStyle(Look.site ? (tint ?? Palette.edge) : Palette.faint)
-                    .look {
-                        $0.padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .overlay(Capsule().strokeBorder(tint ?? Palette.edge, lineWidth: 1.5))
-                    } classic: { $0 }
-            }
-            if let open {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Palette.faint)
-                    .rotationEffect(.degrees(open.wrappedValue ? 90 : 0))
-            }
-        }
-        .padding(.horizontal, SidebarMetrics.inset)
-        .padding(.top, 12)
-        .padding(.bottom, 4)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard let open else { return }
-            withAnimation(.easeOut(duration: 0.15)) { open.wrappedValue.toggle() }
-        }
-        .onHover { hovering = $0 }
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(open == nil ? .isHeader : [.isHeader, .isButton])
-        .accessibilityValue(open.map { $0.wrappedValue ? "Open" : "Closed" } ?? "")
     }
 }
 

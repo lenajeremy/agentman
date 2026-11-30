@@ -49,6 +49,9 @@ final class AgentsStore {
     /// What ran in a project's folders and isn't running now, newest first,
     /// by project: the sidebar's Earlier, read when shown.
     var earlierByProject: [String: [Session]] = [:]
+    /// The project the sidebar shows alone, with what ran there before
+    /// under its agents; nil shows every project's agents at work.
+    var projectFilter: ProjectFilter?
     /// A message to scroll to once its conversation shows, from a search.
     var jump: ThreadJump?
     /// The status the sidebar shows, when it is filtered to one.

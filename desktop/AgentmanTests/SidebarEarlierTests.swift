@@ -2,20 +2,20 @@ import SwiftUI
 import XCTest
 @testable import Agentman
 
-/// Sessions from before, in the sidebar: under a project that has agents now,
-/// and under Earlier for a project that has none.
+/// The sidebar shows the agents at work; the filter shows one project alone,
+/// with what ran there before under its agents.
 extension SiteShotsTests {
     func testRenderSidebarEarlier() throws {
         let shots = try out
         let theme = ThemeChoice.shared.theme
-        let open = UserDefaults.standard.object(forKey: "sidebarArchivedOpen")
+        let prefs = ProjectPrefs.shared
+        var docs = ""
         defer {
             ThemeChoice.shared.theme = theme
-            Sidebar.pictureEarlier = []
-            UserDefaults.standard.set(open, forKey: "sidebarArchivedOpen")
+            Sidebar.pictureFilterMenu = false
+            prefs.setHidden(docs, false)
         }
         ThemeChoice.shared.theme = .site
-        UserDefaults.standard.set(true, forKey: "sidebarArchivedOpen")
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let old = FileManager.default.temporaryDirectory.appendingPathComponent("blog-" + UUID().uuidString).appendingPathComponent("blog").path
         let world = try world(fresh: true, more: { folders in
@@ -35,11 +35,52 @@ extension SiteShotsTests {
                               past("p4", "Add an RSS feed", "opencode", old, days: 9)]
             return ["list_folders": listed, "directory_sessions||\(storefront)": here, "directory_sessions||\(old)": there]
         })
-        let blog = ProjectGroups.project(of: old).id
-        Sidebar.pictureEarlier = [ProjectGroups.project(of: world.folders["storefront"]!.path).id, blog]
+        docs = ProjectGroups.project(of: world.folders["docs"]!.path).id
+        prefs.setHidden(docs, true)
         world.store.selection = .manager
-        try shoot(ContentView(), size: CGSize(width: 1440, height: 1000), dark: false, store: world.store, wait: 2.5, prepare: { _ in
-            Task { await world.store.loadEarlier(project: blog, folders: [old]) }
-        }, to: shots.appendingPathComponent("sidebar-earlier.png"))
+        let size = CGSize(width: 1440, height: 1000)
+        // As it opens: the agents at work, no Earlier anywhere.
+        try shoot(ContentView(), size: size, dark: false, store: world.store, wait: 2,
+                  to: shots.appendingPathComponent("sidebar-unfiltered.png"))
+        // The filter: every project, those from before and the hidden too.
+        Sidebar.pictureFilterMenu = true
+        try shoot(ContentView(), size: size, dark: false, store: world.store, wait: 2,
+                  to: shots.appendingPathComponent("sidebar-filter-menu.png"))
+        Sidebar.pictureFilterMenu = false
+        // Filtered to a project at work: its agents, then what ran before.
+        world.store.projectFilter = ProjectFilter(folder: world.folders["storefront"]!.path)
+        for dark in [false, true] {
+            try shoot(ContentView(), size: size, dark: dark, store: world.store, wait: 2.5,
+                      to: shots.appendingPathComponent("sidebar-filtered-\(dark ? "dark" : "light").png"))
+        }
+        // And to one with none now.
+        world.store.projectFilter = ProjectFilter(folder: old)
+        try shoot(ContentView(), size: size, dark: false, store: world.store, wait: 2.5,
+                  to: shots.appendingPathComponent("sidebar-filtered-past.png"))
+        world.store.projectFilter = nil
+    }
+}
+
+@MainActor
+final class ProjectFilterTests: XCTestCase {
+    func testTheFilterOffersProjectsAtWorkThenThoseFromBefore() {
+        func group(_ path: String, agents: Int) -> ProjectGroup {
+            ProjectGroup(id: path, name: (path as NSString).lastPathComponent, folder: path,
+                         sessions: (0..<agents).map { Session(id: "\(path)\($0)", kind: "claude", name: "", cwd: path, state: .idle) },
+                         colour: 0)
+        }
+        let choices = FilterChoice.make(live: [group("/r/api", agents: 2), group("/r/shop", agents: 1)],
+                                        past: [("/r/blog", "blog", ["/r/blog"], 3), ("/r/none", "none", [], 1)],
+                                        hidden: ["/r/shop"])
+        XCTAssertEqual(choices.map(\.id), ["/r/api", "/r/shop", "/r/blog"], "a project with no folder can't be shown")
+        XCTAssertEqual(choices.map(\.active), [2, 1, 0])
+        XCTAssertEqual(choices.map(\.hidden), [false, true, false])
+        XCTAssertEqual(choices[2].group.folder, "/r/blog")
+    }
+
+    func testAFilterIsTheFoldersProject() {
+        let filter = ProjectFilter(folder: "/Users/someone/code/storefront")
+        XCTAssertEqual(filter.id, ProjectGroups.project(of: "/Users/someone/code/storefront").id)
+        XCTAssertEqual(filter.folder, "/Users/someone/code/storefront")
     }
 }
