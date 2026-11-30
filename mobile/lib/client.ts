@@ -215,6 +215,7 @@ export class Client {
   /** The id of the session request awaiting its answer. */
   private opening: string | null = null;
   private openTimer: ReturnType<typeof setTimeout> | null = null;
+  private reopenTimer: ReturnType<typeof setTimeout> | null = null;
   /** The Mac can't confirm this phone: retrying would meet the same refusal. */
   private unconfirmed = false;
   /** The Mac is online, by the relay's word, but no session is open yet. */
@@ -403,9 +404,10 @@ export class Client {
   }
 
   private clearOpenTimer(): void {
-    if (!this.openTimer) return;
-    clearTimeout(this.openTimer);
+    if (this.openTimer) clearTimeout(this.openTimer);
     this.openTimer = null;
+    if (this.reopenTimer) clearTimeout(this.reopenTimer);
+    this.reopenTimer = null;
   }
 
   /** Asks the Mac for a session; what waits to be sent goes once it opens. */
@@ -423,11 +425,20 @@ export class Client {
     }, OPEN_TIMEOUT_MS);
   }
 
-  /** The Mac has moved on to another session: ask again, but not in a loop. */
+  /** The Mac has moved on to another session: ask again, but not in a
+   *  loop. Asked too soon after the last time, it asks when it may. */
   private reopen(): void {
-    if (this.sealing === "off" || this.opening) return;
-    if (Date.now() - this.lastReopen < 2_000) return;
-    this.openSession();
+    if (this.sealing === "off" || this.opening || this.reopenTimer) return;
+    const wait = this.lastReopen + 2_000 - Date.now();
+    if (wait <= 0) {
+      this.openSession();
+      return;
+    }
+    const ws = this.ws;
+    this.reopenTimer = setTimeout(() => {
+      this.reopenTimer = null;
+      if (this.ws === ws && !this.closed) this.reopen();
+    }, wait);
   }
 
   /** Requests can go: what streams and what waits is sent. */

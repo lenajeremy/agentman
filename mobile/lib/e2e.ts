@@ -246,9 +246,13 @@ export class Session {
     const priv = decode(this.keys.key);
     const device = deviceKey(priv, macPub);
     const plain = await this.aead.open(device, decode(answer.box), aad.session(publicKey(priv)));
-    const grant = JSON.parse(fromUtf8(plain)) as { nonce?: string; session?: string; epoch?: string; group?: string };
+    const grant = JSON.parse(fromUtf8(plain)) as { nonce?: string; session?: string; epoch?: string; group?: string; seq?: unknown };
     if (grant.nonce !== this.nonce || !grant.session || !grant.epoch || !grant.group) {
       throw new Error("e2e: the answer is to another request");
+    }
+    const since = grant.seq ?? 0;
+    if (typeof since !== "number" || !Number.isSafeInteger(since) || since < 0) {
+      throw new Error("e2e: malformed session");
     }
     const group = decode(grant.group);
     if (group.length !== KEY_SIZE) throw new Error("e2e: malformed group key");
@@ -257,7 +261,9 @@ export class Session {
     this.epoch = grant.epoch;
     this.group = group;
     this.seq = 0;
-    this.last = 0;
+    // Only events sealed after this session was granted: one from before,
+    // kept by the relay and played again, is refused.
+    this.last = since;
     return { key: this.keys.key, mac: answer.mac };
   }
 

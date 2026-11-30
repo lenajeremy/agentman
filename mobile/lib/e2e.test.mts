@@ -104,7 +104,8 @@ test("a session: asked, answered, sealing and opening, and refusing", async () =
   assert.equal(request.proof, encode(pairProof(secret, decode(request.pub), publicKey(macPriv))));
 
   const group = random(32);
-  const { answer } = await macAnswer(macPriv, request, { session: encode(random(16)), epoch: "e1", group: encode(group) });
+  // The Mac had sealed 3 events with this group key before this session.
+  const { answer } = await macAnswer(macPriv, request, { session: encode(random(16)), epoch: "e1", group: encode(group), seq: 3 });
   const kept = await session.accept(answer);
   assert.equal(kept.secret, undefined, "the secret is spent");
   assert.equal(kept.mac, keys.mac);
@@ -114,8 +115,11 @@ test("a session: asked, answered, sealing and opening, and refusing", async () =
   const sealEvent = async (s: number, id: string) => ({
     k: "e1", b: encode(await aead.seal(group, utf8(JSON.stringify({ s, p: { type: "sessions" } })), aad.event(id, ""))),
   });
-  assert.deepEqual(await session.open("f1", "", await sealEvent(1, "f1")), { type: "sessions" });
-  await assert.rejects(session.open("f2", "", await sealEvent(1, "f2")));
+  // One sealed before this session, kept by the relay and played again,
+  // is refused; the first after it opens; a replay of that is refused.
+  await assert.rejects(session.open("f0", "", await sealEvent(3, "f0")));
+  assert.deepEqual(await session.open("f1", "", await sealEvent(4, "f1")), { type: "sessions" });
+  await assert.rejects(session.open("f2", "", await sealEvent(4, "f2")));
   // Under another frame's id, it doesn't open: the relay can't move it.
   await assert.rejects(session.open("other", "", await sealEvent(5, "f3")));
   assert.equal(await session.open("f4", "", { k: "e2", b: "" }), "elsewhere");
