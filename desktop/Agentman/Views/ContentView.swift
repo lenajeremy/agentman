@@ -98,13 +98,24 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.15), value: store.lightbox?.id)
-        // Setting up am serve: the welcome on first launch, and its steps.
+        // The first run, over everything; setting up am serve again later
+        // (a repair, a newer am) in its small dialog.
         .overlay {
-            if store.setup.showsScreen {
+            if store.onboarding.active {
+                OnboardingView()
+                    .transition(.opacity)
+            } else if store.setup.showsScreen {
                 SetupScreen()
             }
         }
+        .onChange(of: store.setup.showsScreen, initial: true) { _, shows in
+            // Never set up on this Mac: the welcome, not the dialog.
+            if shows, !store.setup.welcomed, store.setup.phase == .ready, !store.onboarding.active {
+                store.onboarding.begin(replaying: false)
+            }
+        }
         .animation(.easeOut(duration: 0.2), value: store.setup.showsScreen)
+        .animation(.easeOut(duration: 0.25), value: store.onboarding.active)
         // am serve was updated past the app: update to match? Setting up
         // comes first when both would show.
         .overlay {

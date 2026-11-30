@@ -342,7 +342,7 @@ private struct SetupStepRow: View {
 }
 
 /// What went wrong, and where the daemon says more.
-private struct FailureNote: View {
+struct FailureNote: View {
     let failure: DaemonSetup.Failure
 
     var body: some View {

@@ -295,6 +295,7 @@ private struct GeneralPage: View {
             }
         }
         CommandLineSection()
+        WelcomeAgainSection()
         about
     }
 
@@ -1337,5 +1338,26 @@ private struct NotificationsPage: View {
     private func setMuted(_ folder: String, _ on: Bool) {
         NotificationPolicy.setMuted(folder, on)
         muted = NotificationPolicy.mutedFolders()
+    }
+}
+
+/// The first run's screens again, from the start: setting up runs only if
+/// something needs it.
+private struct WelcomeAgainSection: View {
+    @Environment(AgentsStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        SettingsSection(title: "Welcome") {
+            SettingsRow(title: "Show the welcome again",
+                        detail: "Walk through the first-run screens. Nothing that is already set up is set up again.", divider: false) {
+                Button("Show") {
+                    store.onboarding.begin(replaying: true)
+                    openWindow(id: "main")
+                    NSApp.keyWindow?.performClose(nil)
+                }
+                .buttonStyle(.brandSecondary)
+            }
+        }
     }
 }

@@ -150,6 +150,8 @@ final class AgentsStore {
     /// The other way round: the app updating to match an am serve newer
     /// than itself.
     let catchUp: AppCatchUp
+    /// The first run's screens, and the things to try after.
+    let onboarding = Onboarding()
 
     init(client: DaemonClient = DaemonClient(), setup: DaemonSetup? = nil, catchUp: AppCatchUp? = nil) {
         self.client = client
@@ -310,6 +312,7 @@ final class AgentsStore {
     var boardChatOpen = false {
         didSet {
             guard boardChatOpen != oldValue else { return }
+            if boardChatOpen { onboarding.metAgentman = true }
             seeManagerIfShown()
         }
     }

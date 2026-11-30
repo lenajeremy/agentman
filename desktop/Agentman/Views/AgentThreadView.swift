@@ -295,11 +295,23 @@ struct AgentThreadView: View {
                 if isEmpty {
                     EmptyThread(session: session)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Just started from the first run: its word first.
+                        .overlay(alignment: .top) {
+                            if store.onboarding.startedTask == session.id {
+                                AllSetNote(agent: AgentName.of(session.kind)) { store.onboarding.startedTask = nil }
+                                    .padding(.horizontal, gutter)
+                                    .padding(.top, 24)
+                                    .frame(maxWidth: Self.column)
+                            }
+                        }
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView(showsIndicators: false) {
                             let items = store.threadItems(session.id)
                             LazyVStack(alignment: .leading, spacing: 24) {
+                                if store.onboarding.startedTask == session.id {
+                                    AllSetNote(agent: AgentName.of(session.kind)) { store.onboarding.startedTask = nil }
+                                }
                                 if store.hasMore[session.id] == true {
                                     LoadingEarlier()
                                 }

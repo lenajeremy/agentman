@@ -84,7 +84,10 @@ struct Sidebar: View {
             .background(Palette.sidebar)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ConnectionFooter()
+            VStack(spacing: 0) {
+                GettingStarted()
+                ConnectionFooter()
+            }
         }
         .task { await store.loadFolders() }
         // The branch each agent is on, kept current as agents switch: the
