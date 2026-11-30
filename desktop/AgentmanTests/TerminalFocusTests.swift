@@ -187,7 +187,8 @@ extension SiteShotsTests {
         var report: [String] = []
         TerminalSession.testCommand = ["/bin/sleep", "600"]
         defer { TerminalSession.testCommand = nil }
-        for dock in ["side", "bottom"] {
+        // Under the conversation: the task screen has no side terminal now.
+        for dock in ["bottom"] {
             let world = try world(fresh: true)
             let session = try XCTUnwrap(world.store.session("a"))
             let editor = EditorRegistry.shared.store(for: session.cwd)
