@@ -292,3 +292,31 @@ func sorted(values []string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// A removed phone's notifications stop: the tokens it registered go, and so
+// do those registered before owners were kept; another phone's stay.
+func TestForgetOwners(t *testing.T) {
+	dir := t.TempDir()
+	store := NewStore(dir)
+	_, _ = store.Register("ExponentPushToken[legacy-0000000000]", nil)
+	_, _ = store.RegisterFor("ExponentPushToken[lost-00000000000]", nil, "t000000000000000a")
+	_, _ = store.RegisterFor("ExponentPushToken[kept-00000000000]", nil, "t000000000000000b")
+	// Registering again without an owner keeps the one it had.
+	_, _ = store.Register("ExponentPushToken[kept-00000000000]", nil)
+	if dropped := store.ForgetOwners([]string{"t000000000000000a"}); dropped != 2 {
+		t.Fatalf("dropped %d, want the lost phone's and the ownerless one", dropped)
+	}
+	again := NewStore(dir)
+	if tokens := again.Tokens(); len(tokens) != 1 || tokens[0] != "ExponentPushToken[kept-00000000000]" {
+		t.Fatalf("kept %v", tokens)
+	}
+}
+
+// Every phone hears a security alert, whatever it chose.
+func TestSecurityAlertsReachEveryPhone(t *testing.T) {
+	store := NewStore(t.TempDir())
+	_, _ = store.Register("ExponentPushToken[muted-000000000]", &Prefs{})
+	if got := store.tokensFor(Alert{Kind: KindSecurity}); len(got) != 1 {
+		t.Fatalf("a phone that muted everything missed it: %v", got)
+	}
+}

@@ -39,6 +39,10 @@ type Devices struct {
 	closed   map[string]time.Time
 	saved    time.Time
 	onChange func([]protocol.Device)
+
+	// The device tokens each device has connected with, and those removed;
+	// see device_tokens.go.
+	tokens tokenBook
 }
 
 // closedKept is how long a closed connection is remembered.
@@ -73,6 +77,7 @@ func paired(id string) bool {
 // sends something.
 func NewDevices(path string) *Devices {
 	d := &Devices{path: path, now: time.Now, list: map[string]*protocol.Device{}, open: map[string]string{}, closed: map[string]time.Time{}}
+	defer d.loadTokens()
 	if data, err := os.ReadFile(path); err == nil {
 		var kept []protocol.Device
 		if json.Unmarshal(data, &kept) == nil {
@@ -262,6 +267,10 @@ func (d *Devices) update(key string, connected bool, change func(*protocol.Devic
 		d.list[id] = device
 		changed = true
 	}
+	var paired string
+	if connected {
+		paired = d.noteTokenLocked(key, id)
+	}
 	before := device.Connected
 	if change(device, now.UnixMilli()) {
 		changed = true
@@ -289,6 +298,9 @@ func (d *Devices) update(key string, connected bool, change func(*protocol.Devic
 	}
 	if changed && onChange != nil {
 		onChange(list)
+	}
+	if paired != "" {
+		d.announcePaired(id)
 	}
 }
 

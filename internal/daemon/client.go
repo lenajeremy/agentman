@@ -62,6 +62,13 @@ type Client struct {
 	// may well be open still, and come back under the same name once this
 	// daemon reconnects. Without it, OnDeviceDisconnected is called instead.
 	OnDeviceUnreachable func(deviceID string)
+	// RemovedTokens is the device tokens the user has removed, sent to the
+	// relay first thing on each connection, before any event, so a removed
+	// device that connected while this daemon was away hears nothing.
+	RemovedTokens func() []string
+	// Refused says whether a device's connection carries a removed token:
+	// its requests are answered with an error and go no further.
+	Refused func(deviceID string) bool
 }
 
 // NewClient creates a relay client. The URL may use http(s) or ws(s).
@@ -102,6 +109,32 @@ func (c *Client) Send(event protocol.Event) error {
 		return fmt.Errorf("daemon: event exceeds websocket frame limit")
 	}
 
+	return conn.Send(frame)
+}
+
+// SendRemoved tells the relay the removed device tokens, the whole list, so
+// it refuses them and drops any connected. Not connected, the list goes with
+// the next connection.
+func (c *Client) SendRemoved(tokens []string) error {
+	c.mu.Lock()
+	conn := c.ws
+	c.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	return sendRemovedOn(conn, tokens)
+}
+
+func sendRemovedOn(conn *daemonRelayConn, tokens []string) error {
+	envelope, err := protocol.NewEnvelope(newID(), protocol.PeerRelay,
+		protocol.Control{Type: protocol.CtlRemovedDevices, Tokens: tokens})
+	if err != nil {
+		return err
+	}
+	frame, err := json.Marshal(envelope)
+	if err != nil {
+		return err
+	}
 	return conn.Send(frame)
 }
 
@@ -248,6 +281,13 @@ func (c *Client) connectOnce(
 		_ = conn.Close()
 	}()
 
+	// The removed devices first: the relay drops them before the session
+	// list below reaches every device on the account. An empty list is sent
+	// too, so a relay that remembered an older one forgets it.
+	if c.RemovedTokens != nil {
+		_ = sendRemovedOn(conn, c.RemovedTokens())
+	}
+
 	if c.OnStatus != nil {
 		c.OnStatus(true, c.url)
 	}
@@ -281,6 +321,12 @@ func (c *Client) connectOnce(
 			continue
 		}
 		if envelope.From == "" {
+			continue
+		}
+		// A removed device: the relay drops it on hearing the list, and this
+		// is for anything that got through before.
+		if c.Refused != nil && c.Refused(envelope.From) {
+			c.sendReplyOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtError, Error: "this device was removed from this Mac"})
 			continue
 		}
 		devices[envelope.From] = struct{}{}

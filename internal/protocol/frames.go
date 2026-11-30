@@ -283,6 +283,8 @@ type Request struct {
 	// devices: on the session list it asks for as it connects, and on
 	// ReqRegisterPush. Absent from apps that predate it.
 	Device *DeviceInfo `json:"device,omitempty"`
+	// DeviceID names the device on ReqRemoveDevice, as EvtDevices lists it.
+	DeviceID string `json:"deviceId,omitempty"`
 	// Alerts is the choice on ReqSetAgentAlerts.
 	Alerts *bool `json:"alerts,omitempty"`
 	// Port names the server on ReqOpenServer and ReqCloseServer.
@@ -425,7 +427,9 @@ type Event struct {
 	Limits    *Limits          `json:"limits,omitempty"`
 	PairCode  *PairCode        `json:"pairCode,omitempty"`
 	Devices   []Device         `json:"devices,omitempty"`
-	Search    *SearchResults   `json:"search,omitempty"`
+	// Device is the device that has just paired, on EvtDevicePaired.
+	Device *Device        `json:"device,omitempty"`
+	Search *SearchResults `json:"search,omitempty"`
 	// Closed says, on EvtSessionEnded, that a terminal Agentman opened was
 	// closed; otherwise the session only came off the list.
 	Closed bool `json:"closed,omitempty"`

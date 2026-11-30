@@ -372,7 +372,14 @@ func runServe(ctx context.Context, args []string) error {
 		devices.OnChange(func(list []protocol.Device) {
 			_ = local.Send(protocol.Event{Type: protocol.EvtDevices, Devices: list})
 		})
-		requests := deviceRequests(appRequests(agent.HandleFrom, languages, *configHome, agent.PaneFor), client, devices, relayURL)
+		requests := deviceRequests(appRequests(agent.HandleFrom, languages, *configHome, agent.PaneFor), client, devices, relayURL, agent.ForgetPushOf)
+		// A device that has just paired: said on this Mac, and on the user's
+		// phones.
+		devices.OnPaired(func(device protocol.Device) {
+			fmt.Printf("%s %s\n", stamp(), dim("devices    a device paired: "+device.Name))
+			_ = local.Send(protocol.Event{Type: protocol.EvtDevicePaired, Device: &device})
+			agent.AlertDevicePaired(device)
+		})
 		go func() {
 			if err := local.Serve(ctx, requests, agent.DisconnectSubscriber); err != nil {
 				fmt.Fprintf(os.Stderr, "am: %v\n", err)
@@ -391,6 +398,8 @@ func runServe(ctx context.Context, args []string) error {
 		}
 	}
 	if client != nil {
+		client.RemovedTokens = devices.RemovedTokens
+		client.Refused = devices.Refused
 		client.OnDeviceSeen = devices.Seen
 		client.OnDeviceDisconnected = func(deviceID string) {
 			agent.DisconnectSubscriber(deviceID)
