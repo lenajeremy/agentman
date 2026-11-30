@@ -575,3 +575,9 @@ test("worktrees carry the launch path and older daemons can omit it", () => {
   assert.deepEqual(decodeDaemonEvent({ type: "worktree", worktree: launchable })?.worktree, launchable);
   assert.equal(decodeDaemonEvent({ type: "worktrees", worktrees: [{ name: "repo", launchPath: 0 }] }), null);
 });
+
+test("a computer removing this phone is a control the app reads", () => {
+  const control = decodeControl({ type: "device_removed", message: "this device was removed" });
+  assert.equal(control?.type, "device_removed");
+  assert.equal(decodeControl({ type: "device_removed", message: 42 }), null);
+});

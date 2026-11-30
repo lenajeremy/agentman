@@ -254,6 +254,8 @@ export default function Agents() {
   const onlineCount = shownHosts.filter(({ host }) => host.store.daemonOnline).length;
   const anyOnline = onlineCount > 0;
   const anyIncompatible = shownHosts.some(({ host }) => host.store.connection === "incompatible");
+  // A computer that removed this phone: said plainly, not as "offline".
+  const removedHosts = shownHosts.filter(({ host }) => host.store.connection === "removed");
   const latestSeenAt = shownHosts.reduce<number | null>((latest, { host }) => {
     const seen = host.store.lastSeenAt;
     if (!seen) return latest;
@@ -309,15 +311,19 @@ export default function Agents() {
   const connectionLabel = !multiDevice
     ? anyOnline
       ? "Mac connected"
-      : anyIncompatible
-        ? "Update required"
-        : "Reconnecting"
+      : removedHosts.length > 0
+        ? "Removed from this Mac"
+        : anyIncompatible
+          ? "Update required"
+          : "Reconnecting"
     : filteredHost
       ? filteredHost.host.store.daemonOnline
         ? filteredHost.name
-        : filteredHost.host.store.connection === "incompatible"
-          ? "Update required"
-          : `${filteredHost.name} · Offline`
+        : filteredHost.host.store.connection === "removed"
+          ? `${filteredHost.name} · Removed`
+          : filteredHost.host.store.connection === "incompatible"
+            ? "Update required"
+            : `${filteredHost.name} · Offline`
       : onlineCount === shownHosts.length
         ? `${onlineCount} devices online`
         : onlineCount > 0
@@ -428,9 +434,12 @@ export default function Agents() {
               />
             ))}
 
+            {removedHosts.length > 0 ? (
+              <RemovedBanner names={removedHosts.map(({ name }) => name)} />
+            ) : null}
             {anyIncompatible ? (
               <ProtocolBanner />
-            ) : !anyOnline ? (
+            ) : !anyOnline && removedHosts.length < shownHosts.length ? (
               <OfflineBanner lastSeenAt={latestSeenAt} subject={offlineSubject} />
             ) : null}
 
@@ -1299,6 +1308,27 @@ function ProtocolBanner() {
         <Text style={styles.bannerText}>Agentman versions do not match</Text>
         <Text style={styles.bannerHint}>
           Update or restart the app, daemon, and relay together.
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** A computer that removed this phone, from its Settings › Devices: it
+ *  won't answer again until the phone is paired with it again. */
+function RemovedBanner({ names }: { names: string[] }) {
+  const styles = useStyles(makeStyles);
+  const { color } = useTheme();
+  const which = names.length === 1 && names[0] ? names[0] : names.length > 1 ? names.join(", ") : "Your Mac";
+  return (
+    <View style={styles.banner} accessibilityRole="alert">
+      <View style={styles.bannerIcon}>
+        <Feather name="slash" size={15} color={color.errorText} />
+      </View>
+      <View style={styles.bannerCopy}>
+        <Text style={styles.bannerText}>{which} removed this phone</Text>
+        <Text style={styles.bannerHint}>
+          To use it again, pair it again: on the Mac, Settings › Devices › Create code.
         </Text>
       </View>
     </View>

@@ -1116,7 +1116,10 @@ export type ControlType =
   | "daemon_online"
   | "daemon_offline"
   | "app_disconnected"
-  | "error";
+  | "error"
+  /** The computer this phone was paired with removed it: the relay closes
+   *  the connection after it, and refuses this pairing from then on. */
+  | "device_removed";
 
 export interface Control {
   type: ControlType;
@@ -1162,7 +1165,7 @@ export function decodeEnvelope(raw: string): Envelope | null {
 export function decodeControl(value: unknown): Control | null {
   if (!isRecord(value) || !isOneOf(value.type, [
     "hello", "pair_request", "pair_code", "daemon_online", "daemon_offline",
-    "app_disconnected", "error",
+    "app_disconnected", "error", "device_removed",
   ] as const)) return null;
   if (
     (value.daemonOnline !== undefined && typeof value.daemonOnline !== "boolean") ||
