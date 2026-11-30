@@ -14,6 +14,21 @@
     <description>Updates to Agentman for Mac.</description>
     <language>en</language>
     <item>
+      <title>Agentman 0.50.0</title>
+      <link>https://github.com/lenajeremy/agentman/releases/tag/v0.50.0</link>
+      <pubDate>Mon, 30 Nov 2026 12:07:00 GMT</pubDate>
+      <sparkle:version>60</sparkle:version>
+      <sparkle:shortVersionString>0.50.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/lenajeremy/agentman/releases/tag/v0.50.0</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[## Your phone and Mac, end-to-end encrypted
+
+- **The relay can't read what they say.** Messages, conversations, files and images between Agentman for Mac and the iPhone app are now sealed end to end, once the phone has the update. A phone that scans the Mac's QR code is encrypted from its first word. Settings › Devices shows which devices are encrypted.
+- **Remove a device.** Settings › Devices has Remove… for each phone or tablet: it loses access at once, and its notifications stop. When a new device pairs, this Mac and your phones say so.
+- **Reset all pairings.** One button cuts off every paired device, including any you've lost track of. Pair the ones you want again.]]></description>
+      <enclosure url="https://github.com/lenajeremy/agentman/releases/download/v0.50.0/Agentman.dmg" length="46746837" type="application/octet-stream" sparkle:edSignature="UyLIsVvKezri6B60yitwjB/TZTuy4K/DalxlNJnLFDY3/TuRAAt/oyFTx7I0a5AJ8HTEeXDx8jMtRZ7GfA+uBQ=="/>
+    </item>
+    <item>
       <title>Agentman 0.49.1</title>
       <link>https://github.com/lenajeremy/agentman/releases/tag/v0.49.1</link>
       <pubDate>Sun, 22 Nov 2026 11:01:50 GMT</pubDate>
