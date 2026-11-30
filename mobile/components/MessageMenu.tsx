@@ -27,6 +27,7 @@ import { useStyles, useTheme } from "../lib/appearance";
 import { layoutMessageMenu, MENU_ROW_HEIGHT, type Frame } from "../lib/message-menu";
 import { font, Palette, radius, size, space } from "../lib/theme";
 import { edged } from "./Brand";
+import { useAppLock } from "./AppLock";
 
 export interface MessageMenuItem {
   key: string;
@@ -75,6 +76,7 @@ export function MessageMenu({
   children: ReactNode;
   align?: "left" | "right";
 }) {
+  const { locked } = useAppLock();
   const styles = useStyles(makeStyles);
   const { color, scheme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -147,7 +149,7 @@ export function MessageMenu({
 
   return (
     <Modal
-      visible={!leaving}
+      visible={!leaving && !locked}
       transparent
       animationType="none"
       statusBarTranslucent

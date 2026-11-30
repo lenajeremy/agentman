@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { parseDiff } from "../lib/diff";
 import { font, radius, size, space, scaled } from "../lib/theme";
+import { useAppLock } from "./AppLock";
 
 /**
  * A terminal, not a themed surface.
@@ -47,6 +48,7 @@ interface Props {
  * wrapped is right for the one stack trace with a 300-character line.
  */
 export function OutputViewer({ visible, onClose, name, command, output, failed }: Props) {
+  const { locked } = useAppLock();
   const insets = useSafeAreaInsets();
   // Wrapped by default. Scrolling sideways to finish a line means scrolling
   // every other line with it, and on a phone that is a worse trade than a
@@ -93,7 +95,7 @@ export function OutputViewer({ visible, onClose, name, command, output, failed }
 
   return (
     <Modal
-      visible={visible}
+      visible={visible && !locked}
       onRequestClose={onClose}
       animationType="slide"
       presentationStyle="fullScreen"

@@ -1,7 +1,7 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useRouter } from "expo-router";
-import { useEffect } from "react";
-import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ComponentRef, useEffect, useRef, useState } from "react";
+import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Appear } from "../components/Appear";
@@ -9,7 +9,8 @@ import { BrandMark } from "../components/BrandMark";
 import { ContentColumn } from "../components/ContentColumn";
 import { DevicePicker } from "../components/DevicePicker";
 import { MotionPressable } from "../components/MotionPressable";
-import { LinkRow } from "../components/SettingsKit";
+import { LinkRow, SwitchRow } from "../components/SettingsKit";
+import { useAppLock } from "../components/AppLock";
 import { useStyles, useTheme } from "../lib/appearance";
 import { AppearancePreference } from "../lib/appearance-policy";
 import type { Look } from "../lib/theme";
@@ -17,6 +18,7 @@ import { useManager } from "../lib/manager";
 import { modelName } from "../lib/manager-models";
 import { NotifyPrefs } from "../lib/notification-prefs";
 import { PRIVACY_POLICY_URL } from "../lib/privacy";
+import { simulatorScroll } from "../lib/simulator";
 import { pushFailureReason } from "../lib/push";
 import { hostName, useFleet } from "../lib/fleet";
 import { useStore } from "../lib/store";
@@ -44,6 +46,8 @@ export default function Settings() {
   const updates = useUpdates();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scroll = simulatorScroll();
   const styles = useStyles(makeStyles);
   const { color, preference, setPreference, look, setLook } = useTheme();
 
@@ -85,7 +89,12 @@ export default function Settings() {
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + space.xl }}>
+      <ScrollView
+        ref={scroller}
+        // A simulator started for screenshots opens partway down.
+        onContentSizeChange={scroll ? () => scroller.current?.scrollTo({ y: scroll, animated: false }) : undefined}
+        contentContainerStyle={{ paddingBottom: insets.bottom + space.xl }}
+      >
         <ContentColumn style={styles.content}>
           <View style={styles.topBar}>
             <MotionPressable
@@ -295,6 +304,7 @@ export default function Settings() {
 
           <Appear delay={60}>
             <Text style={styles.sectionLabel}>Privacy</Text>
+            <LockSetting />
             <View style={[styles.card, styles.privacyCard]}>
               <View style={styles.privacyIcon}>
                 <Feather name="lock" size={16} color={color.muted} />
@@ -323,6 +333,34 @@ export default function Settings() {
           </View>
         </ContentColumn>
       </ScrollView>
+    </View>
+  );
+}
+
+/** Face ID for Agentman: whoever holds this phone, unlocked, otherwise
+ *  has its Macs' agents. */
+function LockSetting() {
+  const styles = useStyles(makeStyles);
+  const lock = useAppLock();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (Platform.OS === "web") return null;
+  return (
+    <View style={[styles.card, styles.lockCard]}>
+      <SwitchRow
+        label={`Require ${lock.method}`}
+        detail={problem ?? `Ask for ${lock.method} when Agentman opens, and after a while away.`}
+        value={lock.enabled}
+        disabled={busy}
+        onChange={(next) => {
+          setBusy(true);
+          setProblem(null);
+          void lock.setEnabled(next).then((why) => {
+            setProblem(why);
+            setBusy(false);
+          });
+        }}
+      />
     </View>
   );
 }
@@ -510,6 +548,7 @@ const makeSiteStyles = (c: Palette) =>
     segmentLabel: { ...font.sansMedium, fontSize: size.caption, color: c.muted },
     segmentLabelActive: { ...font.sansBold, color: c.text },
 
+    lockCard: { marginBottom: space.sm },
     privacyCard: {
       flexDirection: "row",
       alignItems: "flex-start",

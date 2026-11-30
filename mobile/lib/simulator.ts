@@ -52,3 +52,12 @@ export function simulatorScroll(): number {
 export function simulatorOpensSessionMenu(): boolean {
   return simulatorRoute() !== null && Settings.get("AGENTMAN_MENU") === "session";
 }
+
+/**
+ * Whether a simulator was started with `-AGENTMAN_LOCK on`, to show the
+ * Face ID lock as if it were turned on; never on a phone.
+ */
+export function simulatorLocked(): boolean {
+  if (Platform.OS !== "ios" || Constants.isDevice) return false;
+  return Settings.get("AGENTMAN_LOCK") === "on";
+}
