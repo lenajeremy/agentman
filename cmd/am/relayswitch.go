@@ -82,12 +82,18 @@ func setRelay(ctx context.Context, req protocol.Request, current, fixedBy string
 	}
 	info := check(target)
 	if !info.OK {
-		return protocol.Event{Type: protocol.EvtError, Error: "That relay can't be used: " + strings.TrimSuffix(info.Error, ".") + "."}
+		reason := strings.TrimSuffix(info.Error, ".")
+		if reason != "" {
+			reason = strings.ToLower(reason[:1]) + reason[1:]
+		}
+		return protocol.Event{Type: protocol.EvtError, Error: "That relay can't be used: " + reason + "."}
 	}
 	if current != "" && sameRelay(info.URL, current) {
 		return relayInfo(current, "")
 	}
-	if devices != nil && len(devices.List()) > 0 {
+	// A new identity even with no device listed: one this Mac lost track
+	// of mustn't come back if it returns to the old relay.
+	if devices != nil {
 		if reset := resetPairings(client, devices, hooks); reset.Type == protocol.EvtError {
 			return reset
 		}

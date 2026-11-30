@@ -80,7 +80,7 @@ func TestSwitchingTheRelayLetsThePairedDevicesGoAndSavesIt(t *testing.T) {
 	if info := ask(protocol.Request{Type: protocol.ReqRelay}); info.Relay == nil || !info.Relay.Default || info.Relay.URL != DefaultRelay {
 		t.Fatalf("relay: %+v", info.Relay)
 	}
-	if down := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay.down.example"}); down.Type != protocol.EvtError || len(saved) != 0 {
+	if down := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay.down.example"}); down.Type != protocol.EvtError || down.Error != "That relay can't be used: it doesn't answer." || len(saved) != 0 {
 		t.Fatalf("a relay that doesn't answer isn't switched to: %+v %v", down, saved)
 	}
 	if same := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: ""}); same.Type != protocol.EvtRelay || len(saved) != 0 || newIdentities != 0 {
