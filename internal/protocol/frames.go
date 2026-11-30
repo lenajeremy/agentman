@@ -295,6 +295,10 @@ type Request struct {
 	Device *DeviceInfo `json:"device,omitempty"`
 	// DeviceID names the device on ReqRemoveDevice, as EvtDevices lists it.
 	DeviceID string `json:"deviceId,omitempty"`
+	// Change is ReqChangePrefs's change, and ReqProjectPicture's project.
+	Change *PrefsChange `json:"change,omitempty"`
+	// Seed is ReqSeedPrefs's prefs.
+	Seed *PrefsSeed `json:"seed,omitempty"`
 	// Alerts is the choice on ReqSetAgentAlerts.
 	Alerts *bool `json:"alerts,omitempty"`
 	// Port names the server on ReqOpenServer and ReqCloseServer.
@@ -446,6 +450,11 @@ type Event struct {
 	Limits    *Limits          `json:"limits,omitempty"`
 	PairCode  *PairCode        `json:"pairCode,omitempty"`
 	Devices   []Device         `json:"devices,omitempty"`
+	// Prefs answers ReqPrefs, ReqChangePrefs and ReqSeedPrefs, and comes
+	// to every app when they change.
+	Prefs *Prefs `json:"prefs,omitempty"`
+	// ProjectPicture answers ReqProjectPicture.
+	ProjectPicture *ProjectPicture `json:"projectPicture,omitempty"`
 	// Device is the device that has just paired, on EvtDevicePaired.
 	Device *Device        `json:"device,omitempty"`
 	Search *SearchResults `json:"search,omitempty"`
