@@ -304,6 +304,9 @@ type Request struct {
 	// the daemon and handed to the agent as file paths. They are tickets, not
 	// filenames: nothing in them reaches the filesystem.
 	UploadIDs []string `json:"uploadIds,omitempty"`
+	// UploadKeys, in a sealed request, is the key each upload was sealed
+	// with, in UploadIDs' order: the relay keeps a box it can't open.
+	UploadKeys []string `json:"uploadKeys,omitempty"`
 	// Voice is one part of a recording to write out, on "transcribe".
 	Voice *VoiceClip `json:"voice,omitempty"`
 	// File is one part of a file sent to an agent, on "attach_file".

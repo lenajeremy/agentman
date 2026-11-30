@@ -134,6 +134,40 @@ func RequestAAD(id string) []byte { return []byte("request\x00" + id) }
 // answers, if any.
 func EventAAD(id, replyTo string) []byte { return []byte("event\x00" + id + "\x00" + replyTo) }
 
+// UploadAAD binds a sealed upload: an image a phone leaves with the relay
+// for the Mac to collect, sealed with a key of its own that goes in the
+// sealed message naming it.
+var UploadAAD = []byte("upload")
+
+// SealedUploadType is the content type of a sealed upload at the relay.
+const SealedUploadType = "application/x-agentman-sealed"
+
+// OpenBytes opens a box as raw bytes rather than text: a sealed upload.
+func OpenBytes(key, box, aad []byte) ([]byte, error) {
+	aead, err := newAEAD(key)
+	if err != nil {
+		return nil, err
+	}
+	if len(box) < nonceSize+aead.Overhead() {
+		return nil, ErrOpen
+	}
+	plain, err := aead.Open(nil, box[:nonceSize], box[nonceSize:], aad)
+	if err != nil {
+		return nil, ErrOpen
+	}
+	return plain, nil
+}
+
+// SealBytes seals plaintext into a box as raw bytes: OpenBytes' inverse.
+func SealBytes(key, plaintext, aad []byte) ([]byte, error) {
+	aead, err := newAEAD(key)
+	if err != nil {
+		return nil, err
+	}
+	nonce := Random(nonceSize)
+	return aead.Seal(append([]byte(nil), nonce...), nonce, plaintext, aad), nil
+}
+
 // Seal seals plaintext with key, bound to aad.
 func Seal(key, plaintext, aad []byte) (string, error) {
 	aead, err := newAEAD(key)

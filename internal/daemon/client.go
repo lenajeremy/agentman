@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -436,6 +437,19 @@ func (c *Client) connectOnce(
 				c.refuseOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtE2EReopen, Error: err.Error()})
 				continue
 			}
+			// A sealed message's images are sealed too: one left unsealed
+			// with the relay could be swapped for another.
+			if len(req.UploadKeys) != len(req.UploadIDs) || slices.Contains(req.UploadKeys, "") {
+				// Answered sealed: the phone believes nothing else from a Mac
+				// it seals with.
+				refusal := protocol.Event{Type: protocol.EvtError, Error: "a sealed message's images must be sealed too"}
+				if req.ClientID != "" {
+					refusal = protocol.Event{Type: protocol.EvtSendResult, SessionID: req.SessionID, ClientID: req.ClientID,
+						Status: protocol.StatusFailed, Error: refusal.Error}
+				}
+				c.sendReplyOn(conn, envelope.ID, refusal)
+				continue
+			}
 			dispatch.dispatch(envelope.From, envelope.ID, req)
 			continue
 		}
@@ -443,6 +457,8 @@ func (c *Client) connectOnce(
 		if err != nil {
 			continue
 		}
+		// Keys travel sealed or not at all.
+		req.UploadKeys = nil
 		if c.Secure != nil {
 			if req.Type == protocol.ReqE2EOpen {
 				answer, err := c.Secure.Open(envelope.From, req.E2E)

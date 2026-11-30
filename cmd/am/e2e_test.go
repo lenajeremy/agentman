@@ -351,6 +351,19 @@ func TestSealingFromAScannedCode(t *testing.T) {
 		t.Fatalf("the Mac handled %d requests, want only the one sealed and new", got)
 	}
 
+	// A sealed message whose images weren't sealed is refused, sealed: an
+	// image left unsealed with the relay could be swapped.
+	before = h.handled.Load()
+	images, sealedAnswer := phone.await(phone.sealed(protocol.Request{
+		Type: protocol.ReqSendMessage, SessionID: "s", ClientID: "c1", Text: "look", UploadIDs: []string{"AAAAAAAAAAAAAAAAAAAAAAAAAA"},
+	}))
+	if !sealedAnswer || images.Type != protocol.EvtSendResult || images.Status != protocol.StatusFailed {
+		t.Fatalf("unsealed images were answered %+v (sealed %v)", images, sealedAnswer)
+	}
+	if h.handled.Load() != before {
+		t.Fatal("the message went through")
+	}
+
 	// Coming back, it opens with the same key, and the Mac has no reason
 	// to doubt it; with another key, it is refused.
 	again := h.dial(bearer)

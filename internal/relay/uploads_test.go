@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lenajeremy/agentman/internal/e2e"
 )
 
 func pngBytes(t *testing.T, size int) []byte {
@@ -202,5 +204,32 @@ func TestSniffImageNamesTheExtensionFromTheBytes(t *testing.T) {
 	}
 	if _, _, ok := sniffImage([]byte(strings.Repeat("a", 600))); ok {
 		t.Fatal("plain text passed as an image")
+	}
+}
+
+// A sealed upload is a box only the Mac can open: the relay keeps it as it
+// is, without looking for an image in it, and hands it back so marked.
+func TestASealedUploadIsKeptAsItIs(t *testing.T) {
+	_, http_ := newTestServer(t)
+	daemon := "daemon-token"
+	box := bytes.Repeat([]byte{0x5a}, 300)
+	req, _ := http.NewRequest(http.MethodPost, http_.URL+"/upload", bytes.NewReader(box))
+	req.Header.Set("Authorization", "Bearer "+deviceTokenFor(t, daemon))
+	req.Header.Set("Content-Type", e2e.SealedUploadType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("upload: %s", resp.Status)
+	}
+	got := fetchUpload(t, http_.URL, daemon, uploadID(t, resp))
+	if got.Header.Get("Content-Type") != e2e.SealedUploadType {
+		t.Fatalf("Content-Type = %q", got.Header.Get("Content-Type"))
+	}
+	data, _ := io.ReadAll(got.Body)
+	if !bytes.Equal(data, box) {
+		t.Fatal("the box came back changed")
 	}
 }

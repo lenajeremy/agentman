@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lenajeremy/agentman/internal/e2e"
 )
 
 func pngBytes(t *testing.T) []byte {
@@ -240,5 +242,37 @@ func TestFilesSentToAgentsAreSweptAfterAWeek(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("a fresh file was swept: %v", err)
+	}
+}
+
+// A sealed image opens with its key and is filed like any other; one the
+// relay swapped, for a box sealed otherwise or for an unsealed image, is
+// refused; and a sealed one is no use without its key.
+func TestSealedImages(t *testing.T) {
+	picture := pngBytes(t)
+	key := e2e.Random(e2e.KeySize)
+	box, _ := e2e.SealBytes(key, picture, e2e.UploadAAD)
+	const id = "AAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+	relay, _ := relayServing(t, box, e2e.SealedUploadType)
+	store := New(t.TempDir(), relay.URL, "daemon-token")
+	path, err := store.SaveSealed(context.Background(), "claude:abc", id, e2e.Encode(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := os.ReadFile(path); !bytes.Equal(saved, picture) {
+		t.Fatal("the image filed isn't the one sealed")
+	}
+	if _, err := store.SaveSealed(context.Background(), "claude:abc", id, e2e.Encode(e2e.Random(e2e.KeySize))); err == nil {
+		t.Fatal("opened with another key")
+	}
+	if _, err := store.Save(context.Background(), "claude:abc", id); err == nil {
+		t.Fatal("a sealed image was filed without its key")
+	}
+
+	plain, _ := relayServing(t, picture, "image/png")
+	swapped := New(t.TempDir(), plain.URL, "daemon-token")
+	if _, err := swapped.SaveSealed(context.Background(), "claude:abc", id, e2e.Encode(key)); err == nil {
+		t.Fatal("an unsealed image was taken for a sealed one")
 	}
 }

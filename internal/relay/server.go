@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/lenajeremy/agentman/internal/e2e"
 	"github.com/lenajeremy/agentman/internal/protocol"
 	"github.com/lenajeremy/agentman/internal/tunnel"
 )
@@ -1090,7 +1091,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	mime, _, ok := sniffImage(data)
+	// A sealed upload is a box only the Mac can open: kept as it is, and
+	// the Mac decides what it was.
+	mime, ok := e2e.SealedUploadType, true
+	if r.Header.Get("Content-Type") != e2e.SealedUploadType {
+		mime, _, ok = sniffImage(data)
+	}
 	if !ok {
 		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{
 			"error": "only PNG, JPEG, GIF and WebP images can be sent",

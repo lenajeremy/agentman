@@ -15,6 +15,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"github.com/lenajeremy/agentman/internal/e2e"
 	"io"
 	"net/http"
 	"os"
@@ -90,9 +91,37 @@ func (s *Store) Save(ctx context.Context, sessionID, uploadID string) (string, e
 	if !validUploadID(uploadID) {
 		return "", errors.New("attachments: malformed upload id")
 	}
-	data, err := s.fetch(ctx, uploadID)
+	got, err := s.fetch(ctx, uploadID)
 	if err != nil {
 		return "", err
+	}
+	if got.kind == e2e.SealedUploadType {
+		return "", errors.New("attachments: a sealed image came without its key")
+	}
+	return s.SaveData(sessionID, got.body)
+}
+
+// SaveSealed is Save for an image a phone sealed with key before leaving it
+// with the relay. It must arrive sealed, and open: one the relay swapped for
+// another, sealed or not, is refused.
+func (s *Store) SaveSealed(ctx context.Context, sessionID, uploadID, key string) (string, error) {
+	if !validUploadID(uploadID) {
+		return "", errors.New("attachments: malformed upload id")
+	}
+	raw, err := e2e.Decode(key)
+	if err != nil || len(raw) != e2e.KeySize {
+		return "", errors.New("attachments: malformed image key")
+	}
+	got, err := s.fetch(ctx, uploadID)
+	if err != nil {
+		return "", err
+	}
+	if got.kind != e2e.SealedUploadType {
+		return "", errors.New("attachments: an image that was sent sealed arrived unsealed")
+	}
+	data, err := e2e.OpenBytes(raw, got.body, e2e.UploadAAD)
+	if err != nil {
+		return "", errors.New("attachments: a sealed image didn't open")
 	}
 	return s.SaveData(sessionID, data)
 }
@@ -186,13 +215,20 @@ func SafeFileName(name string) string {
 	return safe
 }
 
-func (s *Store) fetch(ctx context.Context, uploadID string) ([]byte, error) {
+// fetched is an upload collected: its bytes, and what the relay kept it
+// as.
+type fetched struct {
+	body []byte
+	kind string
+}
+
+func (s *Store) fetch(ctx context.Context, uploadID string) (fetched, error) {
 	if s.relayURL == "" {
-		return nil, errors.New("attachments: this daemon has no relay to collect from")
+		return fetched{}, errors.New("attachments: this daemon has no relay to collect from")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.relayURL+"/upload/"+uploadID, nil)
 	if err != nil {
-		return nil, err
+		return fetched{}, err
 	}
 	s.tokenMu.Lock()
 	token := s.token
@@ -200,23 +236,23 @@ func (s *Store) fetch(ctx context.Context, uploadID string) ([]byte, error) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("attachments: could not reach the relay: %w", err)
+		return fetched{}, fmt.Errorf("attachments: could not reach the relay: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, errors.New("attachments: that image expired before it could be collected")
+		return fetched{}, errors.New("attachments: that image expired before it could be collected")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("attachments: the relay refused the image (%s)", resp.Status)
+		return fetched{}, fmt.Errorf("attachments: the relay refused the image (%s)", resp.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAttachmentBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("attachments: could not read the image: %w", err)
+		return fetched{}, fmt.Errorf("attachments: could not read the image: %w", err)
 	}
 	if len(data) > maxAttachmentBytes {
-		return nil, errors.New("attachments: that image is too large")
+		return fetched{}, errors.New("attachments: that image is too large")
 	}
-	return data, nil
+	return fetched{body: data, kind: resp.Header.Get("Content-Type")}, nil
 }
 
 // Sweep deletes images that are past their welcome, oldest first.
