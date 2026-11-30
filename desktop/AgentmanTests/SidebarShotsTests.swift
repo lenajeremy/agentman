@@ -42,9 +42,10 @@ extension SiteShotsTests {
             UserDefaults.standard.set(closed, forKey: Sidebar.closedKey)
             UserDefaults.standard.set(earlier, forKey: "sidebarArchivedOpen")
         }
-        UserDefaults.standard.set("api", forKey: Sidebar.closedKey)
         UserDefaults.standard.set(true, forKey: "sidebarArchivedOpen")
         let shut = try world()
+        // A project's key is its repository's folder.
+        UserDefaults.standard.set(ProjectGroups.project(of: shut.folders["api"]!.path).id, forKey: Sidebar.closedKey)
         shut.store.selection = .manager
         try shoot(ContentView(), size: CGSize(width: 1440, height: 900), dark: false, store: shut.store,
                   to: shots.appendingPathComponent("sidebar-edge-folded-earlier.png"))

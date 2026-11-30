@@ -36,6 +36,15 @@ enum ProjectGroups {
                 groups[place.id] = ProjectGroup(id: place.id, name: place.name, folder: session.cwd, sessions: [session])
             }
         }
+        // A copy that couldn't be traced to its checkout joins the one
+        // checkout here with its repository's name, if there is one.
+        for id in order where id.hasPrefix("copies:") {
+            let repo = String(id.dropFirst("copies:".count))
+            let homes = order.filter { !$0.hasPrefix("copies:") && ($0 as NSString).lastPathComponent.lowercased() == repo }
+            guard homes.count == 1, let home = homes.first, let copies = groups[id] else { continue }
+            groups[home]?.sessions.insert(contentsOf: copies.sessions, at: 0)
+            groups[id] = nil
+        }
         let sorted = order.compactMap { id -> ProjectGroup? in
             guard var group = groups[id] else { return nil }
             // New tasks start in a checkout of the project, not in one
@@ -70,11 +79,17 @@ enum ProjectGroups {
         Int(key.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value } % UInt32(colourCount))
     }
 
-    /// The project a folder belongs to: its key and its name.
+    /// The project a folder belongs to: its key and its name. The key is
+    /// the repository's own folder (a copy's leads back to the checkout it
+    /// came from), so two repositories with one name are two projects.
     static func project(of cwd: String, root: (String) -> String = RepositoryRoots.root) -> (id: String, name: String) {
-        let name = Worktrees.parts(of: cwd)?.repo ?? (root(cwd) as NSString).lastPathComponent
+        let base = root(cwd)
+        let copy = Worktrees.parts(of: base)
+        // A copy whose checkout can't be found: its repository's name.
+        let id = copy.map { "copies:" + $0.repo.lowercased() } ?? base
+        let name = copy?.repo ?? (base as NSString).lastPathComponent
         // Named by the user, it keeps its key: what's kept for it stays.
-        return (name.lowercased(), ProjectPrefs.nameSnapshot[name.lowercased()] ?? name)
+        return (id, ProjectPrefs.nameSnapshot[id] ?? name)
     }
 
     /// The order the agents show in, top to bottom, for the arrow keys:
@@ -101,10 +116,26 @@ enum RepositoryRoots {
         let home = NSHomeDirectory()
         var path = folder
         while path.hasPrefix(home + "/") {
-            if FileManager.default.fileExists(atPath: path + "/.git") { return path }
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &directory) {
+                // A copy (a worktree): its .git is a file naming the
+                // checkout's; the checkout is the project.
+                if !directory.boolValue, let checkout = checkout(ofWorktree: path) { return checkout }
+                return path
+            }
             path = (path as NSString).deletingLastPathComponent
         }
         return folder
+    }
+
+    /// The checkout a worktree came from, from its .git file
+    /// ("gitdir: /repo/.git/worktrees/name").
+    static func checkout(ofWorktree path: String) -> String? {
+        guard let text = try? String(contentsOfFile: path + "/.git", encoding: .utf8),
+              let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") }) else { return nil }
+        let gitdir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        guard let range = gitdir.range(of: "/.git/worktrees/") else { return nil }
+        return String(gitdir[..<range.lowerBound])
     }
 
     private final class Cache: @unchecked Sendable {

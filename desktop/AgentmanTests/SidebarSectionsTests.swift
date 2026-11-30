@@ -100,7 +100,9 @@ final class SidebarSectionsTests: XCTestCase {
         XCTAssertEqual(groups[1].sessions.map(\.id), ["w", "s", "x"])
         // New tasks there start in the checkout, not in the agent's worktree.
         XCTAssertEqual(groups[1].folder, home + "/code/storefront")
-        let shown = ProjectGroups.shown(groups: groups, closed: ["storefront"], earlier: nil)
+        // A project's key: its repository's folder.
+        XCTAssertEqual(groups[1].id, home + "/code/storefront")
+        let shown = ProjectGroups.shown(groups: groups, closed: [home + "/code/storefront"], earlier: nil)
         XCTAssertEqual(shown.map(\.id), ["a"], "a folded project's agents are skipped")
     }
 

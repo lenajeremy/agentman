@@ -109,7 +109,9 @@ struct Sidebar: View {
         .task(id: groups.map { "\($0.id):\($0.sessions.count)" }.joined(separator: ",")) {
             await store.loadFolders()
             for group in groups {
-                await store.loadEarlier(project: group.id, folders: [group.folder] + group.sessions.map(\.cwd))
+                // Every folder it has worked in: its copies from before too.
+                let known = store.folders.map(\.path).filter { ProjectGroups.project(of: $0).id == group.id }
+                await store.loadEarlier(project: group.id, folders: [group.folder] + group.sessions.map(\.cwd) + known)
             }
         }
         .onMoveCommand { move($0, sections: sections, groups: groups, closed: closed) }

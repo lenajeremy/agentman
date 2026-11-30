@@ -35,10 +35,11 @@ extension SiteShotsTests {
                               past("p4", "Add an RSS feed", "opencode", old, days: 9)]
             return ["list_folders": listed, "directory_sessions||\(storefront)": here, "directory_sessions||\(old)": there]
         })
-        Sidebar.pictureEarlier = ["storefront", "blog"]
+        let blog = ProjectGroups.project(of: old).id
+        Sidebar.pictureEarlier = [ProjectGroups.project(of: world.folders["storefront"]!.path).id, blog]
         world.store.selection = .manager
         try shoot(ContentView(), size: CGSize(width: 1440, height: 1000), dark: false, store: world.store, wait: 2.5, prepare: { _ in
-            Task { await world.store.loadEarlier(project: "blog", folders: [old]) }
+            Task { await world.store.loadEarlier(project: blog, folders: [old]) }
         }, to: shots.appendingPathComponent("sidebar-earlier.png"))
     }
 }
