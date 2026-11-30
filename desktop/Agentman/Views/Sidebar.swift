@@ -11,6 +11,11 @@ struct Sidebar: View {
     @Environment(AgentsStore.self) private var store
     @AppStorage(Sidebar.hiddenKey) private var hidden = false
     @AppStorage("sidebarArchivedOpen") private var earlierOpen = false
+    /// Projects whose earlier sessions are shown.
+    @State private var openEarlier: Set<String> = Sidebar.pictureEarlier
+
+    /// For pictures: projects shown with their earlier sessions open.
+    nonisolated(unsafe) static var pictureEarlier: Set<String> = []
     @AppStorage(Sidebar.closedKey) private var closedProjects = ""
 
     // Its width as T3 Code's: dragged, kept, double-click for the default;
@@ -51,17 +56,48 @@ struct Sidebar: View {
                     }
                 if !closed.contains(group.id) {
                     ForEach(group.sessions) { row($0) }
+                    // What ran here before: to read again, or resume.
+                    let earlier = store.earlierByProject[group.id] ?? []
+                    if !earlier.isEmpty {
+                        EarlierToggle(count: earlier.count, open: openEarlier.contains(group.id)) { toggleEarlier(group.id) }
+                        if openEarlier.contains(group.id) {
+                            ForEach(earlier.prefix(40)) { row($0) }
+                        }
+                    }
                 }
             }
-            if !sections.archived.isEmpty {
-                SectionHeading(title: "Earlier", count: sections.archived.count, open: $earlierOpen)
+            let past = store.pastProjects(besides: Set(groups.map(\.id)))
+            if !sections.archived.isEmpty || !past.isEmpty {
+                SectionHeading(title: "Earlier", count: sections.archived.count + past.count, open: $earlierOpen)
                 if earlierOpen {
                     ForEach(sections.archived) { row($0, showProject: true) }
+                    // Projects with no agent now, each with what ran there.
+                    ForEach(past, id: \.id) { project in
+                        PastProjectRow(id: project.id, name: project.name, agents: project.agents,
+                                       open: openEarlier.contains(project.id)) {
+                            toggleEarlier(project.id)
+                            if openEarlier.contains(project.id) {
+                                Task { await store.loadEarlier(project: project.id, folders: project.folders) }
+                            }
+                        }
+                        if openEarlier.contains(project.id) {
+                            let earlier = store.earlierByProject[project.id] ?? []
+                            ForEach(earlier.prefix(40)) { row($0) }
+                        }
+                    }
                 }
             }
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 18)
+        // Each project's earlier sessions, read again as its agents change;
+        // and the folders agents have worked in, for the projects past.
+        .task(id: groups.map { "\($0.id):\($0.sessions.count)" }.joined(separator: ",")) {
+            await store.loadFolders()
+            for group in groups {
+                await store.loadEarlier(project: group.id, folders: [group.folder] + group.sessions.map(\.cwd))
+            }
+        }
         .onMoveCommand { move($0, sections: sections, groups: groups, closed: closed) }
         .scrollContentBackground(.hidden)
         .background(Palette.sidebar)
@@ -114,6 +150,12 @@ struct Sidebar: View {
                     .padding(.top, 120)
                 }
             }
+        }
+    }
+
+    private func toggleEarlier(_ project: String) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            if openEarlier.contains(project) { openEarlier.remove(project) } else { openEarlier.insert(project) }
         }
     }
 
@@ -407,6 +449,77 @@ struct ProjectTile: View {
         return nil
     }
 
+}
+
+/// Under a project's agents: its sessions from before, folded.
+private struct EarlierToggle: View {
+    let count: Int
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Text("Earlier").font(Fonts.sans(12.5))
+                Text(String(count)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .foregroundStyle(Palette.faint)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(hovering ? Palette.textSecondary : Palette.muted)
+            .padding(.leading, TaskRow.indent + 18)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(open ? "Hide the sessions from before" : "Sessions from before, to read again or resume")
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+}
+
+/// A project with no agent now, under Earlier: its tile, its name, how many
+/// agents ran there; opened, what they did.
+private struct PastProjectRow: View {
+    let id: String
+    let name: String
+    let agents: Int
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 9) {
+                ProjectTile(group: ProjectGroup(id: id, name: name, folder: "", sessions: [], colour: ProjectGroups.colourIndex(for: id)), size: 18)
+                    .opacity(0.7)
+                Text(name)
+                    .font(Fonts.sans(13.5, .semibold))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(String(agents)).font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                    .foregroundStyle(Palette.faint)
+            }
+            .padding(.horizontal, SidebarMetrics.inset)
+            .frame(height: 30)
+            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Palette.text.opacity(0.04) : .clear) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .listRowInsets(EdgeInsets(top: 0, leading: SidebarMetrics.margin, bottom: 0, trailing: SidebarMetrics.margin))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
 }
 
 /// One agent under its project: its logo, its name, and its mark. Earlier

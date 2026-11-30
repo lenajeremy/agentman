@@ -46,6 +46,9 @@ final class AgentsStore {
     var messageHits: MessageSearchResults?
     /// Conversations that ended, opened from a search, so they can show.
     var foundSessions: [String: Session] = [:]
+    /// What ran in a project's folders and isn't running now, newest first,
+    /// by project: the sidebar's Earlier, read when shown.
+    var earlierByProject: [String: [Session]] = [:]
     /// A message to scroll to once its conversation shows, from a search.
     var jump: ThreadJump?
     /// The status the sidebar shows, when it is filtered to one.
@@ -1698,5 +1701,40 @@ extension AgentsStore {
     func showSettings(_ page: SettingsPage? = nil) {
         if let page { UserDefaults.standard.set(page.rawValue, forKey: "settingsTab") }
         selection = .settings
+    }
+}
+
+extension AgentsStore {
+    /// Reads the sessions recorded in a project's folders that aren't
+    /// running: to read again, or resume. Opening one finds it among the
+    /// found sessions.
+    func loadEarlier(project id: String, folders: [String]) async {
+        var found: [String: Session] = [:]
+        for folder in Set(folders) {
+            var request = DaemonRequest(.directorySessions)
+            request.path = folder
+            guard let reply = try? await client.request(request), reply.type != "error" else { continue }
+            for session in reply.sessions ?? [] { found[session.id] = session }
+        }
+        let running = Set(sessions.map(\.id))
+        let earlier = found.values.filter { !running.contains($0.id) }
+            .sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
+        for session in earlier where foundSessions[session.id] == nil { foundSessions[session.id] = session }
+        if earlierByProject[id] != earlier { earlierByProject[id] = earlier }
+    }
+
+    /// Projects agents worked in before that have none now, newest first:
+    /// each with its folders and how many agents ran there.
+    func pastProjects(besides shown: Set<String>) -> [(id: String, name: String, folders: [String], agents: Int)] {
+        var order: [String] = []
+        var projects: [String: (name: String, folders: [String], agents: Int)] = [:]
+        for folder in folders {
+            let place = ProjectGroups.project(of: folder.path)
+            guard !shown.contains(place.id) else { continue }
+            if projects[place.id] == nil { order.append(place.id); projects[place.id] = (place.name, [], 0) }
+            projects[place.id]?.folders.append(folder.path)
+            projects[place.id]?.agents += folder.agents
+        }
+        return order.compactMap { id in projects[id].map { (id, $0.name, $0.folders, $0.agents) } }
     }
 }
