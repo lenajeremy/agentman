@@ -1,5 +1,8 @@
 import { Text, View } from "react-native";
 
+import type { Session } from "../../lib/protocol";
+import { FolderPicture, useFolderIcon } from "../FolderBadge";
+
 import { useTheme } from "../../lib/appearance";
 import { font } from "../../lib/theme";
 import { COLOUR_COUNT } from "../../lib/today";
@@ -37,4 +40,20 @@ export function ProjectTile({ name, colour, size = 22 }: { name: string; colour:
       </Text>
     </View>
   );
+}
+
+/**
+ * A project's tile as the Mac draws it: its folder's own logo (its favicon,
+ * logo.png or icon.png) when the Mac found one, else its letter on its
+ * colour. `session` is one of its agents, through which the logo is read.
+ */
+export function ProjectMark({ name, colour, size = 22, session }: {
+  name: string;
+  colour: number;
+  size?: number;
+  session?: Session;
+}) {
+  const logo = useFolderIcon(session?.id ?? "", session?.cwd ?? "", session?.folderIcon);
+  if (logo) return <FolderPicture uri={logo} size={size} />;
+  return <ProjectTile name={name} colour={colour} size={size} />;
 }

@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AgentLine } from "../../components/home/AgentLine";
 import { AgentTile } from "../../components/home/AgentTile";
-import { ProjectTile } from "../../components/home/ProjectTile";
+import { ProjectMark } from "../../components/home/ProjectTile";
 import { CardList, Row, ScreenHeader, SectionHeading, useFleetRows, useOpenAgent } from "../../components/home/Rows";
 import { useTabBarSpace } from "../../components/home/tabSpace";
 import { useStyles, useTheme } from "../../lib/appearance";
@@ -68,7 +68,13 @@ export default function Projects() {
                   first={index === 0}
                   title={group.name}
                   count={group.rows.length}
-                  leading={<ProjectTile name={group.name} colour={group.colour} />}
+                  leading={
+                    <ProjectMark
+                      name={group.name}
+                      colour={group.colour}
+                      session={group.rows.find((row) => row.session.folderIcon)?.session}
+                    />
+                  }
                   onPress={() =>
                     router.push({
                       pathname: "/project",

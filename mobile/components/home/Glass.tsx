@@ -100,7 +100,7 @@ export function GlassButton({
             Modifiers.labelStyle("iconOnly"),
             Modifiers.buttonStyle("glass"),
             Modifiers.buttonBorderShape("circle"),
-            Modifiers.controlSize(size >= 44 ? "large" : "regular"),
+            Modifiers.controlSize(size >= 48 ? "extraLarge" : "large"),
             Modifiers.disabled(Boolean(disabled)),
             Modifiers.accessibilityLabel(label),
           ]}

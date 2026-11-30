@@ -9,7 +9,7 @@ import { MotionPressable } from "../components/MotionPressable";
 import { AgentLine } from "../components/home/AgentLine";
 import { AgentTile } from "../components/home/AgentTile";
 import { GlassButton } from "../components/home/Glass";
-import { ProjectTile } from "../components/home/ProjectTile";
+import { ProjectMark } from "../components/home/ProjectTile";
 import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../components/home/Rows";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
@@ -75,7 +75,7 @@ export default function Project() {
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}>
         <View style={styles.head}>
           <View style={styles.titleRow}>
-            <ProjectTile name={name} colour={Number(colour) || 0} size={30} />
+            <ProjectMark name={name} colour={Number(colour) || 0} size={30} session={rows.find((row) => row.session.folderIcon)?.session} />
             <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
               {name}
             </Text>
