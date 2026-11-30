@@ -1908,14 +1908,7 @@ struct ToolRun: View {
         if let title = store.toolTitle(calls).text, !title.isEmpty {
             return title
         }
-        var counts: [ToolKind: Int] = [:]
-        var order: [ToolKind] = []
-        for call in calls {
-            let kind = ToolKind(call.tool?.name)
-            if counts[kind] == nil { order.append(kind) }
-            counts[kind, default: 0] += 1
-        }
-        let phrases = order.map { $0.phrase(count: counts[$0] ?? 1) }
+        let phrases = Self.phrases(calls.map { ToolKind($0.tool?.name) })
         guard var sentence = phrases.first else { return "Used tools" }
         let rest = phrases.dropFirst().map { $0.prefix(1).lowercased() + $0.dropFirst() }
         if rest.count == 1 {
@@ -1924,6 +1917,19 @@ struct ToolRun: View {
             sentence += ", " + rest.dropLast().joined(separator: ", ") + " and " + rest.last!
         }
         return sentence
+    }
+
+    /// Each kind of step once, with how many: tools without a kind of their
+    /// own count together ("Used 10 tools"), not one phrase per tool's name.
+    nonisolated static func phrases(_ kinds: [ToolKind]) -> [String] {
+        var counts: [ToolKind: Int] = [:]
+        var order: [ToolKind] = []
+        for kind in kinds {
+            let kind: ToolKind = if case .other = kind { .other("tool") } else { kind }
+            if counts[kind] == nil { order.append(kind) }
+            counts[kind, default: 0] += 1
+        }
+        return order.map { $0.phrase(count: counts[$0] ?? 1) }
     }
 }
 

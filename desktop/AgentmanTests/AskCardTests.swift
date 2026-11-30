@@ -268,3 +268,10 @@ final class AskCardTests: XCTestCase {
         XCTAssertEqual(answered(sent)?.type, .closeQuestion)
     }
 }
+
+final class StepSummaryTests: XCTestCase {
+    func testToolsWithoutAKindCountTogether() {
+        let kinds = ["ToolSearch", "Bash", "mcp__paper__get_guide", "AskUserQuestion", "Bash"].map { ToolKind($0) }
+        XCTAssertEqual(ToolRun.phrases(kinds), ["Used 3 tools", "Ran 2 commands"])
+    }
+}
