@@ -372,33 +372,37 @@ private struct PermissionsPage: View {
             .disabled(!binding.wrappedValue.autoApprove)
             .opacity(binding.wrappedValue.autoApprove ? 1 : 0.5)
 
-            SettingsSection(title: "When an agent asks",
-                            footer: "Only when that is all it's asking, in folders on Handle, at most twice for one request, and never while you're looking at it. Agentman sends a fixed yes and lists it under Handled. Pushing, deploying and merging always come to you.") {
-                autopilotRow("Say yes to committing finished work", detail: "The agent is told not to push.", \.answersCommit)
-                autopilotRow("Say yes to installing on my phone or Mac", detail: "A finished build, on your own device.", \.answersInstall, divider: false)
-            }
+            // Autopilot's own switches, hidden with the Board it fed (its code
+            // stays, to bring back): HiddenFeatures.autopilot.
+            if HiddenFeatures.autopilot {
+                SettingsSection(title: "When an agent asks",
+                                footer: "Only when that is all it's asking, in folders on Handle, at most twice for one request, and never while you're looking at it. Agentman sends a fixed yes and lists it under Handled. Pushing, deploying and merging always come to you.") {
+                    autopilotRow("Say yes to committing finished work", detail: "The agent is told not to push.", \.answersCommit)
+                    autopilotRow("Say yes to installing on my phone or Mac", detail: "A finished build, on your own device.", \.answersInstall, divider: false)
+                }
 
-            SettingsSection(title: "When an agent finishes",
-                            footer: "Has your Agentman model compare the change with what was asked, up to \(Self.dailyReviews) reviews a day on your API key. In folders on Handle it runs their tests first, and only there can failures go back.") {
-                autopilotRow("Offer rules for what I keep approving", detail: "After three approvals of the same safe thing. Never for pushes, deletes, deploys or keys.", \.learnRules)
-                autopilotRow("Check its work", detail: "The card on the Board says whether it holds up.", \.verify)
-                autopilotRow("Send failing tests back to the agent", detail: "In folders on Handle, at most twice for one request, and never while you're looking at it.", \.sendBack, divider: false)
-                    .disabled(!(binding.wrappedValue.autopilot?.verify ?? false))
-                    .opacity(binding.wrappedValue.autopilot?.verify == true ? 1 : 0.5)
-            }
+                SettingsSection(title: "When an agent finishes",
+                                footer: "Has your Agentman model compare the change with what was asked, up to \(Self.dailyReviews) reviews a day on your API key. In folders on Handle it runs their tests first, and only there can failures go back.") {
+                    autopilotRow("Offer rules for what I keep approving", detail: "After three approvals of the same safe thing. Never for pushes, deletes, deploys or keys.", \.learnRules)
+                    autopilotRow("Check its work", detail: "The card on the Board says whether it holds up.", \.verify)
+                    autopilotRow("Send failing tests back to the agent", detail: "In folders on Handle, at most twice for one request, and never while you're looking at it.", \.sendBack, divider: false)
+                        .disabled(!(binding.wrappedValue.autopilot?.verify ?? false))
+                        .opacity(binding.wrappedValue.autopilot?.verify == true ? 1 : 0.5)
+                }
 
-            SettingsSection(title: "While agents work",
-                            footer: "Noticing is read from their transcripts, without using your API key. What happens next follows the folder's trust below.") {
-                autopilotRow("Notice stuck agents", detail: "The same thing failing, long silences, a full context or a usage limit.", \.unstick)
-                autopilotRow("Notice agents on the same files", detail: "Two changing one file, or one changing what another has read.", \.overlap)
-                autopilotRow("Suggest notes for what I keep telling agents", detail: "Once a day, on your API key. You approve each note.", \.learnNotes, divider: false)
-            }
+                SettingsSection(title: "While agents work",
+                                footer: "Noticing is read from their transcripts, without using your API key. What happens next follows the folder's trust below.") {
+                    autopilotRow("Notice stuck agents", detail: "The same thing failing, long silences, a full context or a usage limit.", \.unstick)
+                    autopilotRow("Notice agents on the same files", detail: "Two changing one file, or one changing what another has read.", \.overlap)
+                    autopilotRow("Suggest notes for what I keep telling agents", detail: "Once a day, on your API key. You approve each note.", \.learnNotes, divider: false)
+                }
 
-            SettingsSection(title: "Overnight",
-                            footer: "Only what you line up on the Board starts, a few at a time and one to a folder, and you get a report when the night ends.") {
-                autopilotRow("Run my queue overnight", detail: nil, \.overnight)
-                hourRow("Starts", key: \.nightStart, fallback: "23:00", divider: true)
-                hourRow("Ends", key: \.nightEnd, fallback: "07:00", divider: false)
+                SettingsSection(title: "Overnight",
+                                footer: "Only what you line up on the Board starts, a few at a time and one to a folder, and you get a report when the night ends.") {
+                    autopilotRow("Run my queue overnight", detail: nil, \.overnight)
+                    hourRow("Starts", key: \.nightStart, fallback: "23:00", divider: true)
+                    hourRow("Ends", key: \.nightEnd, fallback: "07:00", divider: false)
+                }
             }
 
             SettingsSection(title: "Trust by folder",
@@ -1411,4 +1415,10 @@ private struct WelcomeAgainSection: View {
             }
         }
     }
+}
+
+/// Parts of the app kept in its code but not shown: the Board and Autopilot,
+/// hidden in the redesign (2026-11-30) because nobody used them.
+enum HiddenFeatures {
+    static let autopilot = false
 }
