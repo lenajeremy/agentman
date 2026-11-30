@@ -172,10 +172,6 @@ const makeStyles = (c: Palette) =>
       alignItems: "center",
       justifyContent: "center",
       gap: 8,
-      shadowColor: "#000",
-      shadowOpacity: 0.3,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 8 },
     },
     startText: { ...font.sansBold, fontSize: scaled(15), color: c.onPrimary },
   });
