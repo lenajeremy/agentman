@@ -15,7 +15,7 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { useStore } from "../../lib/store";
-import { ago, font, type Palette } from "../../lib/theme";
+import { ago, font, type Palette, scaled } from "../../lib/theme";
 import { projectFolder, projectName, todayParts, when } from "../../lib/today";
 import { useUpdates } from "../../lib/updates-context";
 import { folderName } from "../../lib/session-view";
@@ -284,15 +284,15 @@ const makeStyles = (c: Palette) =>
       gap: 10,
     },
     askContext: { flexDirection: "row", alignItems: "center", gap: 8 },
-    askName: { ...font.sansMedium, fontSize: 13, color: c.subtle, flex: 1 },
-    askWhen: { ...font.sans, fontSize: 12.5, color: c.quiet },
-    askLine: { ...font.sansBold, fontSize: 15.5, color: c.text },
+    askName: { ...font.sansMedium, fontSize: scaled(13), color: c.subtle, flex: 1 },
+    askWhen: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
+    askLine: { ...font.sansBold, fontSize: scaled(15.5), color: c.text },
     calm: { paddingTop: 48, paddingHorizontal: 8, alignItems: "flex-start", gap: 6 },
-    calmTitle: { ...font.sansBold, fontSize: 17, color: c.text },
-    calmDetail: { ...font.sans, fontSize: 14, lineHeight: 20, color: c.quiet },
+    calmTitle: { ...font.sansBold, fontSize: scaled(17), color: c.text },
+    calmDetail: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.quiet },
     calmActions: { flexDirection: "row", gap: 8, marginTop: 12 },
     calmPrimary: { height: 36, paddingHorizontal: 18, borderRadius: 18, backgroundColor: c.primary, justifyContent: "center" },
-    calmPrimaryText: { ...font.sansBold, fontSize: 14, color: c.onPrimary },
+    calmPrimaryText: { ...font.sansBold, fontSize: scaled(14), color: c.onPrimary },
     calmSecondary: { height: 36, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1, borderColor: c.outline, justifyContent: "center" },
-    calmSecondaryText: { ...font.sansMedium, fontSize: 14, color: c.text },
+    calmSecondaryText: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
   });

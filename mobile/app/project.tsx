@@ -14,7 +14,7 @@ import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../c
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
-import { font, type Palette } from "../lib/theme";
+import { font, type Palette, scaled } from "../lib/theme";
 import { projectFolder, projectName } from "../lib/today";
 
 /**
@@ -157,12 +157,12 @@ const makeStyles = (c: Palette) =>
     bar: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4, flexDirection: "row" },
     head: { paddingHorizontal: 20, paddingTop: 12, gap: 6 },
     titleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-    title: { ...font.display, fontSize: 30, lineHeight: 36, letterSpacing: -0.6, color: c.text, flexShrink: 1 },
-    path: { ...font.mono, fontSize: 12.5, color: c.quiet },
+    title: { ...font.display, fontSize: scaled(30), lineHeight: scaled(36), letterSpacing: -0.6, color: c.text, flexShrink: 1 },
+    path: { ...font.mono, fontSize: scaled(12.5), color: c.quiet },
     feed: { paddingHorizontal: 16 },
     loading: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, paddingVertical: 8 },
-    loadingText: { ...font.sans, fontSize: 13, color: c.quiet },
-    none: { ...font.sans, fontSize: 13.5, color: c.quiet, paddingHorizontal: 4 },
+    loadingText: { ...font.sans, fontSize: scaled(13), color: c.quiet },
+    none: { ...font.sans, fontSize: scaled(13.5), color: c.quiet, paddingHorizontal: 4 },
     footer: { position: "absolute", left: 18, right: 18, bottom: 0 },
     start: {
       height: 52,
@@ -177,5 +177,5 @@ const makeStyles = (c: Palette) =>
       shadowRadius: 18,
       shadowOffset: { width: 0, height: 8 },
     },
-    startText: { ...font.sansBold, fontSize: 15, color: c.onPrimary },
+    startText: { ...font.sansBold, fontSize: scaled(15), color: c.onPrimary },
   });

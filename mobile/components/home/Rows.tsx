@@ -7,7 +7,7 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { draftNamespace } from "../../lib/draft-policy";
 import { hostName, useFleet, type Host } from "../../lib/fleet";
 import type { Session } from "../../lib/protocol";
-import { font, type Palette } from "../../lib/theme";
+import { font, type Palette, scaled } from "../../lib/theme";
 import { MotionPressable } from "../MotionPressable";
 import { GlassButton } from "./Glass";
 
@@ -232,8 +232,8 @@ const makeStyles = (c: Palette) =>
       gap: 12,
     },
     headerText: { flex: 1, minWidth: 0 },
-    title: { ...font.display, fontSize: 30, lineHeight: 36, letterSpacing: -0.6, color: c.text },
-    subtitle: { ...font.sans, fontSize: 13, color: c.quiet, marginTop: 1 },
+    title: { ...font.display, fontSize: scaled(30), lineHeight: scaled(36), letterSpacing: -0.6, color: c.text },
+    subtitle: { ...font.sans, fontSize: scaled(13), color: c.quiet, marginTop: 1 },
     actions: { flexDirection: "row", gap: 10 },
     section: {
       flexDirection: "row",
@@ -244,8 +244,8 @@ const makeStyles = (c: Palette) =>
       paddingBottom: 10,
     },
     sectionFirst: { paddingTop: 20 },
-    sectionTitle: { ...font.sansBold, fontSize: 17, letterSpacing: -0.2, color: c.text, flexShrink: 1 },
-    sectionCount: { ...font.sans, fontSize: 13, color: c.quiet, marginTop: 2 },
+    sectionTitle: { ...font.sansBold, fontSize: scaled(17), letterSpacing: -0.2, color: c.text, flexShrink: 1 },
+    sectionCount: { ...font.sans, fontSize: scaled(13), color: c.quiet, marginTop: 2 },
     card: {
       backgroundColor: c.card,
       borderWidth: 1,
@@ -262,9 +262,9 @@ const makeStyles = (c: Palette) =>
       paddingVertical: 12,
     },
     rowBody: { flex: 1, minWidth: 0, gap: 3 },
-    rowTitle: { ...font.sansBold, fontSize: 15, letterSpacing: -0.1, color: c.text },
+    rowTitle: { ...font.sansBold, fontSize: scaled(15), letterSpacing: -0.1, color: c.text },
     rowTitleDimmed: { color: c.subtle },
-    rowDetail: { ...font.sans, fontSize: 12.5, color: c.quiet },
+    rowDetail: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
     rowButton: {
       height: 30,
       paddingHorizontal: 12,
@@ -273,7 +273,7 @@ const makeStyles = (c: Palette) =>
       borderColor: c.outline,
       justifyContent: "center",
     },
-    rowButtonText: { ...font.sansBold, fontSize: 13, color: c.text },
+    rowButtonText: { ...font.sansBold, fontSize: scaled(13), color: c.text },
     notice: {
       flexDirection: "row",
       gap: 10,
@@ -284,6 +284,6 @@ const makeStyles = (c: Palette) =>
       borderWidth: 1,
       borderColor: c.errorEdge,
     },
-    noticeTitle: { ...font.sansBold, fontSize: 14, color: c.text },
-    noticeDetail: { ...font.sans, fontSize: 12.5, color: c.subtle },
+    noticeTitle: { ...font.sansBold, fontSize: scaled(14), color: c.text },
+    noticeDetail: { ...font.sans, fontSize: scaled(12.5), color: c.subtle },
   });

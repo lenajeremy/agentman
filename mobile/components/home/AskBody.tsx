@@ -8,7 +8,7 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { actionLabel, approvalActions, askHeadline, commandOf, isApproval } from "../../lib/ask-words";
 import type { Question, QuestionAnswer, QuestionOption, SendStatus } from "../../lib/protocol";
 import { submitAnswer, tapAnswer } from "../../lib/question-answer";
-import { font, type Palette } from "../../lib/theme";
+import { font, type Palette, scaled } from "../../lib/theme";
 import { MotionPressable } from "../MotionPressable";
 
 /**
@@ -250,7 +250,7 @@ function Status({ status, error, offline }: { status?: "sending" | SendStatus; e
 const makeStyles = (c: Palette) =>
   StyleSheet.create({
     body: { gap: 12 },
-    ask: { ...font.sansBold, fontSize: 15.5, lineHeight: 20, letterSpacing: -0.2, color: c.text },
+    ask: { ...font.sansBold, fontSize: scaled(15.5), lineHeight: scaled(20), letterSpacing: -0.2, color: c.text },
     well: {
       backgroundColor: c.well,
       borderWidth: 1,
@@ -260,21 +260,21 @@ const makeStyles = (c: Palette) =>
       paddingVertical: 10,
       gap: 4,
     },
-    wellText: { ...font.mono, fontSize: 12.5, lineHeight: 18, color: c.wellText },
+    wellText: { ...font.mono, fontSize: scaled(12.5), lineHeight: scaled(18), color: c.wellText },
     prompt: { color: c.wellPrompt },
-    about: { ...font.sans, fontSize: 12.5, lineHeight: 17, color: c.quiet },
-    notice: { ...font.sans, fontSize: 13, lineHeight: 18, color: c.quiet },
+    about: { ...font.sans, fontSize: scaled(12.5), lineHeight: scaled(17), color: c.quiet },
+    notice: { ...font.sans, fontSize: scaled(13), lineHeight: scaled(18), color: c.quiet },
     actions: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 2 },
     pill: { height: 36, borderRadius: 18, paddingHorizontal: 18, justifyContent: "center", alignItems: "center" },
     pillPrimary: { backgroundColor: c.primary, paddingHorizontal: 22 },
-    pillPrimaryText: { ...font.sansBold, fontSize: 14, color: c.onPrimary },
+    pillPrimaryText: { ...font.sansBold, fontSize: scaled(14), color: c.onPrimary },
     pillOutline: { borderWidth: 1, borderColor: c.outline, paddingHorizontal: 16 },
-    pillOutlineText: { ...font.sansMedium, fontSize: 14, color: c.text },
+    pillOutlineText: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
     shrink: { flexShrink: 1 },
     openPill: { alignSelf: "flex-start" },
     moreButton: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: c.outline, alignItems: "center", justifyContent: "center" },
     deny: { paddingHorizontal: 6, height: 36, justifyContent: "center" },
-    denyText: { ...font.sansMedium, fontSize: 14, color: c.quiet },
+    denyText: { ...font.sansMedium, fontSize: scaled(14), color: c.quiet },
     options: { gap: 6 },
     option: {
       minHeight: 40,
@@ -289,17 +289,17 @@ const makeStyles = (c: Palette) =>
     optionOn: { backgroundColor: c.primary },
     number: { width: 22, height: 22, borderRadius: 7, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
     numberOn: { backgroundColor: c.onPrimary },
-    numberText: { ...font.sansBold, fontSize: 12, color: c.quiet },
+    numberText: { ...font.sansBold, fontSize: scaled(12), color: c.quiet },
     numberTextOn: { color: c.primary },
     optionBody: { flex: 1, gap: 1 },
-    optionLabel: { ...font.sansMedium, fontSize: 14, color: c.text },
+    optionLabel: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
     optionLabelOn: { ...font.sansBold, color: c.onPrimary },
-    optionDetail: { ...font.sans, fontSize: 12, color: c.quiet },
+    optionDetail: { ...font.sans, fontSize: scaled(12), color: c.quiet },
     optionDetailOn: { color: c.onPrimary, opacity: 0.7 },
-    customInput: { ...font.sans, flex: 1, fontSize: 14, color: c.text, paddingVertical: 0 },
+    customInput: { ...font.sans, flex: 1, fontSize: scaled(14), color: c.text, paddingVertical: 0 },
     send: { width: 26, height: 26, borderRadius: 13, backgroundColor: c.primary, alignItems: "center", justifyContent: "center" },
     submit: { alignSelf: "flex-start", marginTop: 6 },
     dim: { opacity: 0.45 },
     status: { flexDirection: "row", alignItems: "center", gap: 8 },
-    statusText: { ...font.sans, fontSize: 12.5, color: c.quiet, flexShrink: 1 },
+    statusText: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, flexShrink: 1 },
   });

@@ -12,7 +12,7 @@ import { useTabBarSpace } from "../../components/home/TabBar";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
-import { font, type Palette } from "../../lib/theme";
+import { font, type Palette, scaled } from "../../lib/theme";
 import { projectGroups } from "../../lib/today";
 
 /**
@@ -111,8 +111,8 @@ const makeStyles = (c: Palette) =>
   StyleSheet.create({
     page: { flex: 1, backgroundColor: c.page },
     feed: { paddingHorizontal: 16 },
-    device: { ...font.sans, fontSize: 12.5, color: c.quiet, marginTop: -6, marginBottom: 8, paddingHorizontal: 4 },
+    device: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, marginTop: -6, marginBottom: 8, paddingHorizontal: 4 },
     empty: { paddingTop: 48, paddingHorizontal: 8, gap: 6 },
-    emptyTitle: { ...font.sansBold, fontSize: 17, color: c.text },
-    emptyDetail: { ...font.sans, fontSize: 14, lineHeight: 20, color: c.quiet },
+    emptyTitle: { ...font.sansBold, fontSize: scaled(17), color: c.text },
+    emptyDetail: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.quiet },
   });

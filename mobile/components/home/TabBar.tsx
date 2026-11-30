@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
-import { font, type Palette } from "../../lib/theme";
+import { font, type Palette, scaled } from "../../lib/theme";
 import { needsAnswer } from "../../lib/today";
 import { BrandMark } from "../BrandMark";
 import { MotionPressable } from "../MotionPressable";
@@ -170,8 +170,8 @@ const makeStyles = (c: Palette) =>
       alignItems: "center",
       justifyContent: "center",
     },
-    badgeText: { ...font.sansBold, fontSize: 10, color: "#FFFFFF" },
-    label: { ...font.sansMedium, fontSize: 11, color: c.quiet },
+    badgeText: { ...font.sansBold, fontSize: scaled(10), color: "#FFFFFF" },
+    label: { ...font.sansMedium, fontSize: scaled(11), color: c.quiet },
     labelFocused: { ...font.sansBold, color: c.text },
     plus: {
       width: TAB_BAR_HEIGHT,
