@@ -351,10 +351,14 @@ final class MessageTextView: NSTextView {
         autofocusPending = true
         // Focus after SwiftUI has finished attaching/removing its boxes;
         // otherwise that layout can immediately undo makeFirstResponder.
-        DispatchQueue.main.async { [weak self, weak window] in
+        // The window is remembered by identity, not by a weak reference:
+        // an update can arrive while the window is being torn down, and
+        // forming a weak reference to it then aborts the app.
+        let asked = ObjectIdentifier(window)
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             autofocusPending = false
-            guard let window, self.window === window else { return }
+            guard let now = self.window, ObjectIdentifier(now) == asked else { return }
             autofocusSettled = focusRequest.request(self)
         }
     }
