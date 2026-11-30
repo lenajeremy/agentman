@@ -48,11 +48,10 @@ export default function Pair() {
     k?: string | string[];
     s?: string | string[];
   }>();
-  const [relayUrl, setRelayUrl] = useState(CODE_SCREEN_RELAY);
+  const relayUrl = CODE_SCREEN_RELAY;
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [relayFocused, setRelayFocused] = useState(false);
   const [codeFocused, setCodeFocused] = useState(false);
   const [nameFocused, setNameFocused] = useState(false);
   /** Typing is the fallback, so it stays folded away until asked for. */
@@ -139,24 +138,6 @@ export default function Pair() {
     {manual ? (
       <Appear style={styles.card}>
         <View style={styles.field}>
-          <Text style={styles.fieldLabel}>Relay address</Text>
-          <TextInput
-            style={[styles.input, relayFocused && styles.inputFocused]}
-            value={relayUrl}
-            onChangeText={setRelayUrl}
-            onFocus={() => setRelayFocused(true)}
-            onBlur={() => setRelayFocused(false)}
-            placeholder="relay.example.com"
-            placeholderTextColor={color.faint}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            inputMode="url"
-            accessibilityLabel="Relay address"
-          />
-        </View>
-
-        <View style={styles.field}>
           <Text style={styles.fieldLabel}>Pairing code</Text>
           <TextInput
             style={[
@@ -177,6 +158,11 @@ export default function Pair() {
             accessibilityLabel="Pairing code"
             autoFocus
           />
+          {/* The relay is the Mac's to choose (Settings › Your phone), and a
+              typed code carries no address: it works on Agentman's relay. */}
+          <Text style={styles.fieldHint}>
+            Typed codes work with Agentman's relay. If your Mac uses its own, scan its QR code instead.
+          </Text>
         </View>
 
         {error ? <ErrorBox message={error} /> : null}
@@ -496,6 +482,7 @@ const makeSiteStyles = (c: Palette) =>
       fontSize: size.caption,
       color: c.muted,
     },
+    fieldHint: { ...font.sans, fontSize: scaled(12.5), lineHeight: scaled(17), color: c.muted, marginTop: 6 },
     input: {
       minHeight: 52,
       backgroundColor: c.fill,
@@ -654,6 +641,7 @@ const makeClassicStyles = (c: Palette) =>
       fontSize: size.caption,
       color: c.muted,
     },
+    fieldHint: { ...font.sans, fontSize: scaled(12.5), lineHeight: scaled(17), color: c.muted, marginTop: 6 },
     input: {
       minHeight: 52,
       backgroundColor: c.fill,
