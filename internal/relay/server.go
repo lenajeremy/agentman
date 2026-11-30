@@ -901,21 +901,26 @@ func sendControlReplyVersion(
 // verified by sending two different forged values and watching both land in
 // the same bucket — so reading it there is both safe and necessary.
 //
-// It is only safe when something overwrites it. A relay exposed directly, as
+// It is only safe when a proxy writes it. A relay exposed directly, as
 // `docker run -p 8080:8080` gives you, receives whatever the client typed, and
 // an attacker varying it per request would mint unlimited buckets. Same
 // binary, opposite trust environments, so the operator declares which one this
 // is rather than the code guessing.
+//
+// The right-most address is the one read. A proxy that overwrites the header
+// leaves one address, the caller's; one that appends (nginx's
+// $proxy_add_x_forwarded_for, most self-hosted setups) adds the caller it saw
+// after whatever the caller sent. Reading the left-most, as this once did,
+// believed the caller's own text behind an appending proxy, and a fresh
+// forged address per request was a fresh bucket of guesses every time.
 func (s *Server) clientKey(r *http.Request) string {
 	if s.trustProxy {
-		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-			// Left-most entry is the original client; a trusted proxy appends
-			// itself to the right.
-			first, _, found := strings.Cut(forwarded, ",")
-			if !found {
-				first = forwarded
+		if forwarded := strings.Join(r.Header.Values("X-Forwarded-For"), ","); forwarded != "" {
+			last := forwarded
+			if at := strings.LastIndex(forwarded, ","); at >= 0 {
+				last = forwarded[at+1:]
 			}
-			if key := normalizeIP(strings.TrimSpace(first)); key != "" {
+			if key := normalizeIP(strings.TrimSpace(last)); key != "" {
 				return key
 			}
 		}

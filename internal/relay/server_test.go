@@ -699,3 +699,29 @@ func TestHealthExposesNoUserData(t *testing.T) {
 		t.Error("/health leaked a daemon token")
 	}
 }
+
+// Behind a proxy that appends, the caller's own X-Forwarded-For comes first
+// and the address the proxy saw last. Believing the first gave every forged
+// value a fresh bucket of pairing guesses.
+func TestAppendingProxyKeysOnTheAddressItSaw(t *testing.T) {
+	server, _ := newTestServer(t)
+	key := func(headers ...string) string {
+		r, _ := http.NewRequest(http.MethodPost, "http://x/pair", nil)
+		r.RemoteAddr = "10.0.0.1:443"
+		for _, h := range headers {
+			r.Header.Add("X-Forwarded-For", h)
+		}
+		return server.clientKey(r)
+	}
+	if a, b := key("198.51.100.1, 203.0.113.7"), key("198.51.100.2, 203.0.113.7"); a != b || a != "203.0.113.7" {
+		t.Errorf("forged left-hand addresses gave buckets %q and %q, want both 203.0.113.7", a, b)
+	}
+	// The same, with the proxy's address on a header line of its own.
+	if got := key("198.51.100.9", "203.0.113.7"); got != "203.0.113.7" {
+		t.Errorf("two header lines: %q, want 203.0.113.7", got)
+	}
+	// An overwriting proxy leaves one address: the caller's.
+	if got := key("203.0.113.8"); got != "203.0.113.8" {
+		t.Errorf("one address: %q", got)
+	}
+}
