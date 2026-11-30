@@ -418,6 +418,7 @@ final class MessageTextView: NSTextView {
             }
         }
         // The files for `@`: arrows move, Return or Tab picks, Escape closes.
+        if let mentions, mentions.isShown, !mentions.isOpen, event.keyCode == 53 { return mentions.dismiss() }
         if let mentions, mentions.isOpen, !hasMarkedText() {
             switch event.keyCode {
             case 125: return mentions.move(1)

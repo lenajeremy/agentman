@@ -626,6 +626,7 @@ struct AgentThreadView: View {
             if editorMentions == nil, session.canReceive, FileManager.default.fileExists(atPath: session.cwd) {
                 folderMentions = FileMentions.folder(session.cwd)
             }
+            mentions?.prepare()
         }
         // `/` offers the agent's commands where it takes them.
         .task(id: SlashCommands.takes(session) ? session.id : "") {
@@ -2396,7 +2397,7 @@ struct Composer: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 6)
                     .frame(height: 0, alignment: .bottom)
-            } else if let files, files.isOpen {
+            } else if let files, files.isShown {
                 // Hung from the box's top edge, rising from it.
                 MentionList(mentions: files)
                     .fixedSize(horizontal: false, vertical: true)

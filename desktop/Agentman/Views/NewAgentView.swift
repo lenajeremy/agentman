@@ -14,6 +14,8 @@ struct NewAgentView: View {
     /// Whether a new task works on a copy, as the last one did.
     @AppStorage("newTaskOnACopy") private var onACopy = false
     @State private var message = ""
+    /// The project's files, for `@` in the box.
+    @State private var mentions: FileMentions?
     @State private var focused = true
     @State private var starting = false
     @State private var problem: String?
@@ -48,7 +50,8 @@ struct NewAgentView: View {
                     fontSize: 15,
                     enabled: !starting,
                     focused: $focused,
-                    onSubmit: start
+                    onSubmit: start,
+                    mentions: mentions
                 )
                 .padding(.horizontal, 8)
                 .padding(.top, 6)
@@ -70,6 +73,16 @@ struct NewAgentView: View {
             }
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
             .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
+            // The project's files for `@`, hung under the box.
+            .overlay(alignment: .bottom) {
+                if let mentions, mentions.isShown {
+                    MentionList(mentions: mentions)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                        .frame(height: 0, alignment: .top)
+                }
+            }
+            .zIndex(1)
             .frame(maxWidth: 640)
 
             // Only what needs saying: a problem, or where it's starting.
@@ -105,6 +118,8 @@ struct NewAgentView: View {
             }
         }
         .task(id: folder) {
+            mentions = folder.isEmpty || !FileManager.default.fileExists(atPath: folder) ? nil : FileMentions.folder(folder)
+            mentions?.prepare()
             await loadWorktrees()
             if let startingPlace {
                 place = startingPlace
@@ -333,7 +348,10 @@ struct NewAgentView: View {
                     return
                 }
             }
-            problem = await store.startAgent(kind: kind, folder: target, message: message)
+            // Files named with @ by their path in the project, which a copy
+            // of it has too.
+            let words = mentions?.resolve(message, folder: folder) ?? message
+            problem = await store.startAgent(kind: kind, folder: target, message: words)
             starting = false
             // Started: the next task starts as this one was set up, on a
             // fresh copy.

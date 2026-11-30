@@ -871,7 +871,7 @@ private struct ManagerComposer: View {
         .classicShadow(color: .black.opacity(large ? 0.06 : 0.04), radius: large ? 18 : 8, y: large ? 6 : 2)
         // The files for `@`, just above the box.
         .overlay(alignment: .top) {
-            if let mentions, mentions.isOpen {
+            if let mentions, mentions.isShown {
                 // Hung from the box's top edge, rising from it.
                 MentionList(mentions: mentions)
                     .fixedSize(horizontal: false, vertical: true)
