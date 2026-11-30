@@ -96,4 +96,14 @@ extension AgentsStore {
             return error.localizedDescription
         }
     }
+
+    /// Agentman's sentence over each change in a file's diff, in order; nil
+    /// when it can't say (no key, offline, a daemon from before).
+    func changeTitles(path: String, diff: String) async -> [String]? {
+        var request = DaemonRequest(.changeTitles, sessionId: nil)
+        request.path = path
+        request.text = diff
+        guard let reply = try? await client.request(request, timeout: 60), reply.type == "change_titles" else { return nil }
+        return reply.titles
+    }
 }

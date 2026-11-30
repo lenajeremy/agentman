@@ -176,6 +176,86 @@ final class EditorStore {
     }
     var linesForAgent: LinesForAgent?
 
+    // MARK: - Reviewing what changed
+
+    /// The changed file being reviewed, in place of the code; nil while not.
+    var reviewPath: String?
+    /// How many changes the file being reviewed has, for the status bar.
+    var reviewChangeCount = 0
+    /// The files looked at, each with the diff it had then: changed again,
+    /// it's to look at again.
+    private(set) var looked: [String: String] = [:]
+    private var lookedKey: String { "editorLooked:" + root.path }
+
+    /// Starts reviewing a file, or the first changed one not looked at yet.
+    func review(_ path: String? = nil) {
+        let paths = marks.keys.sorted()
+        guard let path = path ?? paths.first(where: { looked[$0] == nil }) ?? paths.first else { return }
+        UserDefaults.standard.set("changes", forKey: "editorLeftTab")
+        reviewPath = path
+    }
+
+    /// Back to the code: the file reviewed, open.
+    func endReview() {
+        if let path = reviewPath, marks[path] != .deleted { open(path) }
+        reviewPath = nil
+    }
+
+    func isLooked(_ path: String, diff: String?) -> Bool {
+        guard let seen = looked[path] else { return false }
+        return diff == nil || seen == Self.diffHash(diff ?? "")
+    }
+
+    func setLooked(_ path: String, _ on: Bool, diff: String) {
+        if looked.isEmpty, let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
+        looked[path] = on ? Self.diffHash(diff) : nil
+        UserDefaults.standard.set(looked, forKey: lookedKey)
+    }
+
+    func loadLooked() {
+        if let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
+    }
+
+    nonisolated static func diffHash(_ diff: String) -> String { String(diff.hashValue, radix: 36) }
+
+    /// A file's changes since the last commit, as a unified diff: a new file
+    /// whole, as added lines.
+    func diff(of path: String) async -> String {
+        if marks[path] == .untracked || marks[path] == .added {
+            if let text = await Git.run(["diff", "--no-color", "-U3", "--no-index", "--", "/dev/null", path], in: root, accept: [0, 1]),
+               !text.isEmpty { return text }
+        }
+        return await Git.run(["diff", "--no-color", "-U3", "HEAD", "--", path], in: root) ?? ""
+    }
+
+    /// Puts one change back as it was: the lines it made become the lines it
+    /// replaced. Refused while the file has unsaved edits, or once its lines
+    /// are no longer the change's.
+    func undo(_ change: ReviewChange, in path: String) -> String? {
+        if documents.first(where: { $0.path == path })?.isDirty == true {
+            return "Save or revert \((path as NSString).lastPathComponent) first: it has edits of yours."
+        }
+        let url = root.appendingPathComponent(path)
+        guard let data = try? Data(contentsOf: url) else { return "That file couldn't be read." }
+        let text = String(decoding: data, as: UTF8.self)
+        let ending = text.hasSuffix("\n")
+        var lines = text.components(separatedBy: "\n")
+        if ending { lines.removeLast() }
+        let start = max(change.newStart - 1, 0)
+        let now = change.newLines
+        guard start + now.count <= lines.count, Array(lines[start..<(start + now.count)]) == now else {
+            return "That part of the file has changed since: open it to undo by hand."
+        }
+        lines.replaceSubrange(start..<(start + now.count), with: change.oldLines)
+        let written = lines.joined(separator: "\n") + (ending && !lines.isEmpty ? "\n" : "")
+        do {
+            try Data(written.utf8).write(to: url, options: .atomic)
+        } catch {
+            return "That file couldn't be written."
+        }
+        return nil
+    }
+
     /// ⌘L: with lines picked, asks the agent about them; without, shows or
     /// hides the agent.
     func askOrTogglePanel() {
@@ -967,7 +1047,9 @@ enum GitStatus {
 /// Runs git without taking its index lock, so a refresh never gets in the
 /// way of an agent committing at the same moment.
 enum Git {
-    static func run(_ arguments: [String], in folder: URL) async -> String? {
+    /// What git printed, or nil when it failed. `accept` are the exit codes
+    /// that aren't failures (a diff of a new file exits 1).
+    static func run(_ arguments: [String], in folder: URL, accept: Set<Int32> = [0]) async -> String? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
@@ -987,7 +1069,7 @@ enum Git {
                 }
                 let data = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                continuation.resume(returning: process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil)
+                continuation.resume(returning: accept.contains(process.terminationStatus) ? String(decoding: data, as: UTF8.self) : nil)
             }
         }
     }

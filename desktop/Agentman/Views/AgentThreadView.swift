@@ -13,6 +13,9 @@ struct AgentThreadView: View {
     var inPanel = false
     /// What "4 files changed" does in an editor: its changes fill the editor.
     var openChanges: (() -> Void)? = nil
+    /// In place of the conversation, the box kept: what the agent did, while
+    /// its changes are reviewed in the editor beside it.
+    var review: AnyView? = nil
     /// Composer state kept apart from AgentThreadView's body so typing never
     /// re-evaluates the conversation, panels, or header.
     @State private var composer = ThreadComposerState()
@@ -388,7 +391,9 @@ struct AgentThreadView: View {
                 .frame(maxWidth: .infinity)
             }
             ZStack {
-                if isEmpty {
+                if let review {
+                    review.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                } else if isEmpty {
                     EmptyThread(session: session)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         // Just started from the first run: its word first.
@@ -547,7 +552,7 @@ struct AgentThreadView: View {
 
             VStack(spacing: 0) {
                 // In an editor's panel: the card the board draws there.
-                if inPanel, session.state == .idle, session.question == nil, !work.changes.isEmpty {
+                if inPanel, review == nil, session.state == .idle, session.question == nil, !work.changes.isEmpty {
                     PanelReadyCard(work: work) {
                         if let openChanges { openChanges() } else { RightPanel.show(.diff) }
                     }
@@ -948,7 +953,7 @@ private struct ThreadComposerBar: View {
 /// from the store's AgentActivity instead.
 extension AgentThreadView: Equatable {
     nonisolated static func == (lhs: AgentThreadView, rhs: AgentThreadView) -> Bool {
-        lhs.inPanel == rhs.inPanel && lhs.session.identical(besidesActivityTo: rhs.session)
+        lhs.inPanel == rhs.inPanel && (lhs.review == nil) == (rhs.review == nil) && lhs.session.identical(besidesActivityTo: rhs.session)
     }
 }
 

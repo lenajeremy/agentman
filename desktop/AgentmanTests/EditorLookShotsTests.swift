@@ -16,10 +16,15 @@ extension SiteShotsTests {
             if !dark {
                 try shootEditorLook(open: false, dark: dark, to: shots.appendingPathComponent("editor-nofile-\(name).png"))
             }
+            try shootEditorLook(open: true, review: true, dark: dark, to: shots.appendingPathComponent("editor-review-\(name).png"))
+            if dark {
+                // A split keeps the theme (it used to turn every editor white).
+                try shootEditorLook(open: true, split: true, dark: dark, to: shots.appendingPathComponent("editor-split-\(name).png"))
+            }
         }
     }
 
-    private func shootEditorLook(open: Bool, dark: Bool, to url: URL) throws {
+    private func shootEditorLook(open: Bool, review: Bool = false, split: Bool = false, dark: Bool, to url: URL) throws {
         let world = try world(fresh: true)
         let root = world.folders["storefront"]!
         let editor = EditorRegistry.shared.store(for: root.path)
@@ -44,9 +49,20 @@ extension SiteShotsTests {
         try shoot(EditorWindow(folder: root.path, client: world.store.client), size: CGSize(width: 1440, height: 900), dark: dark,
                   // With no file open the empty page is over the code's; a
                   // picture would draw the code's page over it.
-                  store: world.store, wait: 5.0, titled: false, webPages: open, prepare: { _ in
+                  store: world.store, wait: 5.0, titled: false, webPages: open && !review, prepare: { _ in
                       editor.selection = open ? "src/checkout/CheckoutSheet.tsx" : nil
                       if let terminal = editor.terminals.first { terminal.view.feed(text: Self.testRun) }
+                      if split {
+                          editor.split()
+                          RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                          return
+                      }
+                      if review {
+                          editor.showTerminal = false
+                          editor.setLooked("src/checkout/ApplePayButton.tsx", true, diff: "")
+                          editor.review("src/checkout/CheckoutSheet.tsx")
+                          return
+                      }
                       // Lines picked, and asked about: the hint beside them,
                       // their chip in the agent's box.
                       if open, let document = editor.active {
@@ -74,5 +90,54 @@ final class LinesForAgentTests: XCTestCase {
         let message = ReplyQuotes.message(quotes: [ReplyQuote(text: "said"), ReplyQuote(text: "```ts\nx\n```", label: "a.ts:1", raw: true)],
                                           words: "Why?")
         XCTAssertEqual(message, "> said\n\n```ts\nx\n```\n\nWhy?")
+    }
+}
+
+@MainActor
+final class ReviewChangeTests: XCTestCase {
+    private let diff = """
+    diff --git a/a.ts b/a.ts
+    --- a/a.ts
+    +++ b/a.ts
+    @@ -1,3 +1,4 @@
+    +import { x } from "./x";
+     one
+     two
+     three
+    @@ -9,3 +10,3 @@ function f() {
+     nine
+    -ten
+    +TEN
+     eleven
+    """
+
+    func testAChangePerHunkWithItsLines() {
+        let changes = ReviewChange.make(diff)
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertEqual(changes[0].span, "1")
+        XCTAssertEqual(changes[1].span, "11")
+        XCTAssertEqual(changes[1].oldLines, ["nine", "ten", "eleven"])
+        XCTAssertEqual(changes[1].newLines, ["nine", "TEN", "eleven"])
+        // Folds: none before the first; lines 5–9 between; 3 after, in a file of 15.
+        let gaps = ReviewChange.gaps(changes, lines: 15)
+        XCTAssertEqual(gaps.before, [0, 5])
+        XCTAssertEqual(gaps.after, 3)
+    }
+
+    func testUndoPutsAChangeBack() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("review-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let lines = ["import { x } from \"./x\";", "one", "two", "three"] + (4...8).map { "line \($0)" } + ["nine", "TEN", "eleven", "twelve"]
+        let file = folder.appendingPathComponent("a.ts")
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: file)
+        let store = EditorRegistry.shared.store(for: folder.path)
+        let changes = ReviewChange.make(diff)
+        XCTAssertNil(store.undo(changes[1], in: "a.ts"))
+        let after = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(after.contains("\nten\n") && !after.contains("TEN"), after)
+        XCTAssertTrue(after.hasSuffix("twelve\n"), "The rest of the file as it was")
+        // Again: those lines aren't the change's any more.
+        XCTAssertNotNil(store.undo(changes[1], in: "a.ts"))
     }
 }

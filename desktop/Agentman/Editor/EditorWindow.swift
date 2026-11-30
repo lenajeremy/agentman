@@ -157,7 +157,7 @@ struct EditorWindow: View {
                         if !store.documents.isEmpty || store.changesSession != nil {
                             TabStrip(store: store)
                         }
-                        if let document = store.active, !store.showingChanges {
+                        if let document = store.active, !store.showingChanges, store.reviewPath == nil {
                             PathBar(store: store, document: document)
                             DiskBanner(document: document, close: { store.close(document) })
                         }
@@ -176,6 +176,10 @@ struct EditorWindow: View {
                             }
                             if let tab = store.workspaceTab, let id = store.changesSession {
                                 EditorChanges(session: agents.session(id), tab: tab)
+                            }
+                            // Reviewing what changed, in place of the code.
+                            if let path = store.reviewPath {
+                                ReviewDiff(store: store, path: path).id(path)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -353,17 +357,18 @@ struct EditorWindow: View {
                     .help("The branch checked out in \(store.name)")
             }
             Spacer(minLength: 8)
+            // The Mac's own symbols, all at one weight.
             EditorBarButton(help: "Search in the folder (⇧⌘F)") { store.showSearch() } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 12.5, weight: .medium))
+                Image(systemName: "magnifyingglass").font(.system(size: 13))
             }
             EditorBarButton(help: showFiles ? "Hide the files (⌘B)" : "Show the files (⌘B)", on: showFiles) { showFiles.toggle() } label: {
-                PanelIcon(part: .left)
+                Image(systemName: "sidebar.left").font(.system(size: 13))
             }
             EditorBarButton(help: "Terminal (⌃`)", on: store.showTerminal) { store.showTerminal.toggle() } label: {
-                PanelIcon(part: .bottom)
+                Image(systemName: "rectangle.bottomthird.inset.filled").font(.system(size: 13))
             }
             EditorBarButton(help: "The agent (⌘L)", on: store.showAgentPanel) { store.showAgentPanel.toggle() } label: {
-                PanelIcon(part: .right)
+                Image(systemName: "sidebar.right").font(.system(size: 13))
             }
         }
         .padding(.leading, 14)
@@ -689,10 +694,12 @@ private struct FileColumn: View {
     }
 }
 
-/// What changed in the folder, a row a file: its kind, its name, where it
-/// is, and git's letter for it.
+/// What changed in the folder, as a list to go through: who changed it,
+/// each file with a box to tick once looked at, and how many are.
 private struct ChangedFiles: View {
+    @Environment(AgentsStore.self) private var agents
     let store: EditorStore
+    @State private var counts: [String: (added: Int, removed: Int)] = [:]
 
     var body: some View {
         let paths = store.marks.keys.sorted()
@@ -703,16 +710,48 @@ private struct ChangedFiles: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
+            let who = EditorChanger.find(path: paths[0], root: store.root.path, sessions: agents.sessions,
+                                         briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
+            let looked = paths.filter { store.isLooked($0, diff: nil) }.count
             ScrollView {
-                VStack(spacing: 1) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(who ?? "The agents") changed \(paths.count == 1 ? "1 file" : "\(paths.count) files"). Tick each one once you've looked.")
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
                     ForEach(paths, id: \.self) { path in
-                        ChangedFileRow(store: store, path: path, mark: store.marks[path])
+                        ChangedFileRow(store: store, path: path, mark: store.marks[path], counts: counts[path])
                     }
+                    Text("\(looked) of \(paths.count) looked at")
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(Palette.faint)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 10)
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 10)
                 .padding(.horizontal, 6)
             }
+            .onAppear { store.loadLooked() }
+            .task(id: paths) { counts = await Self.counts(in: store, paths: paths) }
         }
+    }
+
+    /// Lines added and taken out of each file since the last commit; a new
+    /// file's lines, all added.
+    static func counts(in store: EditorStore, paths: [String]) async -> [String: (added: Int, removed: Int)] {
+        var counts: [String: (added: Int, removed: Int)] = [:]
+        for line in (await Git.run(["diff", "--numstat", "HEAD"], in: store.root) ?? "").split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 2)
+            guard parts.count == 3 else { continue }
+            counts[String(parts[2])] = (Int(parts[0]) ?? 0, Int(parts[1]) ?? 0)
+        }
+        for path in paths where counts[path] == nil && (store.marks[path] == .untracked || store.marks[path] == .added) {
+            let data = (try? Data(contentsOf: store.root.appendingPathComponent(path))) ?? Data()
+            counts[path] = (String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).count - 1, 0)
+        }
+        return counts
     }
 }
 
@@ -720,14 +759,19 @@ private struct ChangedFileRow: View {
     let store: EditorStore
     let path: String
     let mark: GitMark?
+    var counts: (added: Int, removed: Int)?
     @State private var hovering = false
 
     var body: some View {
         let name = (path as NSString).lastPathComponent
         let folder = (path as NSString).deletingLastPathComponent
-        Button { if mark != .deleted { store.open(path) } } label: {
-            HStack(spacing: 6) {
-                FileBadge(name: name)
+        Button { store.review(path) } label: {
+            HStack(spacing: 8) {
+                Button {
+                    Task { store.setLooked(path, !store.isLooked(path, diff: nil), diff: await store.diff(of: path)) }
+                } label: { LookedBox(on: store.isLooked(path, diff: nil)) }
+                .buttonStyle(.plain)
+                .help("Looked at")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name)
                         .font(Fonts.sans(13))
@@ -739,7 +783,10 @@ private struct ChangedFileRow: View {
                     }
                 }
                 Spacer(minLength: 4)
-                if let mark {
+                if let counts {
+                    Text("+\(counts.added)").font(Fonts.mono(11)).foregroundStyle(Palette.ok)
+                    if counts.removed > 0 { Text("−\(counts.removed)").font(Fonts.mono(11)).foregroundStyle(Palette.errorText) }
+                } else if let mark {
                     Text(mark.letter).font(Fonts.mono(10.5, .medium)).foregroundStyle(mark.tint)
                 }
             }
@@ -747,7 +794,7 @@ private struct ChangedFileRow: View {
             .padding(.vertical, 5)
             .background {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(store.active?.path == path ? EditorInk.row : hovering ? EditorInk.row.opacity(0.5) : .clear)
+                    .fill(store.reviewPath == path ? EditorInk.row : hovering ? EditorInk.row.opacity(0.5) : .clear)
             }
             .contentShape(Rectangle())
         }
@@ -858,7 +905,7 @@ private struct TabStrip: View {
             Spacer(minLength: 0)
             if store.active != nil {
                 EditorBarButton(help: "Split the editor (⌘\\)") { store.split() } label: {
-                    PanelIcon(part: .split)
+                    Image(systemName: "square.split.2x1").font(.system(size: 12.5))
                 }
                 .disabled(store.panes.count >= EditorStore.maxPanes)
                 .padding(.trailing, 6)
@@ -1015,7 +1062,7 @@ private struct PathBar: View {
                         .font(Fonts.sans(12))
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)
-                    Button("See changes") { store.showChanges(of: change.session.id) }
+                    Button("See changes") { store.review(document.path) }
                         .buttonStyle(.plain)
                         .font(Fonts.sans(12, .medium))
                         .foregroundStyle(Palette.needsYouText)
@@ -1495,7 +1542,9 @@ private struct StatusBar: View {
                 Text("\(store.marks.count) changed")
             }
             Spacer()
-            if let document = store.active {
+            if store.reviewPath != nil {
+                Text(store.reviewChangeCount == 1 ? "1 change" : "\(store.reviewChangeCount) changes")
+            } else if let document = store.active {
                 if document.kind == .text {
                     ProblemCount(store: store, problems: document.problems)
                     Text(verbatim: "Ln \(document.line), Col \(document.column)" + (document.selectedLines.map {

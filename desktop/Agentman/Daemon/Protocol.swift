@@ -78,6 +78,7 @@ enum RequestType: String, Codable, Sendable {
     case closeServer = "close_server"
     case stopServer = "stop_server"
     case toolsTitle = "tools_title"
+    case changeTitles = "change_titles"
     case managerSend = "manager_send"
     case managerHistory = "manager_history"
     case managerStop = "manager_stop"
@@ -224,6 +225,8 @@ struct DaemonEvent: Codable, Sendable {
     var page: Page?
     var sessionName: String?
     var preview: String?
+    /// A sentence per change in a file, answering change_titles.
+    var titles: [String]?
     var clientId: String?
     var status: SendStatus?
     var error: String?
