@@ -39,7 +39,8 @@ import { font, Palette, radius, size, space, scaled } from "../../lib/theme";
 import { useAttachments } from "../../lib/use-attachments";
 import { chooseImageSource } from "../../lib/image-source-sheet";
 import { addSpoken } from "../../lib/voice";
-import { useKeyboardShown, useTabBarSpace } from "../../components/home/TabBar";
+import { ScreenHeader } from "../../components/home/Rows";
+import { useKeyboardShown, useTabBarSpace } from "../../components/home/tabSpace";
 import { addPastedImagesListener, pasteTakesImages } from "../../modules/image-paste";
 import { StickerOnDots, edged, heading } from "../../components/Brand";
 
@@ -162,32 +163,22 @@ function AgentmanScreen() {
       style={[styles.page, { paddingTop: insets.top }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View style={styles.header}>
-        <BrandMark size={34} ring={color.paper} />
-        <View style={styles.headerBody}>
-          <Text style={styles.title}>Agentman</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {!reachable
-              ? deviceLabel ? `Waiting for ${deviceLabel}` : "Waiting for your Mac"
-              : manager.thinking
-                ? deviceLabel ? `${deviceLabel} · Thinking…` : "Thinking…"
-                : deviceLabel ?? "Manages your agents"}
-          </Text>
-        </View>
-        {manager.entries.length > 0 ? (
-          <MotionPressable onPress={confirmNewChat} style={styles.headerIcon} hitSlop={8}
-            accessibilityRole="button" accessibilityLabel="New chat">
-            <Feather name="edit" size={17} color={color.textSecondary} />
-          </MotionPressable>
-        ) : null}
-        {manager.schedules.length > 0 ? (
-          <MotionPressable onPress={() => setSchedulesOpen((open) => !open)} style={styles.headerButton}
-            accessibilityRole="button" accessibilityLabel={`${manager.schedules.length} scheduled`}>
-            <Feather name="clock" size={15} color={color.textSecondary} />
-            <Text style={styles.headerButtonText}>{manager.schedules.length}</Text>
-          </MotionPressable>
-        ) : null}
-      </View>
+      <ScreenHeader
+        title="Agentman"
+        subtitle={!reachable
+          ? deviceLabel ? `Waiting for ${deviceLabel}` : "Waiting for your Mac"
+          : manager.thinking
+            ? deviceLabel ? `${deviceLabel} · Thinking…` : "Thinking…"
+            : manager.schedules.length > 0
+              ? `Watches your agents for you · ${manager.schedules.length} scheduled`
+              : deviceLabel ? `Watches your agents on ${deviceLabel}` : "Watches your agents for you"}
+        actions={[
+          ...(manager.schedules.length > 0
+            ? [{ icon: "clock" as const, label: `${manager.schedules.length} scheduled`, onPress: () => setSchedulesOpen((open) => !open) }]
+            : []),
+          ...(manager.entries.length > 0 ? [{ icon: "edit" as const, label: "New chat", onPress: confirmNewChat }] : []),
+        ]}
+      />
 
       {schedulesOpen ? <Schedules onClose={() => setSchedulesOpen(false)} /> : null}
 
@@ -608,7 +599,7 @@ function Schedules({ onClose }: { onClose(): void }) {
 
 const makeSiteStyles = (c: Palette) =>
   StyleSheet.create({
-    page: { flex: 1, backgroundColor: c.paper },
+    page: { flex: 1, backgroundColor: c.page },
     header: {
       flexDirection: "row",
       alignItems: "center",
@@ -782,7 +773,7 @@ const makeSiteStyles = (c: Palette) =>
 
 const makeClassicStyles = (c: Palette) =>
   StyleSheet.create({
-    page: { flex: 1, backgroundColor: c.paper },
+    page: { flex: 1, backgroundColor: c.page },
     header: {
       flexDirection: "row",
       alignItems: "center",

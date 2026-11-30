@@ -10,7 +10,7 @@ import {
   CardList, Notice, Row, RowButton, ScreenHeader, SectionHeading,
   useFleetRows, useOpenAgent, type FleetRow,
 } from "../../components/home/Rows";
-import { useTabBarSpace } from "../../components/home/TabBar";
+import { useTabBarSpace } from "../../components/home/tabSpace";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";

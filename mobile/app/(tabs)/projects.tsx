@@ -8,7 +8,7 @@ import { AgentLine } from "../../components/home/AgentLine";
 import { AgentTile } from "../../components/home/AgentTile";
 import { ProjectTile } from "../../components/home/ProjectTile";
 import { CardList, Row, ScreenHeader, SectionHeading, useFleetRows, useOpenAgent } from "../../components/home/Rows";
-import { useTabBarSpace } from "../../components/home/TabBar";
+import { useTabBarSpace } from "../../components/home/tabSpace";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";

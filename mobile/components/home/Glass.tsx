@@ -1,4 +1,5 @@
 import Feather from "@expo/vector-icons/Feather";
+import { requireOptionalNativeModule } from "expo";
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import type { ComponentProps, ReactNode } from "react";
@@ -9,6 +10,26 @@ import { MotionPressable } from "../MotionPressable";
 
 /** Liquid Glass, where iOS 26 has it. */
 const liquid = Platform.OS === "ios" && isLiquidGlassAvailable();
+
+/** SwiftUI's own glass buttons, through Expo UI, where the app was built
+ *  with it (Expo Go may not have it): loaded only then. */
+const native = liquid && requireOptionalNativeModule("ExpoUI") != null;
+/* eslint-disable @typescript-eslint/no-require-imports */
+const SwiftUI: typeof import("@expo/ui/swift-ui") | null = native ? require("@expo/ui/swift-ui") : null;
+const Modifiers: typeof import("@expo/ui/swift-ui/modifiers") | null = native ? require("@expo/ui/swift-ui/modifiers") : null;
+/* eslint-enable @typescript-eslint/no-require-imports */
+
+/** The SF Symbol for each icon a glass button shows. */
+const SYMBOLS: Record<string, string> = {
+  search: "magnifyingglass",
+  settings: "gearshape",
+  "chevron-left": "chevron.left",
+  "more-horizontal": "ellipsis",
+  edit: "square.and.pencil",
+  x: "xmark",
+  filter: "line.3.horizontal.decrease",
+  clock: "clock",
+};
 
 /**
  * What floats over a screen — the tab bar, the round buttons in a header —
@@ -64,7 +85,29 @@ export function GlassButton({
   iconSize?: number;
   disabled?: boolean;
 }) {
-  const { color } = useTheme();
+  const { color, scheme } = useTheme();
+  const symbol = SYMBOLS[icon];
+  if (SwiftUI && Modifiers && symbol) {
+    // iOS's own: it squishes, shimmers and reads as glass the way the
+    // system's buttons do.
+    return (
+      <SwiftUI.Host matchContents colorScheme={scheme}>
+        <SwiftUI.Button
+          onPress={onPress}
+          label={label}
+          systemImage={symbol as never}
+          modifiers={[
+            Modifiers.labelStyle("iconOnly"),
+            Modifiers.buttonStyle("glass"),
+            Modifiers.buttonBorderShape("circle"),
+            Modifiers.controlSize(size >= 44 ? "large" : "regular"),
+            Modifiers.disabled(Boolean(disabled)),
+            Modifiers.accessibilityLabel(label),
+          ]}
+        />
+      </SwiftUI.Host>
+    );
+  }
   return (
     <MotionPressable
       onPress={onPress}
