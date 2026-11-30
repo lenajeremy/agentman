@@ -71,7 +71,27 @@ type Hub struct {
 	// maxPairings is configurable in tests. Each pairing occupies two map
 	// entries (typed code and scan token), but counts as one against this cap.
 	maxPairings int
+	// removed holds, for each account, the device tokens its daemon has
+	// removed: the relay refuses them and drops any still connected. Only
+	// the daemon says which, and it says the whole list each time it
+	// connects, so losing this to a restart loses nothing.
+	removed map[AccountID]removedTokens
 }
+
+// removedTokens is one account's removed device tokens.
+type removedTokens struct {
+	tokens  map[string]struct{}
+	updated time.Time
+}
+
+const (
+	// maxRemovedTokens bounds one account's list; a daemon sends its newest.
+	maxRemovedTokens = 1024
+	// maxRemovedAccounts bounds how many accounts' lists are held; the
+	// longest unchanged goes first, and its daemon sends it again when it
+	// next connects.
+	maxRemovedAccounts = 100_000
+)
 
 type pairing struct {
 	account AccountID
@@ -91,6 +111,7 @@ func NewHub() *Hub {
 		pairings:    map[string]pairing{},
 		lastSeen:    map[AccountID]time.Time{},
 		maxPairings: 10_000,
+		removed:     map[AccountID]removedTokens{},
 	}
 }
 
@@ -145,6 +166,85 @@ func (h *Hub) AddAppGreeting(account AccountID, deviceID string, conn Conn, gree
 		lastSeen = h.lastSeen[account]
 	}
 	greet(online, lastSeen)
+}
+
+// AddAppUnlessRemoved is AddAppGreeting for a device token the account's
+// daemon may have removed: checked under the same lock as the registering,
+// so a removal can't land between the two. It reports whether the device was
+// added.
+func (h *Hub) AddAppUnlessRemoved(account AccountID, deviceID, token string, conn Conn, greet func(online bool, lastSeen time.Time)) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.removedLocked(account, token) {
+		return false
+	}
+	if h.apps[account] == nil {
+		h.apps[account] = map[string]Conn{}
+	}
+	h.apps[account][deviceID] = conn
+	_, online := h.daemons[account]
+	lastSeen := time.Time{}
+	if !online {
+		lastSeen = h.lastSeen[account]
+	}
+	greet(online, lastSeen)
+	return true
+}
+
+// Removed reports whether an account's daemon has removed a device token.
+func (h *Hub) Removed(account AccountID, token string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.removedLocked(account, token)
+}
+
+func (h *Hub) removedLocked(account AccountID, token string) bool {
+	if token == "" {
+		return false
+	}
+	_, removed := h.removed[account].tokens[token]
+	return removed
+}
+
+// SetRemoved replaces an account's removed device tokens with the daemon's
+// list, and takes off the hub, for the caller to close, every connection of
+// a token in it.
+func (h *Hub) SetRemoved(account AccountID, tokens []string) (dropped []Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(tokens) > maxRemovedTokens {
+		tokens = tokens[len(tokens)-maxRemovedTokens:]
+	}
+	if len(tokens) == 0 {
+		delete(h.removed, account)
+		return nil
+	}
+	set := removedTokens{tokens: make(map[string]struct{}, len(tokens)), updated: time.Now()}
+	for _, token := range tokens {
+		if token != "" {
+			set.tokens[token] = struct{}{}
+		}
+	}
+	if _, known := h.removed[account]; !known && len(h.removed) >= maxRemovedAccounts {
+		oldest, at := AccountID(""), time.Time{}
+		for other, list := range h.removed {
+			if oldest == "" || list.updated.Before(at) {
+				oldest, at = other, list.updated
+			}
+		}
+		delete(h.removed, oldest)
+	}
+	h.removed[account] = set
+	for deviceID, conn := range h.apps[account] {
+		if _, removed := set.tokens[TokenOfConnection(deviceID)]; removed {
+			delete(h.apps[account], deviceID)
+			dropped = append(dropped, conn)
+		}
+	}
+	if len(h.apps[account]) == 0 {
+		delete(h.apps, account)
+	}
+	return dropped
 }
 
 // RemoveApp deregisters a device.

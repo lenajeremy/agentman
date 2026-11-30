@@ -705,6 +705,14 @@ const (
 	// subscriptions without disrupting another phone watching the same agent.
 	CtlAppDisconnected ControlType = "app_disconnected"
 	CtlError           ControlType = "error"
+	// CtlRemovedDevices is the daemon telling the relay which device tokens
+	// it has removed, the whole list, as Tokens: sent first thing on every
+	// connection and again whenever the list changes. The relay refuses
+	// those tokens and closes their connections.
+	CtlRemovedDevices ControlType = "removed_devices"
+	// CtlDeviceRemoved is the relay telling a device, as it closes it, that
+	// the computer it was paired with removed it.
+	CtlDeviceRemoved ControlType = "device_removed"
 )
 
 // Control is a frame the relay itself originates or consumes.
@@ -721,6 +729,8 @@ type Control struct {
 	LastSeenAt int64  `json:"lastSeenAt,omitempty"`
 	DeviceID   string `json:"deviceId,omitempty"`
 	Message    string `json:"message,omitempty"`
+	// Tokens are the removed device tokens, on CtlRemovedDevices.
+	Tokens []string `json:"tokens,omitempty"`
 }
 
 // NewEnvelope marshals a payload into an envelope addressed to peer.

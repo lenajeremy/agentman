@@ -120,6 +120,36 @@ func VerifyDevice(secret, token string) (AccountID, string, error) {
 	return claims.Account, pairing, nil
 }
 
+// VerifyDeviceTokenID is VerifyDevice that also names the token itself: "t"
+// and 16 hex digits, different for every pairing, even of one phone paired
+// twice. The pairing names a phone for showing it; the token is what a
+// daemon removes. The pairing can't be: it comes from the id the phone
+// paired with, which the phone chose, so a second phone could pair as the
+// first and share its pairing. Empty for a token minted without a nonce.
+func VerifyDeviceTokenID(secret, token string) (AccountID, string, string, error) {
+	claims, err := verifyDeviceClaims(secret, token)
+	if err != nil {
+		return "", "", "", err
+	}
+	account, pairing, _ := VerifyDevice(secret, token)
+	tokenID := ""
+	if claims.Nonce != "" {
+		sum := sha256.Sum256([]byte(string(claims.Account) + "\x00token\x00" + claims.Nonce))
+		tokenID = "t" + hex.EncodeToString(sum[:8])
+	}
+	return account, pairing, tokenID, nil
+}
+
+// TokenOfConnection is the token in a connection's name,
+// account-p<pairing>-t<token>-<moment>, or "" for a name without one.
+func TokenOfConnection(name string) string {
+	parts := strings.Split(name, "-")
+	if len(parts) >= 4 && len(parts[2]) == 17 && parts[2][0] == 't' {
+		return parts[2]
+	}
+	return ""
+}
+
 // installPrefix marks a device id an app install named itself with, kept
 // across its pairings (mobile/lib/install.ts).
 const installPrefix = "install-"

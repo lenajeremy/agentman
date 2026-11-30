@@ -608,9 +608,16 @@ func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
 // handleApp serves a phone connection.
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	token := bearer(r)
-	account, pairing, err := VerifyDevice(s.secret, token)
+	account, pairing, tokenID, err := VerifyDeviceTokenID(s.secret, token)
 	if err != nil {
 		http.Error(w, "invalid device token", http.StatusUnauthorized)
+		return
+	}
+	// Removed by its computer: refused before anything is held for it. The
+	// hub checks again as it registers the connection, for a removal that
+	// lands in between.
+	if s.hub.Removed(account, tokenID) {
+		http.Error(w, deviceRemovedMessage, http.StatusUnauthorized)
 		return
 	}
 	client := s.clientKey(r)
@@ -632,20 +639,29 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	// One connection's name: unique, as the hub keys sockets by it. The
 	// pairing in the middle is the same each time this phone connects, which
 	// is how the daemon tells one phone back again from another phone.
+	// The token follows the pairing, which older daemons read as all they
+	// need: account-p<pairing>-t<token>-<moment>.
 	deviceID := fmt.Sprintf("%s-%d", account, time.Now().UnixNano())
-	if pairing != "" {
+	if pairing != "" && tokenID != "" {
+		deviceID = fmt.Sprintf("%s-%s-%s-%d", account, pairing, tokenID, time.Now().UnixNano())
+	} else if pairing != "" {
 		deviceID = fmt.Sprintf("%s-%s-%d", account, pairing, time.Now().UnixNano())
 	}
 	// The hello is queued in the same step that registers the app, so a
 	// daemon connecting or leaving at that moment cannot have its status
 	// overtaken by a stale hello. See AddAppGreeting.
-	s.hub.AddAppGreeting(account, deviceID, conn, func(online bool, lastSeen time.Time) {
+	added := s.hub.AddAppUnlessRemoved(account, deviceID, tokenID, conn, func(online bool, lastSeen time.Time) {
 		hello := protocol.Control{Type: protocol.CtlHello, DaemonOnline: online}
 		if !online && !lastSeen.IsZero() {
 			hello.LastSeenAt = lastSeen.UnixMilli()
 		}
 		_ = sendControl(conn, hello)
 	})
+	if !added {
+		sendFinalControl(conn, "", protocol.Version, protocol.Control{Type: protocol.CtlDeviceRemoved, Message: deviceRemovedMessage})
+		_ = ws.Close(websocket.StatusPolicyViolation, "device removed")
+		return
+	}
 	defer func() {
 		s.hub.RemoveApp(account, deviceID)
 		s.notifyDaemon(account, protocol.Control{
@@ -761,6 +777,22 @@ func (s *Server) handleControl(conn Conn, account AccountID, from protocol.Peer,
 		return
 	}
 
+	if control.Type == protocol.CtlRemovedDevices {
+		// Only the daemon decides which devices are its own.
+		if from != protocol.PeerDaemon {
+			return
+		}
+		// Each is told and closed on its own: a stuck phone's write must not
+		// hold up the daemon's frames behind it.
+		for _, dropped := range s.hub.SetRemoved(account, control.Tokens) {
+			go func(conn Conn) {
+				sendFinalControl(conn, "", protocol.Version, protocol.Control{Type: protocol.CtlDeviceRemoved, Message: deviceRemovedMessage})
+				_ = conn.Close()
+			}(dropped)
+		}
+		return
+	}
+
 	if control.Type == protocol.CtlPairRequest {
 		// Only a daemon may mint a pairing code. Otherwise anyone holding a
 		// device token could issue new ones and widen their own access.
@@ -793,6 +825,9 @@ func (s *Server) handleControl(conn Conn, account AccountID, from protocol.Peer,
 		})
 	}
 }
+
+// deviceRemovedMessage is what a removed device is told.
+const deviceRemovedMessage = "this device was removed from the computer it was paired with — pair it again to use it"
 
 func (s *Server) notifyApps(account AccountID, control protocol.Control) {
 	envelope, err := protocol.NewEnvelope(newFrameID(), protocol.PeerApp, control)
