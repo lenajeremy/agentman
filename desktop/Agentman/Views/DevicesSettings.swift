@@ -112,6 +112,25 @@ enum DeviceLabel {
     private static func date(_ millis: Int64) -> Date { Date(timeIntervalSince1970: Double(millis) / 1000) }
 }
 
+/// Whether what a device and this Mac say to each other is sealed from the
+/// relay: a phone with an app from before sealing isn't, until it updates.
+private struct EncryptionLabel: View {
+    let encrypted: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: encrypted ? "lock.fill" : "lock.open")
+                .font(.system(size: 9.5, weight: .semibold))
+            Text(encrypted ? "End-to-end encrypted" : "Not encrypted · update Agentman on it")
+                .font(TextStyle.caption)
+        }
+        .foregroundStyle(encrypted ? Palette.muted : Palette.needsYouText)
+        .help(encrypted
+            ? "What it and this Mac say to each other, the relay between them can't read."
+            : "Its app is from before encryption, so the relay can read what it and this Mac say. It's encrypted once it updates.")
+    }
+}
+
 private struct DeviceRow: View {
     @Environment(AgentsStore.self) private var store
     let device: Device
@@ -150,6 +169,7 @@ private struct DeviceRow: View {
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                     }
+                    EncryptionLabel(encrypted: device.encrypted == true)
                     if let problem {
                         Text(problem)
                             .font(TextStyle.caption)

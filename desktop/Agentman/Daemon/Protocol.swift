@@ -512,6 +512,9 @@ struct Device: Codable, Sendable, Equatable, Identifiable {
     var firstSeen: Int64
     var lastSeen: Int64
     var connected: Bool?
+    /// It has opened a sealed session with this Mac: what they say to each
+    /// other, the relay can't read. Absent until it does.
+    var encrypted: Bool?
 }
 
 struct Usage: Codable, Sendable, Equatable {

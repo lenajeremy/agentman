@@ -13,7 +13,7 @@ final class DevicesTests: XCTestCase {
 
     static let devices = """
     {"type":"devices","devices":[
-     {"id":"a","name":"Jeremiah's iPhone","model":"iPhone 17 Pro","platform":"ios","os":"26.1","firstSeen":1760227200000,"lastSeen":\(now),"connected":true},
+     {"id":"a","name":"Jeremiah's iPhone","model":"iPhone 17 Pro","platform":"ios","os":"26.1","firstSeen":1760227200000,"lastSeen":\(now),"connected":true,"encrypted":true},
      {"id":"b","name":"iPad Air","model":"iPad Air","platform":"ios","firstSeen":1761091200000,"lastSeen":\(now - 3 * 3_600_000)},
      {"id":"c","firstSeen":1759622400000,"lastSeen":\(now - 2 * 86_400_000)}
     ]}
