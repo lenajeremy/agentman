@@ -18,7 +18,7 @@ import (
 // ("Run the tests") into what happened ("Ran the tests").
 func DescribeTool(name, summary, own string) string {
 	if own = oneLine(own); own != "" {
-		return clipWords(pastTense(own), 90)
+		return clipWords(pastClauses(own), 90)
 	}
 	summary = strings.TrimSpace(summary)
 	first := oneLine(headLine(summary))
@@ -270,6 +270,52 @@ func describeCommand(command string) string {
 // pastTense turns an instruction into what was done: "Run the tests" →
 // "Ran the tests". Only the first word changes, and only when it reads as a
 // verb.
+// pastClauses puts the first word in the past, and the first word of each
+// clause joined on with "and" or "then" when it is a verb this knows: "Install
+// pdf-lib and run the tests" is "Installed pdf-lib and ran the tests", while
+// "Read a.go and b.go" leaves b.go alone.
+func pastClauses(text string) string {
+	text = pastTense(text)
+	for _, joint := range []string{" and ", ", then ", " then ", ", "} {
+		var out strings.Builder
+		rest := text
+		for {
+			before, after, found := strings.Cut(rest, joint)
+			out.WriteString(before)
+			if !found {
+				break
+			}
+			out.WriteString(joint)
+			word, _, _ := strings.Cut(after, " ")
+			if knownVerb(strings.ToLower(word)) {
+				after = pastTense(after)
+			}
+			rest = after
+		}
+		text = out.String()
+	}
+	return text
+}
+
+// knownVerb is a word that starts an instruction to an agent's tool, safe
+// to put in the past wherever it starts a clause.
+func knownVerb(word string) bool {
+	if _, ok := irregular[word]; ok {
+		return word != "read" && word != "set" && word != "put" && word != "cut"
+	}
+	return clauseVerbs[word]
+}
+
+var clauseVerbs = map[string]bool{
+	"add": true, "apply": true, "build": true, "check": true, "clean": true, "commit": true,
+	"compile": true, "copy": true, "create": true, "delete": true, "download": true, "fetch": true,
+	"fix": true, "format": true, "generate": true, "install": true, "lint": true, "list": true,
+	"load": true, "merge": true, "move": true, "open": true, "print": true, "pull": true,
+	"push": true, "remove": true, "rename": true, "restart": true, "save": true, "search": true,
+	"start": true, "stop": true, "test": true, "update": true, "upgrade": true, "verify": true,
+	"wait": true, "watch": true,
+}
+
 func pastTense(text string) string {
 	word, rest, _ := strings.Cut(text, " ")
 	lower := strings.ToLower(word)
