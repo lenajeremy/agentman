@@ -73,7 +73,7 @@ func (s *Sharer) startLocked(port int) *share {
 	var once sync.Once
 	client := &tunnel.Client{
 		RelayURL: s.relayURL,
-		Token:    s.token,
+		Token:    s.token, // read under s.mu, held by startLocked's caller
 		Port:     port,
 		OnReady: func(hello tunnel.Hello) {
 			// Reconnects keep the same link, so only the first matters.
@@ -105,6 +105,20 @@ func (s *Sharer) Close(port int) {
 	delete(s.shares, port)
 	s.mu.Unlock()
 	if current != nil {
+		current.cancel()
+	}
+}
+
+// SetToken shares as another account from now on: after the Mac takes a
+// new relay identity. Every link shared as the old one ends; each is shared
+// again, with a new link, when next asked for.
+func (s *Sharer) SetToken(token string) {
+	s.mu.Lock()
+	s.token = token
+	shares := s.shares
+	s.shares = map[int]*share{}
+	s.mu.Unlock()
+	for _, current := range shares {
 		current.cancel()
 	}
 }

@@ -1,4 +1,5 @@
 import { useFonts } from "expo-font";
+import { AppLockProvider } from "../components/AppLock";
 import * as Notifications from "expo-notifications";
 import { Stack, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -148,6 +149,7 @@ function ThemedApp({ fontsLoaded }: { fontsLoaded: boolean }) {
     // swipe on the status board silently does nothing on Android.
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: color.paper }}>
       <SafeAreaProvider>
+        <AppLockProvider>
         <FleetProvider>
           <UpdatesProvider>
             <NotificationNavigation />
@@ -166,6 +168,7 @@ function ThemedApp({ fontsLoaded }: { fontsLoaded: boolean }) {
             </Stack>
           </UpdatesProvider>
           </FleetProvider>
+        </AppLockProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

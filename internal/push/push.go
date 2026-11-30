@@ -68,6 +68,11 @@ type Token struct {
 	// asked for them.
 	MuteAgentman bool `json:"muteAgentman,omitempty"`
 	Agents       bool `json:"agents,omitempty"`
+	// Owner is the device token of the phone that registered this one, as
+	// the relay names it ("t" and 16 hex digits), so removing that phone
+	// stops its notifications too. Empty for one registered before owners
+	// were kept.
+	Owner string `json:"owner,omitempty"`
 }
 
 // Kind is what an alert is about, which is what a phone chooses by.
@@ -81,6 +86,9 @@ const (
 	// KindAgentman: Agentman has something to say, such as a reply, a brief
 	// or word from an agent.
 	KindAgentman Kind = "agentman"
+	// KindSecurity: something about who can reach this Mac, such as a
+	// device that has just paired. Every phone takes it, whatever it chose.
+	KindSecurity Kind = "security"
 )
 
 // Prefs is one phone's choice of alerts.
@@ -135,6 +143,7 @@ func (k Kind) sound() string {
 type device struct {
 	lastSeen int64
 	prefs    Prefs
+	owner    string
 }
 
 // Store holds registered device tokens, persisted beside the daemon's config.
@@ -164,7 +173,7 @@ func NewStore(dir string) *Store {
 	for _, token := range stored {
 		if ValidToken(token.Value) && token.LastSeen > cutoff {
 			s.tokens[token.Value] = device{
-				lastSeen: token.LastSeen,
+				lastSeen: token.LastSeen, owner: token.Owner,
 				prefs: Prefs{
 					SourceID: token.SourceID, Finished: !token.MuteFinished, NeedsYou: !token.MuteNeedsYou,
 					Agentman: !token.MuteAgentman, Agents: token.Agents,
@@ -196,14 +205,24 @@ func ValidToken(value string) bool {
 // seen for the first time the defaults: that is an app from before the
 // choice existed. Returns whether the device is new.
 func (s *Store) Register(value string, prefs *Prefs) (bool, error) {
+	return s.RegisterFor(value, prefs, "")
+}
+
+// RegisterFor is Register for the phone whose device token is owner, kept so
+// removing that phone stops its notifications. An empty owner keeps the one
+// already recorded.
+func (s *Store) RegisterFor(value string, prefs *Prefs, owner string) (bool, error) {
 	if !ValidToken(value) {
 		return false, fmt.Errorf("push: not an Expo push token")
 	}
 	s.mu.Lock()
 	previous, existed := s.tokens[value]
-	next := device{lastSeen: time.Now().UnixMilli(), prefs: DefaultPrefs}
+	next := device{lastSeen: time.Now().UnixMilli(), prefs: DefaultPrefs, owner: owner}
 	if existed {
 		next.prefs = previous.prefs
+		if owner == "" {
+			next.owner = previous.owner
+		}
 	}
 	if prefs != nil {
 		next.prefs = *prefs
@@ -217,6 +236,39 @@ func (s *Store) Register(value string, prefs *Prefs) (bool, error) {
 		return !existed, err
 	}
 	return !existed, nil
+}
+
+// ForgetOwners drops the push registrations of removed phones: those whose
+// owner is one of owners, and those registered before owners were kept,
+// which can't be told apart from a removed phone's. A phone still paired
+// registers again the next time it connects, owned this time.
+func (s *Store) ForgetOwners(owners []string) int {
+	gone := map[string]bool{}
+	for _, owner := range owners {
+		gone[owner] = true
+	}
+	s.mu.Lock()
+	dropped := 0
+	for token, device := range s.tokens {
+		if device.owner == "" || gone[device.owner] {
+			delete(s.tokens, token)
+			dropped++
+		}
+	}
+	s.mu.Unlock()
+	if dropped > 0 {
+		_ = s.save()
+	}
+	return dropped
+}
+
+// Clear drops every registration: after the Mac's pairings are all reset,
+// no phone should hear from it until it pairs again.
+func (s *Store) Clear() {
+	s.mu.Lock()
+	s.tokens = map[string]device{}
+	s.mu.Unlock()
+	_ = s.save()
 }
 
 // Forget drops a token Expo has told us is dead.
@@ -283,6 +335,7 @@ func (s *Store) save() error {
 			MuteNeedsYou: !device.prefs.NeedsYou,
 			MuteAgentman: !device.prefs.Agentman,
 			Agents:       device.prefs.Agents,
+			Owner:        device.owner,
 		})
 	}
 	s.mu.Unlock()

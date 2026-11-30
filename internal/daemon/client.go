@@ -62,6 +62,13 @@ type Client struct {
 	// may well be open still, and come back under the same name once this
 	// daemon reconnects. Without it, OnDeviceDisconnected is called instead.
 	OnDeviceUnreachable func(deviceID string)
+	// RemovedTokens is the device tokens the user has removed, sent to the
+	// relay first thing on each connection, before any event, so a removed
+	// device that connected while this daemon was away hears nothing.
+	RemovedTokens func() []string
+	// Refused says whether a device's connection carries a removed token:
+	// its requests are answered with an error and go no further.
+	Refused func(deviceID string) bool
 }
 
 // NewClient creates a relay client. The URL may use http(s) or ws(s).
@@ -69,10 +76,48 @@ func NewClient(relayURL, daemonToken string) *Client {
 	return &Client{url: normalizeWS(relayURL), token: daemonToken}
 }
 
+// Drain waits, up to timeout, for what has been sent to leave for the
+// relay: before the connection is closed on purpose, so a last word isn't
+// lost with it.
+func (c *Client) Drain(timeout time.Duration) {
+	c.mu.Lock()
+	conn := c.ws
+	c.mu.Unlock()
+	if conn == nil {
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		conn.queueMu.Lock()
+		left := conn.queuedBytes
+		conn.queueMu.Unlock()
+		if left == 0 {
+			// Taken off the queue is not yet written: a moment more for it.
+			time.Sleep(50 * time.Millisecond)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// SetToken connects as another account from now on: the live connection
+// closes, and Run reconnects with the new token.
+func (c *Client) SetToken(token string) {
+	c.mu.Lock()
+	c.token = token
+	conn := c.ws
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
 // Account returns the account this daemon's token maps to, which is what the
 // relay derives independently. Useful for showing the user which account their
 // devices will pair against.
 func (c *Client) Account() relay.AccountID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return relay.DeriveAccount(c.token)
 }
 
@@ -102,6 +147,32 @@ func (c *Client) Send(event protocol.Event) error {
 		return fmt.Errorf("daemon: event exceeds websocket frame limit")
 	}
 
+	return conn.Send(frame)
+}
+
+// SendRemoved tells the relay the removed device tokens, the whole list, so
+// it refuses them and drops any connected. Not connected, the list goes with
+// the next connection.
+func (c *Client) SendRemoved(tokens []string) error {
+	c.mu.Lock()
+	conn := c.ws
+	c.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	return sendRemovedOn(conn, tokens)
+}
+
+func sendRemovedOn(conn *daemonRelayConn, tokens []string) error {
+	envelope, err := protocol.NewEnvelope(newID(), protocol.PeerRelay,
+		protocol.Control{Type: protocol.CtlRemovedDevices, Tokens: tokens})
+	if err != nil {
+		return err
+	}
+	frame, err := json.Marshal(envelope)
+	if err != nil {
+		return err
+	}
 	return conn.Send(frame)
 }
 
@@ -212,16 +283,26 @@ func (c *Client) connectOnce(
 	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
+	c.mu.Lock()
+	token := c.token
+	c.mu.Unlock()
 	ws, _, err := websocket.Dial(dialCtx, c.url+"/ws/daemon", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + c.token}},
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
 	})
 	if err != nil {
 		return err
 	}
 	ws.SetReadLimit(maxFrame)
-	conn := newDaemonRelayConn(ws)
 
+	// Reset all pairings may have given this Mac a new identity while it
+	// dialed: a connection as the old one would let the old devices back.
 	c.mu.Lock()
+	if c.token != token {
+		c.mu.Unlock()
+		_ = ws.Close(websocket.StatusNormalClosure, "identity changed")
+		return errors.New("daemon: relay identity changed while connecting")
+	}
+	conn := newDaemonRelayConn(ws)
 	c.ws = conn
 	c.mu.Unlock()
 	connectionCtx, stopConnection := context.WithCancel(ctx)
@@ -247,6 +328,13 @@ func (c *Client) connectOnce(
 		c.mu.Unlock()
 		_ = conn.Close()
 	}()
+
+	// The removed devices first: the relay drops them before the session
+	// list below reaches every device on the account. An empty list is sent
+	// too, so a relay that remembered an older one forgets it.
+	if c.RemovedTokens != nil {
+		_ = sendRemovedOn(conn, c.RemovedTokens())
+	}
 
 	if c.OnStatus != nil {
 		c.OnStatus(true, c.url)
@@ -281,6 +369,12 @@ func (c *Client) connectOnce(
 			continue
 		}
 		if envelope.From == "" {
+			continue
+		}
+		// A removed device: the relay drops it on hearing the list, and this
+		// is for anything that got through before.
+		if c.Refused != nil && c.Refused(envelope.From) {
+			c.sendReplyOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtError, Error: "this device was removed from this Mac"})
 			continue
 		}
 		devices[envelope.From] = struct{}{}

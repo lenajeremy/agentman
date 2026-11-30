@@ -318,6 +318,46 @@ func (d *Daemon) alert(alert push.Alert) {
 	}()
 }
 
+// ForgetPushOf stops the notifications of removed phones: those their
+// tokens registered, and any registered before owners were kept.
+func (d *Daemon) ForgetPushOf(tokens []string) {
+	d.mu.Lock()
+	sender := d.push
+	d.mu.Unlock()
+	if sender != nil && sender.Store != nil {
+		sender.Store.ForgetOwners(tokens)
+	}
+}
+
+// ForgetAllPush stops every phone's notifications: after the pairings are
+// all reset.
+func (d *Daemon) ForgetAllPush() {
+	d.mu.Lock()
+	sender := d.push
+	d.mu.Unlock()
+	if sender != nil && sender.Store != nil {
+		sender.Store.Clear()
+	}
+}
+
+// AlertDevicePaired tells the user's phones that a device has just paired
+// with this Mac, so one paired by someone else doesn't go unnoticed. Every
+// phone hears it, whatever alerts it chose.
+func (d *Daemon) AlertDevicePaired(device protocol.Device) {
+	who := strings.TrimSpace(device.Name)
+	if who == "" {
+		who = strings.TrimSpace(device.Model)
+	}
+	if who == "" {
+		who = "A device"
+	}
+	d.alert(push.Alert{
+		Kind:  push.KindSecurity,
+		Title: "New device paired with this Mac",
+		Body:  who + " can now reach your agents. Not yours? Remove it in Agentman for Mac › Settings › Devices.",
+	})
+}
+
 // Notification rules for a finished turn.
 //
 // "Your agent is done" is worth interrupting someone for exactly when they
@@ -1246,7 +1286,7 @@ func (d *Daemon) HandleFrom(
 				prefs.Agents = *notify.Agents
 			}
 		}
-		if _, err := sender.Store.Register(req.PushToken, prefs); err != nil {
+		if _, err := sender.Store.RegisterFor(req.PushToken, prefs, tokenOf(subscriberID)); err != nil {
 			return protocol.Event{Type: protocol.EvtError, Error: err.Error()}
 		}
 		return protocol.Event{}

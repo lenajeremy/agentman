@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStyles, useTheme } from "../lib/appearance";
 import { font, Palette, radius, size, space } from "../lib/theme";
 import { SyntaxCode } from "./SyntaxCode";
+import { useAppLock } from "./AppLock";
 
 /**
  * A code block from a reply, full screen.
@@ -29,6 +30,7 @@ export function CodeViewer({
   /** The fence's language, when it named one. */
   language: string;
 }) {
+  const { hidden } = useAppLock();
   const insets = useSafeAreaInsets();
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
@@ -39,7 +41,7 @@ export function CodeViewer({
 
   return (
     <Modal
-      visible={visible}
+      visible={visible && !hidden}
       onRequestClose={onClose}
       animationType="slide"
       presentationStyle="fullScreen"

@@ -63,7 +63,13 @@
         }
       ],
       "expo-asset",
-      "expo-image"
+      "expo-image",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Agentman to use Face ID to lock the app, so only you can reach your agents from this phone."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

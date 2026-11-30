@@ -26,6 +26,9 @@ final class AgentsStore {
     var devices: [Device]?
     /// Set to open the Devices page straight into connecting one.
     var pairingRequested = false
+    /// A Settings page to open, from a link the main window didn't get
+    /// itself, such as a notification's: the main window opens it.
+    var settingsRequested: String?
     private(set) var messages: [String: [Message]] = [:]
     private(set) var hasMore: [String: Bool] = [:]
     private(set) var loadingOlder: Set<String> = []
@@ -455,6 +458,8 @@ final class AgentsStore {
     func open(_ url: URL) {
         guard url.scheme == "agentman" else { return }
         switch url.host() {
+        case "settings":
+            settingsRequested = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         case "agent":
             let id = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             if let id = id.removingPercentEncoding, !id.isEmpty {
@@ -1087,6 +1092,8 @@ final class AgentsStore {
             keepEndedPage(before: before)
         case "devices":
             devices = event.devices ?? []
+        case "device_paired":
+            if let device = event.device { notifier.devicePaired(DeviceLabel.name(device)) }
         case "messages":
             if let id = event.sessionId, let new = event.messages {
                 merge(new, into: id)

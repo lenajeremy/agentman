@@ -33,7 +33,7 @@ func TestDeviceRequests(t *testing.T) {
 	relayed(context.Background(), "ipad", protocol.Request{Type: protocol.ReqListSessions,
 		Device: &protocol.DeviceInfo{Model: "iPad", Platform: "ios"}})
 
-	local := deviceRequests(next, nil, devices, DefaultRelay)
+	local := deviceRequests(next, nil, devices, DefaultRelay, nil)
 	listed := local(context.Background(), "local:1", protocol.Request{Type: protocol.ReqDevices})
 	if listed.Type != protocol.EvtDevices || len(listed.Devices) != 2 {
 		t.Fatalf("devices = %+v", listed)
@@ -85,7 +85,7 @@ func TestConnectingADeviceEndToEnd(t *testing.T) {
 		t.Fatal("the daemon never reached the relay")
 	}
 
-	asked := deviceRequests(next, client, devices, ts.URL)(ctx, "local:1", protocol.Request{Type: protocol.ReqPairCode})
+	asked := deviceRequests(next, client, devices, ts.URL, nil)(ctx, "local:1", protocol.Request{Type: protocol.ReqPairCode})
 	if asked.Type != protocol.EvtPairCode || asked.PairCode == nil || len(asked.PairCode.Code) != 10 {
 		t.Fatalf("code = %+v", asked)
 	}
@@ -153,7 +153,7 @@ func TestConnectingADeviceEndToEnd(t *testing.T) {
 	}, "the same phone back, still one device")
 	back.CloseNow()
 
-	second := deviceRequests(next, client, devices, ts.URL)(ctx, "local:1", protocol.Request{Type: protocol.ReqPairCode})
+	second := deviceRequests(next, client, devices, ts.URL, nil)(ctx, "local:1", protocol.Request{Type: protocol.ReqPairCode})
 	body, _ = json.Marshal(map[string]string{"code": second.PairCode.Code, "deviceId": "phone"})
 	resp, err = http.Post(ts.URL+"/pair", "application/json", strings.NewReader(string(body)))
 	if err != nil {
@@ -215,7 +215,7 @@ func TestAPhoneStaysOneDeviceWhileTheDaemonReconnects(t *testing.T) {
 	}
 	client, stop, done := run()
 
-	code := deviceRequests(next, client, devices, ts.URL)(ctx, "local:1", protocol.Request{Type: protocol.ReqPairCode})
+	code := deviceRequests(next, client, devices, ts.URL, nil)(ctx, "local:1", protocol.Request{Type: protocol.ReqPairCode})
 	if code.PairCode == nil {
 		t.Fatalf("code = %+v", code)
 	}

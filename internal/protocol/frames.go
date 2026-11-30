@@ -283,6 +283,8 @@ type Request struct {
 	// devices: on the session list it asks for as it connects, and on
 	// ReqRegisterPush. Absent from apps that predate it.
 	Device *DeviceInfo `json:"device,omitempty"`
+	// DeviceID names the device on ReqRemoveDevice, as EvtDevices lists it.
+	DeviceID string `json:"deviceId,omitempty"`
 	// Alerts is the choice on ReqSetAgentAlerts.
 	Alerts *bool `json:"alerts,omitempty"`
 	// Port names the server on ReqOpenServer and ReqCloseServer.
@@ -425,7 +427,9 @@ type Event struct {
 	Limits    *Limits          `json:"limits,omitempty"`
 	PairCode  *PairCode        `json:"pairCode,omitempty"`
 	Devices   []Device         `json:"devices,omitempty"`
-	Search    *SearchResults   `json:"search,omitempty"`
+	// Device is the device that has just paired, on EvtDevicePaired.
+	Device *Device        `json:"device,omitempty"`
+	Search *SearchResults `json:"search,omitempty"`
 	// Closed says, on EvtSessionEnded, that a terminal Agentman opened was
 	// closed; otherwise the session only came off the list.
 	Closed bool `json:"closed,omitempty"`
@@ -705,6 +709,14 @@ const (
 	// subscriptions without disrupting another phone watching the same agent.
 	CtlAppDisconnected ControlType = "app_disconnected"
 	CtlError           ControlType = "error"
+	// CtlRemovedDevices is the daemon telling the relay which device tokens
+	// it has removed, the whole list, as Tokens: sent first thing on every
+	// connection and again whenever the list changes. The relay refuses
+	// those tokens and closes their connections.
+	CtlRemovedDevices ControlType = "removed_devices"
+	// CtlDeviceRemoved is the relay telling a device, as it closes it, that
+	// the computer it was paired with removed it.
+	CtlDeviceRemoved ControlType = "device_removed"
 )
 
 // Control is a frame the relay itself originates or consumes.
@@ -721,6 +733,8 @@ type Control struct {
 	LastSeenAt int64  `json:"lastSeenAt,omitempty"`
 	DeviceID   string `json:"deviceId,omitempty"`
 	Message    string `json:"message,omitempty"`
+	// Tokens are the removed device tokens, on CtlRemovedDevices.
+	Tokens []string `json:"tokens,omitempty"`
 }
 
 // NewEnvelope marshals a payload into an envelope addressed to peer.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/lenajeremy/agentman/internal/daemon"
 	"github.com/lenajeremy/agentman/internal/protocol"
@@ -13,7 +14,23 @@ type handler = func(context.Context, string, protocol.Request) protocol.Event
 // deviceRequests answers Agentman for Mac about devices: a code for
 // connecting a new one, and the list. Only the Mac's own socket reaches it,
 // so a device can't let another in or see the rest.
-func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices, relayURL string) handler {
+// deviceHooks are what removing devices and resetting pairings reach past
+// the devices themselves.
+type deviceHooks struct {
+	// forgetPush stops removed phones' notifications; forgetAllPush every
+	// phone's.
+	forgetPush    func([]string)
+	forgetAllPush func()
+	// newIdentity gives the Mac a new relay identity and returns it.
+	newIdentity func() (string, error)
+	// switchTo are told the new identity, each a user of the relay.
+	switchTo []func(string)
+}
+
+func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices, relayURL string, hooks *deviceHooks) handler {
+	if hooks == nil {
+		hooks = &deviceHooks{}
+	}
 	return func(ctx context.Context, from string, req protocol.Request) protocol.Event {
 		switch req.Type {
 		case protocol.ReqPairCode:
@@ -32,6 +49,10 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 			}}
 		case protocol.ReqDevices:
 			return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
+		case protocol.ReqRemoveDevice:
+			return removeDevice(req.DeviceID, client, devices, hooks.forgetPush)
+		case protocol.ReqResetPairings:
+			return resetPairings(client, devices, hooks)
 		}
 		return next(ctx, from, req)
 	}
@@ -46,4 +67,55 @@ func namingDevices(next handler, devices *daemon.Devices) handler {
 		}
 		return next(ctx, from, req)
 	}
+}
+
+// removeDevice cuts a device off: its tokens removed here, the relay told
+// to refuse them and drop it if connected, and its notifications stopped.
+func removeDevice(id string, client *daemon.Client, devices *daemon.Devices, forgetPush func([]string)) protocol.Event {
+	tokens, all, err := devices.Remove(id)
+	if errors.Is(err, daemon.ErrUnknownDevice) || errors.Is(err, daemon.ErrNoTokens) {
+		return protocol.Event{Type: protocol.EvtError, Error: err.Error() + "."}
+	}
+	if err != nil {
+		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't remove it: " + err.Error() + "."}
+	}
+	if forgetPush != nil {
+		forgetPush(tokens)
+	}
+	if client != nil {
+		// Not connected: the list goes with the next connection, before
+		// anything else.
+		_ = client.SendRemoved(all)
+	}
+	return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
+}
+
+// resetPairings gives the Mac a new identity on the relay, which is a new
+// account: every device paired with the old one has nothing left to reach,
+// including any this Mac never saw again and so can't remove one by one.
+// The devices the relay can reach are told first, so they say they were
+// removed rather than offline.
+func resetPairings(client *daemon.Client, devices *daemon.Devices, hooks *deviceHooks) protocol.Event {
+	if hooks.newIdentity == nil {
+		return protocol.Event{Type: protocol.EvtError, Error: "Resetting pairings needs am serve to be this Mac's own."}
+	}
+	if client != nil {
+		_ = client.SendRemoved(devices.AllTokens())
+		client.Drain(2 * time.Second)
+	}
+	token, err := hooks.newIdentity()
+	if err != nil {
+		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't make a new identity: " + err.Error() + "."}
+	}
+	devices.ForgetAll()
+	if hooks.forgetAllPush != nil {
+		hooks.forgetAllPush()
+	}
+	for _, switchTo := range hooks.switchTo {
+		switchTo(token)
+	}
+	if client != nil {
+		client.SetToken(token)
+	}
+	return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
 }

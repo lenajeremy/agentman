@@ -128,6 +128,8 @@ export type ConnectionState =
   | "online"
   | "offline"
   | "incompatible"
+  /** The computer removed this phone; only pairing again brings it back. */
+  | "removed"
   | "unpaired";
 
 export interface ClientHandlers {
@@ -155,6 +157,8 @@ export class Client {
    * on screen instead of being overwritten by the close that follows it.
    */
   private incompatible = false;
+  /** The computer removed this phone: retrying would meet the same refusal. */
+  private removed = false;
   /** Re-sent after every reconnect, like subscriptions. */
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -179,7 +183,7 @@ export class Client {
   }
 
   connect(): void {
-	if (this.closed || this.incompatible) return;
+	if (this.closed || this.incompatible || this.removed) return;
 	if (
 	  this.ws?.readyState === WebSocket.CONNECTING ||
 	  this.ws?.readyState === WebSocket.OPEN
@@ -247,6 +251,10 @@ export class Client {
 		  this.incompatible = true;
 		  this.handlers.onConnectionChange("incompatible", false);
 		}
+		if (control.type === "device_removed") {
+		  this.removed = true;
+		  this.handlers.onConnectionChange("removed", false);
+		}
 		if (envelope.replyTo && control.type === "error") {
 		  // Relay protocol/address errors are permanent for this request. Keeping
 		  // them replayable would retry forever and leave a stale correlation id.
@@ -303,14 +311,14 @@ export class Client {
 	  }
       // The relay already said why it hung up. Leave that on screen rather than
       // replacing it with "offline" and retrying against the same wall.
-      if (this.incompatible) return;
+      if (this.incompatible || this.removed) return;
       this.handlers.onConnectionChange("offline", false);
       this.scheduleRetry();
     };
   }
 
   private scheduleRetry(): void {
-    if (this.closed || this.incompatible) return;
+    if (this.closed || this.incompatible || this.removed) return;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     // Back off, but stay responsive: someone staring at the screen waiting for
     // it to come back should not wait 30s for the next try.
