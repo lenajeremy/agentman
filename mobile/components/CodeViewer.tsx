@@ -30,7 +30,7 @@ export function CodeViewer({
   /** The fence's language, when it named one. */
   language: string;
 }) {
-  const { locked } = useAppLock();
+  const { hidden } = useAppLock();
   const insets = useSafeAreaInsets();
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
@@ -41,7 +41,7 @@ export function CodeViewer({
 
   return (
     <Modal
-      visible={visible && !locked}
+      visible={visible && !hidden}
       onRequestClose={onClose}
       animationType="slide"
       presentationStyle="fullScreen"

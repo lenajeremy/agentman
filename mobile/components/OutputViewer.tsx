@@ -48,7 +48,7 @@ interface Props {
  * wrapped is right for the one stack trace with a 300-character line.
  */
 export function OutputViewer({ visible, onClose, name, command, output, failed }: Props) {
-  const { locked } = useAppLock();
+  const { hidden } = useAppLock();
   const insets = useSafeAreaInsets();
   // Wrapped by default. Scrolling sideways to finish a line means scrolling
   // every other line with it, and on a phone that is a worse trade than a
@@ -95,7 +95,7 @@ export function OutputViewer({ visible, onClose, name, command, output, failed }
 
   return (
     <Modal
-      visible={visible && !locked}
+      visible={visible && !hidden}
       onRequestClose={onClose}
       animationType="slide"
       presentationStyle="fullScreen"
