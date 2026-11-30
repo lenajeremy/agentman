@@ -320,11 +320,15 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	// flag from the caller matters: otherwise anyone could claim this path and
 	// skip the limits that protect the typed code.
 	if IsPairingToken(code) {
-		account, ok := s.hub.RedeemPairingCode(code)
-		if !ok {
+		account, found, online := s.hub.RedeemPairingCodeIfOnline(code)
+		if !found {
 			writeJSON(w, http.StatusForbidden, map[string]string{
 				"error": "this pairing has expired — scan a fresh code",
 			})
+			return
+		}
+		if !online {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": computerAway})
 			return
 		}
 		s.issueDeviceToken(w, account, body.DeviceID, code)
@@ -347,9 +351,16 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	account, ok := s.hub.RedeemPairingCode(code)
+	account, found, online := s.hub.RedeemPairingCodeIfOnline(code)
+	ok := found && online
+	// A code found while its computer is away counts as a failed attempt
+	// too: it is left for later, and must not be tried for free meanwhile.
 	s.perClientFailures.release(client, time.Now(), !ok)
 	s.globalFailures.release("", time.Now(), !ok)
+	if found && !online {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": computerAway})
+		return
+	}
 	if !ok {
 		// Deliberately vague: distinguishing "wrong" from "expired" would help
 		// someone probing the code space more than it helps a real user.
@@ -366,6 +377,10 @@ func isTimeout(err error) bool {
 	var timeout interface{ Timeout() bool }
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
+
+// computerAway answers a code whose computer isn't connected: kept, to be
+// tried again once it is.
+const computerAway = "the computer that made this code isn't connected right now — try again in a moment"
 
 // issueDeviceToken completes a successful pairing.
 func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, deviceID, code string) {

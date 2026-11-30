@@ -191,8 +191,9 @@ func TestADeviceCannotRemoveDevices(t *testing.T) {
 // to pass for the first, share a pairing but not a token: removing one
 // leaves the other, and each is its own to remove.
 func TestTokensAreTheirOwnUnderOnePairing(t *testing.T) {
-	_, ts := newTestServer(t)
+	server, ts := newTestServer(t)
 	const daemonToken = "daemon-token-same-id"
+	server.hub.AddDaemon(DeriveAccount(daemonToken), nopConn{})
 	one := pairAs(t, ts.URL, daemonToken, "install-eeeeeeeeeeee")
 	two := pairAs(t, ts.URL, daemonToken, "install-eeeeeeeeeeee")
 	_, pairingOne, idOne, _ := VerifyDeviceTokenID(testSecret, one)
@@ -215,5 +216,36 @@ func TestTokenOfConnection(t *testing.T) {
 		if got := TokenOfConnection(name); got != want {
 			t.Errorf("%q: %q, want %q", name, got, want)
 		}
+	}
+}
+
+// A code is redeemed only while the computer that made it is connected: it
+// must hear which token the code went to. While it is away the code is
+// kept, and works once it is back.
+func TestACodeWaitsForItsComputer(t *testing.T) {
+	server, ts := newTestServer(t)
+	const daemonToken = "daemon-token-away"
+	daemon := dialDaemon(t, server, ts.URL, daemonToken)
+	code := requestPairCode(t, ts.URL, daemonToken)
+	daemon.CloseNow()
+	account := DeriveAccount(daemonToken)
+	for online, _ := server.hub.DaemonOnline(account); online; online, _ = server.hub.DaemonOnline(account) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	redeem := func() int {
+		body, _ := json.Marshal(map[string]string{"code": code, "deviceId": "install-waiting00001"})
+		resp, err := http.Post(ts.URL+"/pair", "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := redeem(); got != http.StatusServiceUnavailable {
+		t.Fatalf("with the computer away: HTTP %d", got)
+	}
+	dialDaemon(t, server, ts.URL, daemonToken)
+	if got := redeem(); got != http.StatusOK {
+		t.Fatalf("with the computer back, the kept code: HTTP %d", got)
 	}
 }

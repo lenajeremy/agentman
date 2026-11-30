@@ -413,6 +413,30 @@ func (h *Hub) RedeemPairingCode(code string) (AccountID, bool) {
 	return entry.account, true
 }
 
+// RedeemPairingCodeIfOnline is RedeemPairingCode for a code whose daemon is
+// connected now. One whose daemon is away is found but left as it is: the
+// daemon must hear which device token the code went to (CtlPaired), or a
+// phone that typed it could never seal with it, and pairing again would be
+// the only way on.
+func (h *Hub) RedeemPairingCodeIfOnline(code string) (account AccountID, found, online bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sweepPairingsLocked()
+
+	entry, ok := h.pairings[code]
+	if !ok {
+		return "", false, false
+	}
+	if _, live := h.daemons[entry.account]; !live {
+		return entry.account, true, false
+	}
+	delete(h.pairings, code)
+	if entry.peer != "" {
+		delete(h.pairings, entry.peer)
+	}
+	return entry.account, true, true
+}
+
 // randomToken returns a URL-safe secret with n bytes of entropy.
 func randomToken(n int) (string, error) {
 	buf := make([]byte, n)

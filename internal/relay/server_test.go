@@ -298,6 +298,8 @@ func TestPairBodyTimeoutReleasesCapacity(t *testing.T) {
 	server, ts := newTestServer(t)
 	server.pairingRequests = make(chan struct{}, 1)
 	server.pairingReadTimeout = 250 * time.Millisecond
+	// A code is redeemed only while its computer is connected.
+	server.hub.AddDaemon(DeriveAccount("daemon-token"), nopConn{})
 
 	secrets, err := server.hub.NewPairing(DeriveAccount("daemon-token"))
 	if err != nil {
@@ -365,6 +367,7 @@ func TestPairBodyTimeoutReleasesCapacity(t *testing.T) {
 
 func TestPairBodySizeLimitIsPreserved(t *testing.T) {
 	server, ts := newTestServer(t)
+	server.hub.AddDaemon(DeriveAccount("daemon-token"), nopConn{})
 	secrets, err := server.hub.NewPairing(DeriveAccount("daemon-token"))
 	if err != nil {
 		t.Fatal(err)
@@ -501,6 +504,7 @@ func TestOneCallersGuessingDoesNotAffectAnother(t *testing.T) {
 	// X-Forwarded-For the caller is known exactly, so a failure is charged to
 	// them alone and no innocent user is ever caught in it.
 	server, ts := newTestServer(t)
+	server.hub.AddDaemon(DeriveAccount("victim-daemon"), nopConn{})
 	code, err := server.hub.NewPairingCode(DeriveAccount("victim-daemon"))
 	if err != nil {
 		t.Fatal(err)
@@ -579,6 +583,7 @@ func TestSuccessfulPairingSpendsNoBudget(t *testing.T) {
 	// legitimate use would eventually rate limit itself.
 	server, ts := newTestServer(t)
 	account := DeriveAccount("busy-daemon")
+	server.hub.AddDaemon(account, nopConn{})
 
 	for range 40 {
 		code, err := server.hub.NewPairingCode(account)
@@ -600,6 +605,7 @@ func TestScannedTokenPairsAndIsNotRateLimited(t *testing.T) {
 	// pairing by scanning.
 	server, ts := newTestServer(t)
 	account := DeriveAccount("daemon-token")
+	server.hub.AddDaemon(account, nopConn{})
 
 	secrets, err := server.hub.NewPairing(account)
 	if err != nil {
@@ -633,6 +639,7 @@ func TestRedeemingOneSecretRetiresTheOther(t *testing.T) {
 	// A pairing consumed by scanning must not still be redeemable by typing,
 	// or the unused half would linger as a second way in for its full minute.
 	server, ts := newTestServer(t)
+	server.hub.AddDaemon(DeriveAccount("daemon-token"), nopConn{})
 	secrets, err := server.hub.NewPairing(DeriveAccount("daemon-token"))
 	if err != nil {
 		t.Fatal(err)
