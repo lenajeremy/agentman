@@ -265,7 +265,8 @@ private struct TodayRow: View {
     }
 
     private var selected: Bool { store.selection == .manager || store.selection == nil }
-    private var waiting: Int { store.needsYou.count + store.manager.openCards.count }
+    /// The agents asking, as Today lists them.
+    private var waiting: Int { store.today.needsYou.count }
 }
 
 /// The open row's card, and the pointer's fainter one, for what sits outside

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The main window: agents on the left, and on the right either the Board or
+/// The main window: agents on the left, and on the right either Today or
 /// the agent you picked.
 struct ContentView: View {
     @Environment(AgentsStore.self) private var store
@@ -158,7 +158,7 @@ struct ContentView: View {
     }
 }
 
-/// The Board, or the agent picked, beside the sidebar. A view of its own,
+/// Today, or the agent picked, beside the sidebar. A view of its own,
 /// as it reads the agents' sessions: news of any agent redraws it alone,
 /// not the window around it, and the thread only when its own agent
 /// changed.
@@ -181,7 +181,7 @@ private struct Detail: View {
             case .usage:
                 UsageView()
             case .manager, nil:
-                BoardView()
+                TodayView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

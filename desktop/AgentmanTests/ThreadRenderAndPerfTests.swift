@@ -214,14 +214,17 @@ final class ThreadRenderAndPerfTests: XCTestCase {
 
     /// ManagerChatView transitioning from its empty welcome screen (EntryHero)
     /// to a populated conversation must mount at the bottom with painted replies.
+    /// It is shown as it is in the app: the panel beside Today, at its width.
     func testManagerChatTransitionFromEntryToConversationRendersAtBottom() throws {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let client = DaemonClient(socketPath: "/nonexistent/agentman-mgr.sock")
         client.answer = { _ in DaemonEvent(type: "error") }
         let store = AgentsStore(client: client)
         store.selection = .manager
+        store.boardChatOpen = true
 
-        let window = makeWindow(rootView: ContentView().environment(store))
+        let window = makeWindow(rootView: ManagerChatView(inPanel: true).environment(store),
+                                size: CGSize(width: TodayView.chatWidth, height: 820))
         defer { window.orderOut(nil) }
         let root = try XCTUnwrap(window.contentView)
         settle(0.25)

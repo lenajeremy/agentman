@@ -350,8 +350,17 @@ final class AgentsStore {
 
     /// The Board's columns, for the folder the sidebar is filtered to.
     var board: BoardSections {
-        let waiting = Set(manager.openCards.filter { $0.kind == "question" || $0.kind == "needs_you" }.map(\.sessionId))
-        return BoardSections.make(sessions, choices: sidebarChoices, hidden: boardHidden, waiting: waiting, folder: folderFilter, matching: boardSearch?.ids)
+        BoardSections.make(sessions, choices: sidebarChoices, hidden: boardHidden, waiting: flagged, folder: folderFilter, matching: boardSearch?.ids)
+    }
+
+    /// The agents Agentman has an open question about.
+    var flagged: Set<String> {
+        Set(manager.openCards.filter { $0.kind == "question" || $0.kind == "needs_you" }.map(\.sessionId))
+    }
+
+    /// Today's agents: asking, ready to review, working, finished today.
+    var today: TodayAgents {
+        TodayAgents.make(sessions, archived: { isArchived($0) }, waiting: flagged, news: { SeenAgents.shared.hasNews($0) })
     }
 
     /// Whether the Board is the page showing: it is Agentman's.

@@ -82,7 +82,7 @@ struct SidebarRail: View {
         .background(Palette.sidebar)
     }
 
-    private var waiting: Int { store.needsYou.count + store.manager.openCards.count }
+    private var waiting: Int { store.today.needsYou.count }
 }
 
 /// A button in the rail: its label, and the open item's card behind it.
