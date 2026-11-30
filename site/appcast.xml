@@ -14,6 +14,21 @@
     <description>Updates to Agentman for Mac.</description>
     <language>en</language>
     <item>
+      <title>Agentman 0.51.1</title>
+      <link>https://github.com/lenajeremy/agentman/releases/tag/v0.51.1</link>
+      <pubDate>Mon, 30 Nov 2026 20:37:23 GMT</pubDate>
+      <sparkle:version>62</sparkle:version>
+      <sparkle:shortVersionString>0.51.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/lenajeremy/agentman/releases/tag/v0.51.1</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[**A project filter in the sidebar.**
+
+- The sidebar now lists only the agents at work.
+- The filter beside **Projects** shows one project alone: its agents at work, then everything that ran there before. It lists every project, including ones with nothing running and hidden ones, and **Choose a folder…** for any other folder.
+- The × on the project's name shows every project again.]]></description>
+      <enclosure url="https://github.com/lenajeremy/agentman/releases/download/v0.51.1/Agentman.dmg" length="47679666" type="application/octet-stream" sparkle:edSignature="UZ12BAGhrtPDc6pfkKg1hKFEe5zQQfK1VsOb4Jp/1wXl5DN6lsEhSFQ8xOD7MDjDeFyxtkaexgVQ3St/Dq3zCg=="/>
+    </item>
+    <item>
       <title>Agentman 0.51.0</title>
       <link>https://github.com/lenajeremy/agentman/releases/tag/v0.51.0</link>
       <pubDate>Mon, 30 Nov 2026 19:11:04 GMT</pubDate>
