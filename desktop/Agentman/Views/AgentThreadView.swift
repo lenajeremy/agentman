@@ -22,7 +22,13 @@ struct AgentThreadView: View {
     @State private var following = Following()
     /// Bumped when the user sends, which always brings them to the end.
     @State private var followRequest = 0
-    @State private var showFiles = true
+    /// The task's branch and changes, read once for the bar, the panel and
+    /// the bar above the box.
+    @State private var work = TaskWork()
+    /// A file's changes or a document, open in the panel.
+    @State private var panelRoute: WorkspaceRoute?
+    @State private var committing: CommitSheet.Then?
+    @State private var renameTick = 0
     @Environment(\.openWindow) private var openWindow
     @Environment(\.detailHeaderLeading) private var headerLeading
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -40,7 +46,6 @@ struct AgentThreadView: View {
     @State private var confirmRemoveWorktree = false
     @State private var removeWorktreeAnyway: String?
     @State private var resuming = false
-    @State private var filesTab: WorkspaceTab = .changes
     /// The right panel: its diff and files, at the window's edge.
     @AppStorage(RightPanel.openKey) private var panelOpen = false
     @AppStorage(RightPanel.widthKey) private var panelWidth = RightPanel.defaultWidth
@@ -95,6 +100,23 @@ struct AgentThreadView: View {
         return last.id
     }
 
+    #if DEBUG
+    /// For pictures: a file's changes open in the panel.
+    nonisolated(unsafe) static var pictureRoute: WorkspaceRoute?
+    #endif
+
+    /// What brings the task's branch and changes up to date.
+    private struct WorkRead: Equatable {
+        let state: SessionState
+        let activity: Int64?
+        let reread: Int
+    }
+
+    /// "Ask for changes": the box, ready for what to change.
+    private func askForChanges() {
+        composer.focusTick += 1
+    }
+
     static func showsBottomTerminal(kept: Bool, folder: String) -> Bool {
         kept && FileManager.default.fileExists(atPath: folder) && !EditorRegistry.shared.store(for: folder).terminals.isEmpty
     }
@@ -104,58 +126,69 @@ struct AgentThreadView: View {
             thread
         } else {
             GeometryReader { geometry in
-                let width = RightPanel.clamp(panelWidth, available: geometry.size.width, room: Self.threadRoom)
-                // The card goes while the panel leaves too little room
-                // for it beside the conversation.
-                let cardFits = !panelOpen || geometry.size.width - width >= Self.threadRoom + WorkspacePanel.summaryWidth + 12
-                HStack(spacing: 0) {
-                    if !(panelOpen && panelMaximised) {
-                        VStack(spacing: 0) {
-                            threadHeader
-                            HStack(alignment: .top, spacing: 0) {
+                let base = RightPanel.clamp(panelWidth, available: geometry.size.width, room: Self.threadRoom)
+                // Wider while a file's changes are open in it.
+                let width = panelRoute == nil ? base : max(base, min(680, geometry.size.width - Self.threadRoom))
+                VStack(spacing: 0) {
+                    threadHeader
+                    HStack(spacing: 0) {
+                        if !(panelOpen && panelMaximised) {
+                            VStack(spacing: 0) {
                                 thread
-                                if showFiles, cardFits {
-                                    // Its own width: a summary beside the thread, wider
-                                    // for a list, a diff or a file.
-                                    WorkspacePanel(session: session, tab: $filesTab)
-                                        .padding(.top, 12)
-                                        .padding(.trailing, 12)
-                                        .padding(.bottom, 20)
+                                // While the folder has a shell: its last one
+                                // ending closes it.
+                                if bottomTerminalShows {
+                                    let tallest = max(geometry.size.height - 260, 160)
+                                    PanelDivider(height: $bottomTerminalHeight, maximum: tallest)
+                                        .padding(.vertical, -3)
+                                        .zIndex(1)
+                                        .transition(.opacity)
+                                    FolderTerminal(folder: session.cwd, hide: { bottomTerminal = false })
+                                        .equatable()
+                                        .id(session.cwd)
+                                        .frame(height: min(max(bottomTerminalHeight, 120), tallest))
+                                        .transition(.move(edge: .bottom))
                                 }
                             }
-                            // While the folder has a shell: its last one
-                            // ending closes it.
-                            if bottomTerminalShows {
-                                let tallest = max(geometry.size.height - 260, 160)
-                                PanelDivider(height: $bottomTerminalHeight, maximum: tallest)
-                                    .padding(.vertical, -3)
-                                    .zIndex(1)
-                                    .transition(.opacity)
-                                FolderTerminal(folder: session.cwd, hide: { bottomTerminal = false }, move: .toSide)
-                                    .equatable()
-                                    .id(session.cwd)
-                                    .frame(height: min(max(bottomTerminalHeight, 120), tallest))
-                                    .transition(.move(edge: .bottom))
-                            }
+                            .clipped()
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: bottomTerminalShows)
                         }
-                        .clipped()
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: bottomTerminalShows)
-                    }
-                    if panelOpen {
-                        RightPanel(session: session, maximised: $panelMaximised) {
-                            panelOpen = false
-                            panelMaximised = false
-                        }
-                        .frame(width: panelMaximised ? nil : width)
-                        .frame(maxWidth: panelMaximised ? .infinity : nil)
-                        .overlay(alignment: .leading) {
-                            if !panelMaximised {
-                                PaneResizeHandle(width: $panelWidth, grows: -1, clamp: {
-                                    RightPanel.clamp($0, available: geometry.size.width, room: Self.threadRoom)
-                                }, reset: RightPanel.defaultWidth)
+                        if panelOpen {
+                            TaskPanel(session: session, work: work, tab: $panelTab, maximised: $panelMaximised, route: $panelRoute,
+                                      commit: { committing = $0 }, askForChanges: askForChanges) {
+                                panelOpen = false
+                                panelMaximised = false
                             }
+                            .frame(width: panelMaximised ? nil : width)
+                            .frame(maxWidth: panelMaximised ? .infinity : nil)
+                            .overlay(alignment: .leading) {
+                                if !panelMaximised {
+                                    PaneResizeHandle(width: $panelWidth, grows: -1, line: false, clamp: {
+                                        RightPanel.clamp($0, available: geometry.size.width, room: Self.threadRoom)
+                                    }, reset: RightPanel.defaultWidth)
+                                }
+                            }
+                            .transition(.move(edge: .trailing))
                         }
                     }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: panelOpen)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: panelRoute == nil)
+            }
+            // What the task has done to its folder: again as it works (a turn
+            // changes files long before it ends), and after git does
+            // something. A burst of activity reads once, a second after.
+            .task(id: WorkRead(state: session.state, activity: store.activity(session.id).at, reread: work.reread)) {
+                if work.loaded { try? await Task.sleep(for: .seconds(1)) }
+                guard !Task.isCancelled else { return }
+                await work.read(store, session: session.id)
+            }
+            .sheet(item: $committing) { then in
+                CommitSheet(state: work.state, changes: work.changes, hidden: work.hidden, then: then) { paths, message, push in
+                    committing = nil
+                    work.run([.commit(paths: paths, message: message)] + (push ? [.push] : []), store: store, session: session.id)
+                } cancel: {
+                    committing = nil
                 }
             }
             .confirmationDialog("Take this session over from its terminal?", isPresented: $confirmTakeOver) {
@@ -183,12 +216,20 @@ struct AgentThreadView: View {
                 Text(removeWorktreeAnyway ?? "")
             }
             .onAppear {
-                // For screenshots and tests: the files panel open on a tab.
-                if let tab = ProcessInfo.processInfo.environment["AGENTMAN_FILES"].flatMap(WorkspaceTab.init(rawValue:)) {
-                    filesTab = tab
-                    showFiles = true
+                // For screenshots and tests: the panel open on a tab, or a file.
+                let environment = ProcessInfo.processInfo.environment
+                if let tab = environment["AGENTMAN_FILES"].flatMap(WorkspaceTab.init(rawValue:)) {
+                    panelTab = tab == .files ? .files : tab == .history ? .history : .diff
+                    panelOpen = true
                 }
+                let open = environment["AGENTMAN_FILES_OPEN"] ?? ""
+                if open.hasPrefix("diff:") { panelRoute = .diff(String(open.dropFirst(5))); panelOpen = true }
+                if open.hasPrefix("file:") { panelRoute = .file(String(open.dropFirst(5))); panelOpen = true }
+                #if DEBUG
+                if let route = Self.pictureRoute { panelRoute = route }
+                #endif
             }
+            .onChange(of: panelOpen) { _, open in if !open { panelRoute = nil } }
             .navigationTitle(session.name)
         }
     }
@@ -199,10 +240,17 @@ struct AgentThreadView: View {
     /// The least the conversation keeps beside the right panel.
     static let threadRoom: CGFloat = 380
 
+    /// The task bar: the task and its project, the branch with what's
+    /// changed (every git action in its menu), the servers it started,
+    /// "Open in", the panel, and the rest.
     private var threadHeader: some View {
         let folderExists = FileManager.default.fileExists(atPath: session.cwd)
         return HStack(spacing: 8) {
-            ThreadTitle(session: session)
+            ThreadTitle(session: session, renameTick: renameTick)
+            BranchButton(session: session, work: work, commit: { committing = $0 },
+                         showHistory: { panelTab = .history; panelOpen = true },
+                         removeCopy: { confirmRemoveWorktree = true })
+                .padding(.leading, 4)
             Spacer(minLength: 12)
             // The dev servers it started: open one, share a link, stop it.
             if let servers = session.servers, !servers.isEmpty {
@@ -212,64 +260,105 @@ struct AgentThreadView: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
             }
-            // A shell in the agent's folder, in this window's panel; the
-            // agent's own live terminal is in the menu beside it.
-            if folderExists {
-                let inPanelTab = panelOpen && panelTab == .terminal
-                let showing = bottomTerminalShows || inPanelTab
-                ChromeButton(symbol: "terminal", help: showing ? "Close the terminal (⌃`)" : "Terminal in this folder (⌃`)", active: showing) {
-                    if bottomTerminalShows {
-                        bottomTerminal = false
-                    } else if inPanelTab {
-                        panelOpen = false
-                        panelMaximised = false
-                    } else {
-                        RightPanel.showTerminal(in: session.cwd)
-                    }
+            if folderExists { openInMenu }
+            ChromeButton(symbol: "sidebar.right", help: panelOpen ? "Hide the task's panel (⇧⌘E)" : "Review, files and history (⇧⌘E)",
+                         active: panelOpen) {
+                panelOpen.toggle()
+                if !panelOpen { panelMaximised = false }
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            Menu {
+                Button("Rename…") { renameTick += 1 }
+                if let item = Self.handoffItem(session, moving: moving) {
+                    Divider()
+                    Button(item.title) { if item.confirms { confirmTakeOver = true } else { move() } }
+                        .disabled(!item.enabled)
                 }
-                .keyboardShortcut("`", modifiers: .control)
-            }
-            ChromeButton(symbol: "plus.forwardslash.minus", help: panelOpen ? "Close the diff (⇧⌘D)" : "Diff and files (⇧⌘D)", active: panelOpen) {
-                if panelOpen { panelOpen = false; panelMaximised = false } else { RightPanel.show(.diff) }
-            }
-            .keyboardShortcut("d", modifiers: [.command, .shift])
-            ChromeButton(symbol: "sidebar.right", help: showFiles ? "Hide the workspace (⇧⌘E)" : "Files, changes and history (⇧⌘E)", active: showFiles) { showFiles.toggle() }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-            if folderExists || Self.endable(session) || session.handoff != nil {
-                Menu {
-                    if folderExists {
-                        Button("Open in Editor") { EditorOpener.open(folder: session.cwd, with: openWindow) }
-                        if session.inject == "tmux" {
-                            Button("Show the Agent's Own Terminal") { showAgentTerminal() }
-                        }
-                        if Worktrees.inRepository(session.cwd) {
-                            Divider()
-                            Button("New Worktree from \(Worktrees.parts(of: session.cwd)?.repo ?? (session.cwd as NSString).lastPathComponent)…") {
-                                store.newAgentPreset = NewAgentPreset(folder: session.cwd, newWorktree: true)
-                                store.selection = .newAgent
-                            }
-                            if Worktrees.parts(of: session.cwd) != nil {
-                                Button("Remove This Worktree…") { confirmRemoveWorktree = true }
-                            }
-                        }
-                    }
-                    if let item = Self.handoffItem(session, moving: moving) {
-                        Divider()
-                        Button(item.title) { if item.confirms { confirmTakeOver = true } else { move() } }
-                            .disabled(!item.enabled)
-                    }
-                    if Self.endable(session) { Button("End Session…") { store.confirmEnd = session.id } }
-                } label: { Image(systemName: "ellipsis").frame(width: 24, height: 26) }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More")
-            }
+                if Self.endable(session) {
+                    Divider()
+                    Button("End Session…") { store.confirmEnd = session.id }
+                }
+            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 26) }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
         }
         .padding(.horizontal, 18)
         .padding(.leading, headerLeading)
-        .frame(height: 32)
+        .frame(height: 40)
         .windowTopBar()
+        .overlay(alignment: .bottom) { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+        .background {
+            // The keys that had buttons: the terminal under the conversation,
+            // and the panel on Review.
+            Group {
+                Button("Terminal") { toggleTerminal() }
+                    .keyboardShortcut("`", modifiers: .control)
+                Button("Review") {
+                    if panelOpen, panelTab == .diff { panelOpen = false } else { panelTab = .diff; panelOpen = true }
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Where the task's folder opens: the editor, a terminal under the
+    /// conversation, Finder, the agent's own terminal; or its path, copied.
+    private var openInMenu: some View {
+        Menu {
+            Section((session.cwd as NSString).abbreviatingWithTildeInPath) {
+                Button { EditorOpener.open(folder: session.cwd, with: openWindow) } label: {
+                    Label("Agentman's editor", systemImage: "chevron.left.forwardslash.chevron.right")
+                }
+                Button { toggleTerminal() } label: {
+                    Label(bottomTerminalShows ? "Hide the terminal" : "Terminal, under the conversation", systemImage: "terminal")
+                }
+                .keyboardShortcut("`", modifiers: .control)
+                Button { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd) } label: {
+                    Label("Finder", systemImage: "folder")
+                }
+                if session.inject == "tmux" {
+                    Button { showAgentTerminal() } label: {
+                        Label { Text("\(AgentName.of(session.kind))'s own terminal") } icon: { AgentMenuIcon.image(session.kind) }
+                    }
+                }
+            }
+            Divider()
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(session.cwd, forType: .string)
+            } label: {
+                Label("Copy the folder's path", systemImage: "doc.on.doc")
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+        } label: {
+            HStack(spacing: 5) {
+                Text("Open in")
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.faint)
+            }
+            .font(Fonts.sans(12.5, .medium))
+            .foregroundStyle(Palette.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AskInk.wellEdge) }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Open the task's folder")
+    }
+
+    private func toggleTerminal() {
+        if bottomTerminalShows {
+            bottomTerminal = false
+        } else {
+            RightPanel.showTerminal(in: session.cwd)
+        }
     }
 
     /// The conversation and the box under it, in the window or a panel.
@@ -277,15 +366,17 @@ struct AgentThreadView: View {
         VStack(spacing: 0) {
             if let waiting = session.artifactsToReview, waiting > 0 {
                 ReviewBar(count: waiting, agent: AgentName.of(session.kind)) {
-                    filesTab = .plans
-                    showFiles = true
+                    panelTab = .diff
+                    panelOpen = true
                 }
                 .padding(.horizontal, gutter)
                 .padding(.top, 10)
                 .frame(maxWidth: Self.column)
                 .frame(maxWidth: .infinity)
             }
-            if changed > 0, inPanel || (!showFiles && !panelOpen) {
+            // In an editor's panel; in the window the bar above the box
+            // says it, with the panel a click away.
+            if changed > 0, inPanel {
                 ChangedBar(count: changed) {
                     if let openChanges {
                         openChanges()
@@ -457,6 +548,13 @@ struct AgentThreadView: View {
             }
 
             VStack(spacing: 0) {
+                // A finished task's changes, while its panel is closed.
+                if !inPanel, !panelOpen, session.state == .idle, session.question == nil, !work.changes.isEmpty {
+                    ReadyToReviewBar(session: session, work: work, review: { panelTab = .diff; panelOpen = true },
+                                     commit: { committing = .commit })
+                        .padding(.bottom, 10)
+                        .transition(.opacity)
+                }
                 if let question = session.question {
                     // What the agent is blocked on takes the message box's
                     // place, docked where the answer is typed, until it is
@@ -503,8 +601,8 @@ struct AgentThreadView: View {
         .task(id: store.documentsRequest == session.id) {
             guard store.documentsRequest == session.id else { return }
             store.documentsRequest = nil
-            filesTab = .plans
-            showFiles = true
+            panelTab = .diff
+            panelOpen = true
         }
         // `@` offers the folder's files when no editor is around the thread.
         .task(id: session.cwd) {
@@ -683,6 +781,8 @@ private final class ThreadComposerState {
     var sending = false
     var readingPanel = false
     var panel: CommandPanel?
+    /// Goes up to put the cursor in the box: "Ask for changes".
+    var focusTick = 0
 
     func appendAttachments(_ found: [Attachment]) {
         attachments.append(contentsOf: found.prefix(max(0, Attachments.maxCount - attachments.count)))
@@ -709,6 +809,7 @@ private struct ThreadComposerBar: View {
             enabled: session.canReceive && !composer.sending && !composer.readingPanel && store.status == .connected
                 && (session.question == nil || session.question?.takesTypedAnswer == true),
             slash: slash,
+            focusTick: composer.focusTick,
             onDropTargeted: onDropTargeted,
             onSend: send
         )
@@ -738,7 +839,7 @@ private struct ThreadComposerBar: View {
         if session.state == .busy {
             return "Tell \(AskCard.shortName(session.kind)) something while it works"
         }
-        return "Message \(session.name)"
+        return "Reply to \(AgentName.of(session.kind))"
     }
 
     /// What is waiting to be quoted in the next message.
@@ -844,20 +945,15 @@ extension AgentThreadView: Equatable {
 private struct ThreadTitle: View {
     @Environment(AgentsStore.self) private var store
     let session: Session
+    /// Goes up to rename it, from the task bar's menu.
+    var renameTick = 0
     @State private var editing = false
     @State private var name = ""
     @State private var hovering = false
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(Worktrees.label(session.cwd))
-                .font(Look.site ? Fonts.eyebrow : TextStyle.caption)
-                .tracking(Look.site ? 0.8 : 0)
-                .textCase(Look.site ? .uppercase : nil)
-                .foregroundStyle(Palette.muted)
-                .lineLimit(1)
-            Text("/").foregroundStyle(Palette.faint)
+        HStack(spacing: 6) {
             if editing {
                 TextField("Name", text: $name)
                     .textFieldStyle(.plain)
@@ -903,8 +999,12 @@ private struct ThreadTitle: View {
                     }
                 }
             }
+            Text(Worktrees.label(session.cwd))
+                .font(Look.site ? Fonts.sans(12.5) : TextStyle.caption)
+                .foregroundStyle(Palette.faint)
+                .lineLimit(1)
+                .padding(.leading, 2)
         }
-        .frame(maxWidth: 640, alignment: .leading)
         .contextMenu {
             Button("Rename…", action: begin)
             if let own = session.originalName {
@@ -914,6 +1014,7 @@ private struct ThreadTitle: View {
             }
         }
         .onChange(of: session.id) { _, _ in editing = false }
+        .onChange(of: renameTick) { _, _ in begin() }
     }
 
     private func begin() {
@@ -2117,6 +2218,8 @@ struct Composer: View {
     var enabled: Bool
     /// The agent's commands, for `/`, where it takes them.
     var slash: SlashCommands? = nil
+    /// Goes up when something wants the cursor here.
+    var focusTick = 0
     var onDropTargeted: ((Bool) -> Void)? = nil
     var onSend: () -> Void
     @State private var focused = false
@@ -2225,6 +2328,7 @@ struct Composer: View {
         .onChange(of: quotes?.wrappedValue.count ?? 0) { before, now in
             if now > before { focused = true }
         }
+        .onChange(of: focusTick) { _, _ in focused = true }
         // The text 13 points in from the box's edge and 10 down: room
         // enough, as Agentman's own box has.
         .padding(.horizontal, 8)
@@ -2473,5 +2577,14 @@ struct ComposerFeedback: ViewModifier {
                     .allowsHitTesting(false)
             }
         }
+    }
+}
+
+/// An agent's mark at a menu's icon size.
+enum AgentMenuIcon {
+    @MainActor static func image(_ kind: String) -> Image {
+        guard let mark = NSImage(named: "Agent-\(kind)")?.copy() as? NSImage else { return Image(systemName: "terminal") }
+        mark.size = NSSize(width: 15, height: 15)
+        return Image(nsImage: mark)
     }
 }

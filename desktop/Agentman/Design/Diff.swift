@@ -13,6 +13,28 @@ struct DiffRow: Identifiable, Hashable {
     /// Rows before a file's first `@@` are its `diff --git`/`---`/`+++`
     /// preamble and are dropped. A diff of several files, as an agent's edit
     /// of several is, names each file in a meta row over its hunks instead.
+    /// The rows with each hunk's header said as how many lines it skips
+    /// ("36 lines unchanged"), or gone when it skips none.
+    static func folded(_ rows: [DiffRow]) -> [DiffRow] {
+        let hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+        var out: [DiffRow] = []
+        var shown = 0
+        for row in rows {
+            guard row.kind == .hunk, let m = row.text.firstMatch(of: hunk) else {
+                out.append(row)
+                continue
+            }
+            let start = Int(m.1) ?? 1
+            let count = m.2.flatMap { Int($0) } ?? 1
+            let skipped = max(0, start - 1 - shown)
+            shown = start - 1 + count
+            if skipped > 0 {
+                out.append(DiffRow(id: row.id, kind: .hunk, text: skipped == 1 ? "1 line unchanged" : "\(skipped) lines unchanged"))
+            }
+        }
+        return out
+    }
+
     static func parse(_ diff: String) -> [DiffRow] {
         var rows: [DiffRow] = []
         var old = 0, new = 0

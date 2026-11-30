@@ -58,14 +58,11 @@ struct RightPanel: View {
     /// Opens a terminal in this folder where the user keeps it, under the
     /// conversation unless they moved it into this panel, starting a shell
     /// there if it has none.
+    /// A shell in the folder, under the conversation: the task's panel has
+    /// no terminal of its own.
     static func showTerminal(in folder: String) {
         startTerminal(in: folder)
-        let defaults = UserDefaults.standard
-        if TerminalDock(rawValue: defaults.string(forKey: terminalDockKey) ?? "") == .side {
-            show(.terminal)
-        } else {
-            dockTerminal(.bottom)
-        }
+        dockTerminal(.bottom)
     }
 
     /// A shell in the folder, unless one is open there already. Only asking
