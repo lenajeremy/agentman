@@ -26,6 +26,8 @@ final class AgentsStore {
     /// The phones and tablets that have reached this Mac; nil until the
     /// daemon has said.
     var devices: [Device]?
+    /// The relay this Mac reaches its phones through; nil until asked.
+    var relay: RelayInfo?
     /// Set to open the Devices page straight into connecting one.
     var pairingRequested = false
     /// A Settings page to open, from a link the main window didn't get

@@ -69,6 +69,11 @@ enum RequestType: String, Codable, Sendable {
     case changePrefs = "change_prefs"
     case projectPicture = "project_picture"
     case seedPrefs = "seed_prefs"
+    /// Which relay this Mac reaches its phones through; whether an address
+    /// answers as one; switching to it.
+    case relay
+    case checkRelay = "check_relay"
+    case setRelay = "set_relay"
     case search
     case startSession = "start_session"
     case listFolders = "list_folders"
@@ -200,6 +205,8 @@ struct DaemonRequest: Codable, Sendable {
     var change: PrefsChange?
     /// The Mac's own prefs, brought over once, on "seed_prefs".
     var seed: PrefsSeed?
+    /// The relay to check, or switch to ("" is Agentman's own).
+    var relayUrl: String?
 
     init(_ type: RequestType, sessionId: String? = nil) {
         self.type = type
@@ -254,6 +261,8 @@ struct DaemonEvent: Codable, Sendable {
     /// The prefs, on "prefs", whenever they change.
     var prefs: Prefs?
     var projectPicture: ProjectPicture?
+    /// The relay in use, or one checked, on "relay".
+    var relay: RelayInfo?
     /// The device that has just paired, on "device_paired".
     var device: Device?
     var search: MessageSearchResults?
@@ -524,6 +533,35 @@ struct ProjectPicture: Codable, Sendable, Equatable {
 struct PrefsSeed: Codable, Sendable, Equatable {
     var prefs: Prefs
     var pictures: [String: PictureContent]?
+}
+
+/// A relay: the one this Mac uses, or one checked.
+struct RelayInfo: Codable, Sendable, Equatable {
+    /// Its address, as the daemon spells it.
+    var url: String
+    /// Agentman's own relay.
+    var isDefault: Bool?
+    /// What chose it when the app can't change it: "AGENTMAN_RELAY".
+    var fixedBy: String?
+    /// The daemon runs without a relay.
+    var off: Bool?
+    /// A check's answer: whether it answers as a relay, its version, or why not.
+    var ok: Bool?
+    var version: String?
+    var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case url, fixedBy, off, ok, version, error
+        case isDefault = "default"
+    }
+
+    /// The user's own relay, rather than Agentman's or none.
+    var isOwn: Bool { isDefault != true && off != true }
+
+    /// The address without its scheme, as it is said.
+    var host: String {
+        url.replacingOccurrences(of: "^[a-z]+://", with: "", options: .regularExpression)
+    }
 }
 
 struct PairCode: Codable, Sendable, Equatable {

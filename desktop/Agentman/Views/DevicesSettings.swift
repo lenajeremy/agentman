@@ -8,12 +8,14 @@ import SwiftUI
 struct DevicesSettings: View {
     @Environment(AgentsStore.self) private var store
     @State private var pairing: Bool
-    /// What the pairing panel shows in pictures of the page.
+    /// What the pairing panel and the relay show in pictures of the page.
     private let shown: PairingPanel?
+    private let relay: RelayCard?
 
-    init(pairing: PairingPanel? = nil) {
+    init(pairing: PairingPanel? = nil, relay: RelayCard? = nil) {
         _pairing = State(initialValue: pairing != nil)
         shown = pairing
+        self.relay = relay
     }
 
     var body: some View {
@@ -52,7 +54,9 @@ struct DevicesSettings: View {
                             .overlay { Image(systemName: "qrcode").font(.system(size: 28, weight: .light)).foregroundStyle(Palette.muted) }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Add a phone").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
-                            Text("Open the Agentman app on your phone and scan the code this shows, or type the numbers under it.")
+                            Text(store.relay?.isOwn == true
+                                ? "Open the Agentman app on your phone and scan the code this shows."
+                                : "Open the Agentman app on your phone and scan the code this shows, or type the numbers under it.")
                                 .font(Fonts.sans(12))
                                 .foregroundStyle(Palette.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -71,10 +75,15 @@ struct DevicesSettings: View {
                             .padding(14)
                     }
                 }
+                relay ?? RelayCard()
                 ResetPairingsRow()
             }
         }
-        .task { if shown == nil { await store.loadDevices() } }
+        .task {
+            guard shown == nil, relay == nil else { return }
+            await store.loadDevices()
+            await store.loadRelay()
+        }
         .onAppear { takeRequest(store.pairingRequested) }
         .onChange(of: store.pairingRequested) { _, requested in takeRequest(requested) }
     }
@@ -113,7 +122,7 @@ enum DeviceLabel {
 }
 
 /// A card on the phone page: white, with a light line around it.
-private struct PhoneCard<Content: View>: View {
+struct PhoneCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -377,20 +386,30 @@ struct PairingPanel: View {
                     Text("Scan with the Agentman app")
                         .font(TextStyle.bodyMedium)
                         .foregroundStyle(Palette.text)
-                    Text("On the phone, tap Scan QR code, or Enter the code instead and type it.")
+                    Text(ownRelay
+                        ? "On the phone, tap Scan QR code. Typing the code only works with Agentman's relay."
+                        : "On the phone, tap Scan QR code, or Enter the code instead and type it.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // The buttons beside the code, or under it when narrow.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        codePill(code)
-                        copyButtons(code)
+                // The buttons beside the code, or under it when narrow; with
+                // the user's own relay, only the link, as the digits can't
+                // be typed.
+                if ownRelay {
+                    SmallButton(title: copied == "link" ? "Copied" : "Copy link", symbol: copied == "link" ? "checkmark" : "link") {
+                        copy(code.url, as: "link")
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        codePill(code)
-                        HStack(spacing: 8) { copyButtons(code) }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            codePill(code)
+                            copyButtons(code)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            codePill(code)
+                            HStack(spacing: 8) { copyButtons(code) }
+                        }
                     }
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -407,6 +426,8 @@ struct PairingPanel: View {
         }
         .onChange(of: code.code) { _, _ in copied = nil }
     }
+
+    private var ownRelay: Bool { store.relay?.isOwn == true }
 
     private func codePill(_ code: PairCode) -> some View {
         Text(Self.grouped(code.code))
