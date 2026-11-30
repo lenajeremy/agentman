@@ -7,6 +7,7 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { draftNamespace } from "../../lib/draft-policy";
 import { hostName, useFleet, type Host } from "../../lib/fleet";
 import type { Session } from "../../lib/protocol";
+import { markedSegments } from "../../lib/search";
 import { font, type Palette, scaled } from "../../lib/theme";
 import { MotionPressable } from "../MotionPressable";
 import { GlassButton } from "./Glass";
@@ -169,9 +170,12 @@ export function Row({
   onPress,
   label,
   dimmed,
+  marks,
 }: {
   tile: ReactNode;
   title: string;
+  /** Words to mark in the title: what a search found. */
+  marks?: string[];
   detail?: ReactNode;
   trailing?: ReactNode;
   onPress(): void;
@@ -184,7 +188,11 @@ export function Row({
       {tile}
       <View style={styles.rowBody}>
         <Text style={[styles.rowTitle, dimmed && styles.rowTitleDimmed]} numberOfLines={1}>
-          {title}
+          {marks?.length
+            ? markedSegments(title, marks).map((segment, index) =>
+                segment.match ? <Text key={index} style={styles.mark}>{segment.text}</Text> : segment.text,
+              )
+            : title}
         </Text>
         {detail ? (
           <Text style={styles.rowDetail} numberOfLines={1}>
@@ -264,6 +272,7 @@ const makeStyles = (c: Palette) =>
     rowBody: { flex: 1, minWidth: 0, gap: 3 },
     rowTitle: { ...font.sansBold, fontSize: scaled(15), letterSpacing: -0.1, color: c.text },
     rowTitleDimmed: { color: c.subtle },
+    mark: { backgroundColor: c.needsYouWash, color: c.text },
     rowDetail: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
     rowButton: {
       height: 30,
