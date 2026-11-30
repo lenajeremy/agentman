@@ -454,7 +454,10 @@ private struct TaskRow: View {
         .contentShape(Rectangle())
         .onTapGesture { store.selection = .agent(session.id) }
         .onHover { hovering = $0 }
-        .listRowBackground(RowHighlight(selected: selected, hovering: hovering, tint: tint))
+        // The box starts where the task does, just before its mark, not at
+        // the sidebar's edge under its project's tile.
+        .listRowBackground(RowHighlight(selected: selected, hovering: hovering, tint: tint,
+                                        leading: showProject ? RowHighlight.edge : RowHighlight.edge + Self.indent - 8))
         .help(help)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -511,6 +514,11 @@ private struct RowHighlight: View {
     var selected: Bool
     var hovering: Bool
     var tint: Color?
+    /// Where the box starts, from the sidebar's edge.
+    var leading: CGFloat = RowHighlight.edge
+
+    /// The list's own margin: a row's box goes no nearer the sides.
+    static let edge: CGFloat = 10
 
     var body: some View {
         highlight
@@ -535,7 +543,8 @@ private struct RowHighlight: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth)
                 )
-                .padding(.horizontal, 10)
+                .padding(.leading, leading)
+                .padding(.trailing, Self.edge)
                 .padding(.top, 1)
                 .padding(.bottom, 4)
         } else {
@@ -545,7 +554,8 @@ private struct RowHighlight: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(Color.primary.opacity(selected ? 0.10 : 0))
                 )
-                .padding(.horizontal, 10)
+                .padding(.leading, leading)
+                .padding(.trailing, Self.edge)
                 .padding(.vertical, 1)
         }
     }
