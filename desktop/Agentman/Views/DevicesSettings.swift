@@ -70,6 +70,9 @@ struct DevicesSettings: View {
                     .padding(.vertical, 14)
                 }
             }
+            SettingsSection {
+                ResetPairingsRow()
+            }
         }
         .task { if shown == nil { await store.loadDevices() } }
         .onAppear { takeRequest(store.pairingRequested) }
@@ -187,6 +190,55 @@ extension DeviceRow {
             problem = error.localizedDescription
         }
         removing = false
+    }
+}
+
+/// Cutting off every device at once: for a phone that was lost before this
+/// Mac could see it again, which can't be removed by itself, or whenever in
+/// doubt.
+private struct ResetPairingsRow: View {
+    @Environment(AgentsStore.self) private var store
+    @State private var confirming = false
+    @State private var resetting = false
+    @State private var problem: String?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Reset all pairings")
+                    .font(TextStyle.body)
+                    .foregroundStyle(Palette.text)
+                Text(problem ?? "Every phone and tablet loses access at once, including any you've lost track of. Pair the ones you want again.")
+                    .font(TextStyle.caption)
+                    .foregroundStyle(problem == nil ? Palette.muted : Palette.errorText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if resetting {
+                Loader(size: 11)
+            } else {
+                SmallButton(title: "Reset…", symbol: "arrow.counterclockwise") { confirming = true }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .confirmationDialog("Reset all pairings?", isPresented: $confirming) {
+            Button("Reset All Pairings", role: .destructive) { Task { await reset() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every device paired with this Mac loses access to its agents at once, and its notifications stop. You'll need to pair each one you want again.")
+        }
+    }
+
+    private func reset() async {
+        resetting = true
+        problem = nil
+        do {
+            try await store.resetPairings()
+        } catch {
+            problem = error.localizedDescription
+        }
+        resetting = false
     }
 }
 

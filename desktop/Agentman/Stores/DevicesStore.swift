@@ -37,4 +37,18 @@ extension AgentsStore {
         }
         if reply.type == "devices" { devices = reply.devices ?? [] }
     }
+
+    /// Gives this Mac a new identity on the relay: every paired device loses
+    /// access, those lost track of too, and must be paired again.
+    func resetPairings() async throws {
+        let reply = try await client.request(DaemonRequest(.resetPairings), timeout: 20)
+        if reply.type == "error" {
+            let message = reply.error ?? ""
+            if message.contains("unsupported request") {
+                throw WorkspaceError(message: "Update agentman on your Mac to reset pairings.")
+            }
+            throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
+        }
+        if reply.type == "devices" { devices = reply.devices ?? [] }
+    }
 }

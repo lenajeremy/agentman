@@ -63,6 +63,7 @@ enum RequestType: String, Codable, Sendable {
     case pairCode = "pair_code"
     case devices
     case removeDevice = "remove_device"
+    case resetPairings = "reset_pairings"
     case search
     case startSession = "start_session"
     case listFolders = "list_folders"
