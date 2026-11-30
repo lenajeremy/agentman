@@ -57,7 +57,7 @@ struct PaletteView: View {
         let items = results(query)
         ZStack(alignment: .top) {
             // The window dimmed behind it, so it reads as in front.
-            Color.black.opacity(0.12)
+            Color.black.opacity(Look.site ? 0.22 : 0.12)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: dismiss)
             VStack(spacing: 0) {
@@ -145,6 +145,9 @@ struct PaletteView: View {
             }
             .frame(width: 620)
             .edged(14)
+            // The card's shadow, not every word's: without this each line
+            // cast a grey haze over the white.
+            .compositingGroup()
             .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
             .padding(.top, 70)
         }
@@ -152,12 +155,28 @@ struct PaletteView: View {
             focused = true
             typed?(query)
         }
+        // The box takes the keyboard once it's in the window; the message
+        // box, an AppKit view, can hold it a moment longer, so it asks again.
+        .task {
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(40))
+                if Self.holdsKeyboard() { break }
+                focused = true
+            }
+        }
         .onChange(of: query) {
             selected = 0
             typed?(query)
         }
     }
 
+
+    /// Whether a text field (its field editor) has the keyboard in the
+    /// key window.
+    @MainActor static func holdsKeyboard() -> Bool {
+        guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+        return editor.isFieldEditor
+    }
 
     /// A group's heading, over the first of its rows.
     static func heading(_ items: [PaletteItem], at index: Int) -> String? {
@@ -199,8 +218,15 @@ struct PaletteView: View {
             }
         }
         .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(selected ? (Look.site ? Palette.needsYouWash : Palette.fill) : .clear)
+            if selected {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Look.site ? Self.chosenFill : Palette.fill)
+                    .overlay {
+                        if Look.site {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.flood, lineWidth: 1.5)
+                        }
+                    }
+            }
         }
         .contentShape(Rectangle())
     }
@@ -271,6 +297,12 @@ struct PaletteView: View {
             trailing(item, selected: selected)
         }
     }
+}
+
+extension PaletteView {
+    /// The chosen row: the site's orange, clearly, with its edge. (Filled
+    /// solid it would hide Claude's orange mark.)
+    static var chosenFill: Color { Color(light: 0xFFDCC8, dark: 0x4A2210) }
 }
 
 /// A key's name in a small box: "esc".
