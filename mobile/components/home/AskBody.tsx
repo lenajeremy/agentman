@@ -7,7 +7,7 @@ import { questionSnapshotIdentity } from "../../lib/action-state";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { actionLabel, approvalActions, askHeadline, commandOf, isApproval } from "../../lib/ask-words";
 import type { Question, QuestionAnswer, QuestionOption, SendStatus } from "../../lib/protocol";
-import { submitAnswer, tapAnswer } from "../../lib/question-answer";
+import { noteAnswer, submitAnswer, tapAnswer } from "../../lib/question-answer";
 import { font, type Palette, scaled } from "../../lib/theme";
 import { MotionPressable } from "../MotionPressable";
 
@@ -28,6 +28,7 @@ export function AskBody({
   disabled = false,
   status,
   error,
+  docked = false,
 }: {
   question: Question;
   onAnswer(answer: QuestionAnswer): void;
@@ -35,6 +36,9 @@ export function AskBody({
   disabled?: boolean;
   status?: "sending" | SendStatus;
   error?: string;
+  /** Docked under a conversation, where there is room: a permission
+   *  prompt's choices as a numbered list, the way on first. */
+  docked?: boolean;
 }) {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
@@ -58,12 +62,12 @@ export function AskBody({
     if (Platform.OS !== "web") void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     onAnswer(answer);
   };
-  const choose = (option: QuestionOption) => {
-    const answer = tapAnswer(option);
-    // An option that takes a note is answered in the conversation.
-    if (!answer) onOpen();
-    else commit(answer);
-  };
+  // An option that takes a note ("No, and tell it what to do") is a plain
+  // choice when tapped; the line under the choices adds the note.
+  const choose = (option: QuestionOption) => commit(tapAnswer(option) ?? noteAnswer(option.key, ""));
+  const [note, setNote] = useState("");
+  useEffect(() => setNote(""), [identity]);
+  const noted = [...question.options].reverse().find((option) => option.withText);
 
   const approval = isApproval(question);
   const command = commandOf(question);
@@ -93,12 +97,13 @@ export function AskBody({
         <MotionPressable onPress={onOpen} pressedScale={0.97} style={[styles.pill, styles.pillOutline, styles.openPill]} accessibilityRole="button">
           <Text style={styles.pillOutlineText}>Open to answer</Text>
         </MotionPressable>
-      ) : approval ? (
+      ) : approval && !docked ? (
         <Approval question={question} busy={busy} onChoose={choose} onOpen={onOpen} />
       ) : (
         <View style={styles.options}>
           {question.options.map((option, index) => {
-            const on = selected.includes(option.key);
+            const on = selected.includes(option.key) ||
+              (approval && selected.length === 0 && option.key === approvalActions(question).primary?.key);
             return (
               <MotionPressable
                 key={option.key}
@@ -126,7 +131,7 @@ export function AskBody({
                   )}
                 </View>
                 <View style={styles.optionBody}>
-                  <Text style={[styles.optionLabel, on && styles.optionLabelOn]}>{option.label}</Text>
+                  <Text style={[styles.optionLabel, on && styles.optionLabelOn]}>{approval ? actionLabel(option, true) : option.label}</Text>
                   {option.description ? (
                     <Text style={[styles.optionDetail, on && styles.optionDetailOn]} numberOfLines={2}>
                       {option.description}
@@ -159,6 +164,35 @@ export function AskBody({
                   style={styles.send}
                   accessibilityRole="button"
                   accessibilityLabel="Send your answer"
+                >
+                  <Feather name="arrow-up" size={15} color={color.onPrimary} />
+                </MotionPressable>
+              ) : null}
+            </View>
+          ) : null}
+          {noted && !question.custom ? (
+            <View style={[styles.option, styles.optionOff]}>
+              <View style={styles.number}>
+                <Text style={styles.numberText}>{question.options.length + 1}</Text>
+              </View>
+              <TextInput
+                value={note}
+                onChangeText={setNote}
+                editable={!busy}
+                placeholder="Or tell it what to do instead…"
+                placeholderTextColor={color.hint}
+                style={styles.customInput}
+                returnKeyType="send"
+                onSubmitEditing={() => note.trim() && commit(noteAnswer(noted.key, note))}
+                accessibilityLabel={`${noted.label}, with what to do instead`}
+              />
+              {note.trim() ? (
+                <MotionPressable
+                  onPress={() => commit(noteAnswer(noted.key, note))}
+                  hitSlop={8}
+                  style={styles.send}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send"
                 >
                   <Feather name="arrow-up" size={15} color={color.onPrimary} />
                 </MotionPressable>

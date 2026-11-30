@@ -19,6 +19,9 @@ const SwiftUI: typeof import("@expo/ui/swift-ui") | null = native ? require("@ex
 const Modifiers: typeof import("@expo/ui/swift-ui/modifiers") | null = native ? require("@expo/ui/swift-ui/modifiers") : null;
 /* eslint-enable @typescript-eslint/no-require-imports */
 
+/** What a regular glass button adds around its label, each way. */
+const GLASS_PADDING = 14;
+
 /** The SF Symbol for each icon a glass button shows. */
 const SYMBOLS: Record<string, string> = {
   search: "magnifyingglass",
@@ -29,6 +32,8 @@ const SYMBOLS: Record<string, string> = {
   x: "xmark",
   filter: "line.3.horizontal.decrease",
   clock: "clock",
+  "file-text": "doc.text",
+  sidebar: "sidebar.right",
 };
 
 /**
@@ -74,7 +79,7 @@ export function GlassButton({
   icon,
   label,
   onPress,
-  size = 40,
+  size = 44,
   iconSize = 18,
   disabled,
 }: {
@@ -94,17 +99,23 @@ export function GlassButton({
       <SwiftUI.Host matchContents colorScheme={scheme}>
         <SwiftUI.Button
           onPress={onPress}
-          label={label}
-          systemImage={symbol as never}
           modifiers={[
-            Modifiers.labelStyle("iconOnly"),
             Modifiers.buttonStyle("glass"),
             Modifiers.buttonBorderShape("circle"),
-            Modifiers.controlSize(size >= 48 ? "extraLarge" : "large"),
+            Modifiers.controlSize("regular"),
             Modifiers.disabled(Boolean(disabled)),
             Modifiers.accessibilityLabel(label),
           ]}
-        />
+        >
+          {/* Every symbol in the same frame, so every circle is one size
+              whatever the symbol's own shape. */}
+          <SwiftUI.Image
+            systemName={symbol as never}
+            size={iconSize}
+            color={disabled ? color.faint : color.text}
+            modifiers={[Modifiers.frame({ width: size - GLASS_PADDING, height: size - GLASS_PADDING })]}
+          />
+        </SwiftUI.Button>
       </SwiftUI.Host>
     );
   }
