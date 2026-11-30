@@ -163,7 +163,7 @@ function SessionScreen() {
   /** The foot of the thread is on screen, its Working line with it. */
   const [atLatest, setAtLatest] = useState(true);
   const [draft, setDraft] = useState("");
-  const images = useAttachments(store.credentials);
+  const images = useAttachments(store.credentials, store.sealed);
   // The confirmation for a copy made from a message's menu. Held here rather
   // than in the row so it survives the row re-rendering, and so there is only
   // ever one on screen.

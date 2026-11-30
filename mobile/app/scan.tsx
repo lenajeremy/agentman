@@ -72,7 +72,7 @@ export default function Scan() {
       setBusy(true);
       const redeem = async () => {
         try {
-          const creds = await pairWithToken(payload.relayUrl, payload.token);
+          const creds = await pairWithToken(payload.relayUrl, payload.token, payload);
           await store.signIn(creds, name);
           if (Platform.OS !== "web") {
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(

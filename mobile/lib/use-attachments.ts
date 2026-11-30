@@ -8,6 +8,7 @@ import { canAttachMore, MAX_ATTACHMENTS } from "./attachments";
 import { MAX_FILE_BYTES, sendFile } from "./files";
 import type { DaemonEvent, Request } from "./protocol";
 import { clipboardHasImage, pasteImage, pickImages, preparePasted } from "./imagesource";
+import { sealUpload } from "./e2e-native";
 import { uploadImage } from "./upload";
 import type { Credentials } from "./client";
 
@@ -34,7 +35,7 @@ let sequence = 0;
  * only keeps an upload for two minutes, and the gap between choosing a
  * screenshot and finishing the sentence about it is easily longer than that.
  */
-export function useAttachments(credentials: Credentials | null) {
+export function useAttachments(credentials: Credentials | null, sealed = false) {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -168,10 +169,10 @@ export function useAttachments(credentials: Credentials | null) {
     if (!credentials) throw new Error("Not paired with a Mac.");
     const ids: string[] = [];
     for (const item of images) {
-      ids.push(await uploadImage(credentials.relayUrl, credentials.token, item.base64));
+      ids.push(await uploadImage(credentials.relayUrl, credentials.token, item.base64, undefined, sealed ? sealUpload : undefined));
     }
     return ids;
-  }, [attachments, credentials]);
+  }, [attachments, credentials, sealed]);
 
   /** Send every file to the Mac, in order, and return where each now is. */
   const sendFiles = useCallback(

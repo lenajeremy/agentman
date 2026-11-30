@@ -30,6 +30,38 @@ export const CODE_SCREEN_RELAY = developmentRelay || DEFAULT_RELAY;
 export interface ScannedPairing {
   relayUrl: string;
   token: string;
+  /** The Mac's public key and a one-time secret, from a code made by a Mac
+   *  that seals: the phone seals from its first word. */
+  mac?: string;
+  secret?: string;
+}
+
+/** Keys to seal with one Mac (lib/e2e.ts SealingKeys), kept with its
+ *  credentials. */
+export interface StoredSealing {
+  key: string;
+  mac?: string;
+  secret?: string;
+}
+
+const KEY_TEXT = /^[A-Za-z0-9_-]{43}$/;
+const SECRET_TEXT = /^[A-Za-z0-9_-]{22,86}$/;
+
+/** The Mac's key and secret from a pairing link, if both are well formed;
+ *  one without the other is nothing. */
+export function linkSealing(mac: string, secret: string): { mac?: string; secret?: string } {
+  return KEY_TEXT.test(mac) && SECRET_TEXT.test(secret) ? { mac, secret } : {};
+}
+
+/** The sealing keys in stored or scanned credentials, if well formed. */
+export function normalizeSealing(value: unknown): StoredSealing | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const candidate = value as { key?: unknown; mac?: unknown; secret?: unknown };
+  if (typeof candidate.key !== "string" || !KEY_TEXT.test(candidate.key)) return undefined;
+  const out: StoredSealing = { key: candidate.key };
+  if (typeof candidate.mac === "string" && KEY_TEXT.test(candidate.mac)) out.mac = candidate.mac;
+  if (out.mac && typeof candidate.secret === "string" && SECRET_TEXT.test(candidate.secret)) out.secret = candidate.secret;
+  return out;
 }
 
 const MAX_RELAY_URL_LENGTH = 2_048;
@@ -78,9 +110,9 @@ export function normalizeRelayUrl(raw: string): string {
 /** Validate the credential shape before anything can connect with it. */
 export function normalizeCredentials(
   value: unknown,
-): ScannedPairing | null {
+): { relayUrl: string; token: string; e2e?: StoredSealing } | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const candidate = value as { relayUrl?: unknown; token?: unknown };
+  const candidate = value as { relayUrl?: unknown; token?: unknown; e2e?: unknown };
   if (
     typeof candidate.relayUrl !== "string" ||
     typeof candidate.token !== "string" ||
@@ -91,9 +123,11 @@ export function normalizeCredentials(
     return null;
   }
   try {
+    const sealing = normalizeSealing(candidate.e2e);
     return {
       relayUrl: normalizeRelayUrl(candidate.relayUrl),
       token: candidate.token,
+      ...(sealing ? { e2e: sealing } : {}),
     };
   } catch {
     return null;
@@ -136,8 +170,10 @@ export function parsePairingPayload(raw: string): ScannedPairing | null {
   // printed QR small enough to sit alongside the prompt. Absent therefore
   // means "the public relay", and a self-hosted one is always spelled out.
   const relayUrl = (params.get("relay") ?? "").trim() || DEFAULT_RELAY;
+  // The Mac's key and secret go together, or not at all.
+  const sealing = linkSealing(params.get("k") ?? "", params.get("s") ?? "");
   try {
-    return { relayUrl: normalizeRelayUrl(relayUrl), token };
+    return { relayUrl: normalizeRelayUrl(relayUrl), token, ...sealing };
   } catch {
     return null;
   }

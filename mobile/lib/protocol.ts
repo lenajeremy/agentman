@@ -240,7 +240,10 @@ export interface Envelope {
   from?: string;
   replyTo?: string;
   to: Peer;
+  /** The body; null when it travels sealed. */
   payload: unknown;
+  /** The body sealed end to end (lib/e2e.ts), in place of payload. */
+  sealed?: { k: string; b: string };
 }
 
 export type RequestType =
@@ -365,6 +368,9 @@ export interface Request {
   offset?: number;
   /** Tickets for images already left with the relay, on send_message. */
   uploadIds?: string[];
+  /** The key each upload was sealed with, beside its id; sealed requests
+   *  only. */
+  uploadKeys?: string[];
   /** The tool calls a tools_title request is about. */
   steps?: Tool[];
   /** Agent to launch, where path is relative to the Mac user's home; or a
@@ -1132,6 +1138,12 @@ export interface Control {
 }
 
 /** Parse an untrusted websocket frame before application code touches it. */
+/** A sealed body's shape: its key's name, and the box, up to the 6 MiB a
+ *  relay takes from a Mac. */
+function isSealed(value: unknown): value is { k: string; b: string } {
+  return isRecord(value) && boundedString(value.k, 64, true) && boundedString(value.b, 6 << 20, true);
+}
+
 export function decodeEnvelope(raw: string): Envelope | null {
   let value: unknown;
   try {
@@ -1144,7 +1156,7 @@ export function decodeEnvelope(raw: string): Envelope | null {
     (!finiteNumber(value.v) || !Number.isInteger(value.v)) ||
     !boundedString(value.id, 256, true) ||
     !isOneOf(value.to, ["daemon", "app", "relay"] as const) ||
-    !isRecord(value.payload) ||
+    !(isRecord(value.payload) || (value.to === "app" && isSealed(value.sealed))) ||
     !optionalBoundedString(value.from, 512) ||
     !optionalBoundedString(value.replyTo, 256)
   ) {

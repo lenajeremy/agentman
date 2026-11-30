@@ -124,6 +124,19 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
     queue.current = task.catch(() => {});
     return task;
   }, [rename]);
+  // Credentials changed by their connection, kept for the next launch: the
+  // connection itself holds them meanwhile, so nothing reconnects.
+  const keep = useCallback((credentials: Credentials) => {
+    const task = queue.current.then(async () => {
+      const id = draftNamespace(credentials);
+      if (!current.current.some(c => draftNamespace(c) === id)) return;
+      const next = current.current.map(c => draftNamespace(c) === id ? credentials : c);
+      await saveDevice(credentials, next);
+      current.current = next;
+    });
+    queue.current = task.catch(() => {});
+    return task;
+  }, []);
   const publish = useCallback((host: Host) => {
     setSnapshots(old => ({ ...old, [host.id]: host }));
   }, []);
@@ -145,7 +158,7 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
   return <>
     {(devices.length ? devices : [null]).map(creds => {
       const id = creds ? draftNamespace(creds) : "";
-      return <DeviceConnection key={id} id={id} credentials={creds} add={add} remove={remove} publish={publish} />;
+      return <DeviceConnection key={id} id={id} credentials={creds} add={add} remove={remove} keep={keep} publish={publish} />;
     })}
     {booted.current && selected && <Context.Provider value={{ hosts, active, filter, select, setFilter, rename }}>
       <StoreContext.Provider value={selected.store}><ManagerContext.Provider value={selected.manager}>
@@ -155,12 +168,12 @@ export function FleetProvider({ children }: { children: React.ReactNode }) {
   </>;
 }
 
-function DeviceConnection({ id, credentials, add, remove, publish }: {
+function DeviceConnection({ id, credentials, add, remove, keep, publish }: {
   id: string; credentials: Credentials | null; add: Store["signIn"];
-  remove(id: string): Promise<void>; publish(host: Host): void;
+  remove(id: string): Promise<void>; keep(credentials: Credentials): Promise<void>; publish(host: Host): void;
 }) {
   const signOut = useCallback(() => remove(id), [id, remove]);
-  return <StoreProvider credentials={credentials} signIn={add} signOut={signOut}>
+  return <StoreProvider credentials={credentials} signIn={add} signOut={signOut} keep={keep}>
     <ManagerProvider><PublishHost id={id} publish={publish} /></ManagerProvider>
   </StoreProvider>;
 }

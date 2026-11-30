@@ -61,3 +61,25 @@ test("stored credentials are normalized and insecure legacy values are rejected"
   );
   assert.equal(parsePairingPayload("agentman://pair?token=bad%0Aheader"), null);
 });
+
+test("a code from a Mac that seals carries its key and secret, together or not at all", () => {
+  const mac = "js2NqtqUd5oNjqoWtw7UlvbRh8L0bO3vdWXQLQyaqFg";
+  const secret = "AAAAAAAAAAAAAAAAAAAAAA";
+  assert.deepEqual(parsePairingPayload(`agentman://pair?token=once&k=${mac}&s=${secret}`), {
+    relayUrl: DEFAULT_RELAY, token: "once", mac, secret,
+  });
+  assert.deepEqual(parsePairingPayload(`agentman://pair?token=once&k=${mac}`), { relayUrl: DEFAULT_RELAY, token: "once" });
+  assert.deepEqual(parsePairingPayload(`agentman://pair?token=once&k=short&s=${secret}`), { relayUrl: DEFAULT_RELAY, token: "once" });
+});
+
+test("stored sealing keys survive, and malformed ones are dropped", () => {
+  const key = "posD-Btwgg-OkMFbBgQsYJ65IrKyFSIIhkZCQYs7xHQ";
+  const mac = "js2NqtqUd5oNjqoWtw7UlvbRh8L0bO3vdWXQLQyaqFg";
+  const kept = normalizeCredentials({ relayUrl: "https://relay.example", token: "t", e2e: { key, mac } });
+  assert.deepEqual(kept?.e2e, { key, mac });
+  const bad = normalizeCredentials({ relayUrl: "https://relay.example", token: "t", e2e: { key: "x" } });
+  assert.equal(bad?.e2e, undefined);
+  // A secret without the Mac's key is no use, and not kept.
+  const orphan = normalizeCredentials({ relayUrl: "https://relay.example", token: "t", e2e: { key, secret: "AAAAAAAAAAAAAAAAAAAAAA" } });
+  assert.deepEqual(orphan?.e2e, { key });
+});

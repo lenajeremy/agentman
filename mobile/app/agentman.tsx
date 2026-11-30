@@ -70,7 +70,7 @@ function AgentmanScreen() {
   const activeIndex = Math.max(0, fleet.hosts.findIndex((host) => host.id === fleet.active));
   const activeHost = fleet.hosts[activeIndex];
   const deviceLabel = fleet.hosts.length > 1 && activeHost ? hostName(activeHost, activeIndex) : null;
-  const images = useAttachments(store.credentials);
+  const images = useAttachments(store.credentials, store.sealed);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
