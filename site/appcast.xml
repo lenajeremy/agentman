@@ -14,6 +14,26 @@
     <description>Updates to Agentman for Mac.</description>
     <language>en</language>
     <item>
+      <title>Agentman 0.51.0</title>
+      <link>https://github.com/lenajeremy/agentman/releases/tag/v0.51.0</link>
+      <pubDate>Mon, 30 Nov 2026 19:11:04 GMT</pubDate>
+      <sparkle:version>61</sparkle:version>
+      <sparkle:shortVersionString>0.51.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/lenajeremy/agentman/releases/tag/v0.51.0</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[**A redesign of Agentman for Mac.**
+
+- **Today** shows what needs you first. Answer an agent's question or approval right there.
+- **Projects** in the sidebar, each with its tasks. Fold the sidebar to a column of project tiles; hover one to see its tasks.
+- **Answering agents**: the question card sits above the message box. Pick with 1–9 or ↑↓ and Return.
+- **A task's panel**: Review (what the agent did, its checks and the files it changed), Files and History. Commit or ask for changes in a click.
+- **New task**, **⌘K search** and the **first-run welcome** are redesigned.
+- **The editor**: Files and Changes side by side with the code. Review each change with Undo, tick files as you go, and commit. Pick lines and press ⌘L to ask the agent about them, or ⌘I to have them changed.
+- **Settings and Usage** open inside the main window.
+- The Board and Autopilot are hidden.]]></description>
+      <enclosure url="https://github.com/lenajeremy/agentman/releases/download/v0.51.0/Agentman.dmg" length="47674538" type="application/octet-stream" sparkle:edSignature="HPDNiIqiW1v29/7zn/rUkRdz8aaFMV7Yq9cs2H9n5y5zUt02CubvCTXhOQHnp8WUpXfUplSNYMF5woT/SV2tCw=="/>
+    </item>
+    <item>
       <title>Agentman 0.50.0</title>
       <link>https://github.com/lenajeremy/agentman/releases/tag/v0.50.0</link>
       <pubDate>Mon, 30 Nov 2026 12:07:00 GMT</pubDate>
