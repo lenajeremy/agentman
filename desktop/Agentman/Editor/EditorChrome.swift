@@ -15,37 +15,6 @@ enum EditorInk {
     static var selection: Color { Look.site ? Color(light: 0xFDE7D4, dark: 0x46331F) : Palette.working.opacity(0.25) }
 }
 
-/// A window with one of its parts drawn in: the files at the left, the
-/// terminal at the foot, the agent at the right.
-struct PanelIcon: View {
-    enum Part { case left, bottom, right, split }
-    let part: Part
-
-    var body: some View {
-        Canvas { context, size in
-            let rect = CGRect(x: 1, y: 2, width: size.width - 2, height: size.height - 4)
-            context.stroke(Path(roundedRect: rect, cornerRadius: 2.5), with: .foreground, lineWidth: 1.3)
-            var line = Path()
-            switch part {
-            case .left:
-                line.move(to: CGPoint(x: rect.minX + rect.width * 0.33, y: rect.minY))
-                line.addLine(to: CGPoint(x: rect.minX + rect.width * 0.33, y: rect.maxY))
-            case .right:
-                line.move(to: CGPoint(x: rect.minX + rect.width * 0.67, y: rect.minY))
-                line.addLine(to: CGPoint(x: rect.minX + rect.width * 0.67, y: rect.maxY))
-            case .split:
-                line.move(to: CGPoint(x: rect.midX, y: rect.minY))
-                line.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-            case .bottom:
-                line.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.62))
-                line.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.62))
-            }
-            context.stroke(line, with: .foreground, lineWidth: 1.3)
-        }
-        .frame(width: 15, height: 15)
-    }
-}
-
 /// A button in the editor's bars: its icon, and a soft fill while what it
 /// shows is open.
 struct EditorBarButton<Label: View>: View {

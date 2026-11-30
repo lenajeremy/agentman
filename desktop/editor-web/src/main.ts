@@ -98,8 +98,12 @@ const options: monaco.editor.IStandaloneEditorConstructionOptions = {
   wordBasedSuggestions: 'currentDocument',
   'semanticHighlighting.enabled': true,
   inlayHints: { enabled: 'offUnlessPressed' },
-  theme: 'vs',
 }
+
+/** The theme every editor takes: Agentman's once Swift has sent it. A
+ * split's editor made with Monaco's 'vs' turned every editor white. */
+let themeName = 'vs'
+
 
 // MARK: - Splits
 
@@ -137,7 +141,7 @@ function makePane(): Pane {
   empty.textContent = 'Open a file here: ⌘P, or one from the tree'
   element.append(title, body, empty)
   row.appendChild(element)
-  const created = monaco.editor.create(body, { ...options, fontSize })
+  const created = monaco.editor.create(body, { ...options, fontSize, theme: themeName })
   const pane: Pane = { element, name, editor: created, id: null, views: new Map() }
   created.onDidFocusEditorText(() => focusPane(panes.indexOf(pane)))
   created.onDidChangeCursorPosition(() => {
@@ -464,6 +468,7 @@ const agentman = {
         rules: syntax.rules(settings.theme.syntax),
         colors,
       })
+      themeName = 'agentman'
       monaco.editor.setTheme('agentman')
       document.body.style.background = colors['editor.background'] ?? ''
       // The Vim command line, in the editor's colours.
