@@ -679,15 +679,15 @@ enum EditorTheme {
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let clear = "#00000000"
             let colors: [String: String] = [
-                "editor.background": hex(Palette.paper),
+                "editor.background": hex(EditorInk.code),
                 "editor.foreground": hex(Palette.text),
-                "editorGutter.background": hex(Palette.paper),
+                "editorGutter.background": hex(EditorInk.code),
                 "editorLineNumber.foreground": hex(Palette.faint),
                 "editorLineNumber.activeForeground": hex(Palette.textSecondary),
                 "editor.lineHighlightBackground": hex(Palette.text, 0.045),
                 "editor.lineHighlightBorder": clear,
                 "editorCursor.foreground": hex(Palette.text),
-                "editor.selectionBackground": hex(Palette.working, 0.25),
+                "editor.selectionBackground": Look.site ? hex(EditorInk.selection) : hex(Palette.working, 0.25),
                 "editor.inactiveSelectionBackground": hex(Palette.working, 0.14),
                 "editor.selectionHighlightBackground": hex(Palette.working, 0.1),
                 "editor.wordHighlightBackground": hex(Palette.working, 0.1),
