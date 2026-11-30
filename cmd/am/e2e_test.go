@@ -581,9 +581,11 @@ func TestConcurrentEventsArriveInOrder(t *testing.T) {
 		t.Fatal(problem)
 	}
 	phone.await(phone.sealed(protocol.Request{Type: protocol.ReqListSessions}))
-	// Fewer than the daemon's queue to the relay holds: past it the
-	// connection is dropped on purpose, and that's another test's matter.
-	const n = 24
+	// Fewer than the relay's queue to a phone holds (16), as well as the
+	// daemon's to the relay (32): past either the connection is dropped on
+	// purpose, and that's another test's matter. The phone reads only once
+	// all are sent, so on a slow machine a burst past 16 lost the phone.
+	const n = 12
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
