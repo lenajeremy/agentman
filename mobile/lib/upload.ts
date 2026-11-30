@@ -6,6 +6,9 @@
  * fetch to do it.
  */
 
+/** Seals an image's bytes for the relay to keep: the box, and its key. */
+export type Sealer = (bytes: Uint8Array) => Promise<{ box: Uint8Array; key: string }>;
+
 /**
  * Hand one image to the relay and return the ticket for it.
  *
@@ -18,18 +21,22 @@ export async function uploadImage(
   token: string,
   base64: string,
   signal?: AbortSignal,
+  seal?: Sealer,
 ): Promise<string> {
+  // Sealed, with a key of its own that goes to the Mac in the sealed
+  // message: the relay keeps a box it can't open.
+  const sealed = seal ? await seal(decode(base64)) : null;
   const response = await fetch(`${relayUrl.replace(/\/+$/, "")}/upload`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": "application/octet-stream",
+      "Content-Type": sealed ? "application/x-agentman-sealed" : "application/octet-stream",
     },
     // React Native's fetch types come from lib.dom, which does not list a
     // typed array in BodyInit — but its own convertRequestBody handles
     // ArrayBuffer and ArrayBufferView explicitly, so this is a typing gap
     // rather than an unsupported body.
-    body: decode(base64) as unknown as BodyInit,
+    body: (sealed ? sealed.box : decode(base64)) as unknown as BodyInit,
     signal,
   });
   if (!response.ok) {
@@ -37,10 +44,11 @@ export async function uploadImage(
     throw new Error(detail?.error ?? "That image could not be sent.");
   }
   const body = await response.json();
-  if (typeof body?.id !== "string" || body.id === "") {
+  if (typeof body?.id !== "string" || body.id === "" || body.id.includes("~")) {
     throw new Error("The relay did not return an upload id.");
   }
-  return body.id;
+  // The key rides with the id until the message is sealed (lib/client.ts).
+  return sealed ? `${body.id}~${sealed.key}` : body.id;
 }
 
 /** base64 to bytes, without pulling in a polyfill for Buffer. */

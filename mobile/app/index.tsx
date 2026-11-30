@@ -255,7 +255,10 @@ export default function Agents() {
   const anyOnline = onlineCount > 0;
   const anyIncompatible = shownHosts.some(({ host }) => host.store.connection === "incompatible");
   // A computer that removed this phone: said plainly, not as "offline".
-  const removedHosts = shownHosts.filter(({ host }) => host.store.connection === "removed");
+  // Removed, or a key the Mac can't confirm: either way, pairing again is
+  // the only way back.
+  const removedHosts = shownHosts.filter(({ host }) => host.store.connection === "removed" || host.store.connection === "unconfirmed");
+  const allUnconfirmed = removedHosts.length > 0 && removedHosts.every(({ host }) => host.store.connection === "unconfirmed");
   const latestSeenAt = shownHosts.reduce<number | null>((latest, { host }) => {
     const seen = host.store.lastSeenAt;
     if (!seen) return latest;
@@ -312,7 +315,7 @@ export default function Agents() {
     ? anyOnline
       ? "Mac connected"
       : removedHosts.length > 0
-        ? "Removed from this Mac"
+        ? allUnconfirmed ? "Pair again" : "Removed from this Mac"
         : anyIncompatible
           ? "Update required"
           : "Reconnecting"
@@ -321,6 +324,8 @@ export default function Agents() {
         ? filteredHost.name
         : filteredHost.host.store.connection === "removed"
           ? `${filteredHost.name} · Removed`
+          : filteredHost.host.store.connection === "unconfirmed"
+            ? `${filteredHost.name} · Pair again`
           : filteredHost.host.store.connection === "incompatible"
             ? "Update required"
             : `${filteredHost.name} · Offline`
@@ -435,7 +440,7 @@ export default function Agents() {
             ))}
 
             {removedHosts.length > 0 ? (
-              <RemovedBanner names={removedHosts.map(({ name }) => name)} />
+              <RemovedBanner names={removedHosts.map(({ name }) => name)} unconfirmed={allUnconfirmed} />
             ) : null}
             {anyIncompatible ? (
               <ProtocolBanner />
@@ -1316,7 +1321,7 @@ function ProtocolBanner() {
 
 /** A computer that removed this phone, from its Settings › Devices: it
  *  won't answer again until the phone is paired with it again. */
-function RemovedBanner({ names }: { names: string[] }) {
+function RemovedBanner({ names, unconfirmed }: { names: string[]; unconfirmed?: boolean }) {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const which = names.length === 1 && names[0] ? names[0] : names.length > 1 ? names.join(", ") : "Your Mac";
@@ -1326,7 +1331,7 @@ function RemovedBanner({ names }: { names: string[] }) {
         <Feather name="slash" size={15} color={color.errorText} />
       </View>
       <View style={styles.bannerCopy}>
-        <Text style={styles.bannerText}>{which} removed this phone</Text>
+        <Text style={styles.bannerText}>{unconfirmed ? `${which} couldn't confirm this phone` : `${which} removed this phone`}</Text>
         <Text style={styles.bannerHint}>
           To use it again, pair it again: on the Mac, Settings › Devices › Create code.
         </Text>

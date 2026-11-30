@@ -262,6 +262,12 @@ type AttachmentStore interface {
 	SaveData(sessionID string, data []byte) (string, error)
 }
 
+// SealedAttachmentStore also collects an image a phone sealed before
+// leaving it with the relay.
+type SealedAttachmentStore interface {
+	SaveSealed(ctx context.Context, sessionID, uploadID, key string) (string, error)
+}
+
 // SetAttachments installs the store images are collected into.
 func (d *Daemon) SetAttachments(store AttachmentStore) {
 	d.mu.Lock()
@@ -274,7 +280,7 @@ func (d *Daemon) SetAttachments(store AttachmentStore) {
 // All or nothing: a message that mentions two screenshots and arrives with one
 // is worse than one that fails and can be sent again, because the agent would
 // answer about the wrong picture.
-func (d *Daemon) saveAttachments(ctx context.Context, sessionID string, ids []string) ([]string, error) {
+func (d *Daemon) saveAttachments(ctx context.Context, sessionID string, ids, keys []string) ([]string, error) {
 	d.mu.Lock()
 	store := d.attachments
 	d.mu.Unlock()
@@ -282,8 +288,18 @@ func (d *Daemon) saveAttachments(ctx context.Context, sessionID string, ids []st
 		return nil, errors.New("this Mac cannot receive images — it is running without a relay")
 	}
 	paths := make([]string, 0, len(ids))
-	for _, id := range ids {
-		path, err := store.Save(ctx, sessionID, id)
+	for i, id := range ids {
+		var path string
+		var err error
+		if i < len(keys) && keys[i] != "" {
+			sealed, ok := store.(SealedAttachmentStore)
+			if !ok {
+				return nil, errors.New("this Mac cannot receive sealed images")
+			}
+			path, err = sealed.SaveSealed(ctx, sessionID, id, keys[i])
+		} else {
+			path, err = store.Save(ctx, sessionID, id)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1079,7 +1095,7 @@ func (d *Daemon) HandleFrom(
 		// A phone's images reach the relay ahead of the message, as they do
 		// for an agent; Agentman is handed their bytes, as the Mac sends them.
 		if req.Type == protocol.ReqManagerSend && len(req.UploadIDs) > 0 {
-			images, err := d.uploadedImages(ctx, req.UploadIDs)
+			images, err := d.uploadedImages(ctx, req.UploadIDs, req.UploadKeys)
 			if err != nil {
 				return protocol.Event{Type: protocol.EvtError, Error: err.Error()}
 			}
@@ -1105,7 +1121,7 @@ func (d *Daemon) HandleFrom(
 	// it.
 	var attachmentPaths []string
 	if req.Type == protocol.ReqSendMessage && len(req.UploadIDs) > 0 {
-		saved, saveErr := d.saveAttachments(ctx, req.SessionID, req.UploadIDs)
+		saved, saveErr := d.saveAttachments(ctx, req.SessionID, req.UploadIDs, req.UploadKeys)
 		if saveErr != nil {
 			return protocol.Event{
 				Type: protocol.EvtSendResult, SessionID: req.SessionID,

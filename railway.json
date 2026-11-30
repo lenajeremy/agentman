@@ -8,6 +8,7 @@
       "internal/relay/**",
       "internal/protocol/**",
       "internal/tunnel/**",
+      "internal/e2e/**",
       "Dockerfile",
       "go.mod",
       "go.sum",

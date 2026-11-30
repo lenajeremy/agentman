@@ -308,8 +308,14 @@ func runServe(ctx context.Context, args []string) error {
 			}
 			fmt.Printf("%s %s\n", stamp(), dim("relay      disconnected ("+detail+") — retrying"))
 		}
+		relayClient := client
 		client.OnPairCode = func(code, token string, expiresAt time.Time) {
-			printPairCode(relayURL, code, token, expiresAt)
+			link := PairingURL(relayURL, token)
+			if relayClient.Secure != nil {
+				macKey, secret := relayClient.Secure.NewPairing(code, token, expiresAt)
+				link = SealedPairingURL(link, macKey, secret)
+			}
+			printPairCode(link, code, expiresAt)
 		}
 		sinks = append(sinks, client)
 		fmt.Printf("%s\n", dim("relay      "+relayURL+"  account "+string(client.Account())))
@@ -370,12 +376,23 @@ func runServe(ctx context.Context, args []string) error {
 		devicesPath = filepath.Join(dir, "devices.json")
 	}
 	devices := daemon.NewDevices(devicesPath)
+	// Sealing what this Mac and its phones say to each other, so the relay
+	// can't read it: this Mac's key, beside the devices.
+	var secure *daemon.Secure
+	if client != nil && devicesPath != "" {
+		if secure, err = daemon.NewSecure(filepath.Dir(devicesPath), devices); err != nil {
+			return fmt.Errorf("end-to-end key: %w", err)
+		}
+		client.Secure = secure
+	}
 	// What removing a device and resetting pairings reach: notifications,
-	// and each user of the relay identity, added as they are made below.
+	// sealing, and each user of the relay identity, added as they are made
+	// below.
 	relayUsers := &deviceHooks{
 		forgetPush:    agent.ForgetPushOf,
 		forgetAllPush: agent.ForgetAllPush,
 		newIdentity:   func() (string, error) { return hook.NewRelayIdentity(*configHome) },
+		secure:        secure,
 	}
 	if local != nil {
 		devices.OnChange(func(list []protocol.Device) {
@@ -619,37 +636,31 @@ func runPair(ctx context.Context, args []string) error {
 		return err
 	}
 
-	relayToken, err := hook.RelayToken(*configHome)
-	if err != nil {
-		return err
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	endpoint := strings.TrimRight(relayURL, "/") + "/pair/code"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	// The running daemon makes the code: it keeps the secret the QR code
+	// carries, which a phone proves it saw when it first seals.
+	dir, err := hook.ConfigDir(*configHome)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+relayToken)
-
-	resp, err := http.DefaultClient.Do(req)
+	socket := filepath.Join(dir, "am.sock")
+	if path := os.Getenv("AGENTMAN_SOCKET"); path != "" && *configHome == "" {
+		socket = path
+	}
+	event, err := socketCall(socket)(ctx, protocol.Request{Type: protocol.ReqPairCode})
 	if err != nil {
-		return fmt.Errorf("could not reach the relay at %s: %w", relayURL, err)
+		return fmt.Errorf("agentman isn't running on this Mac, and a phone pairs with it: start it with am setup, then run am pair again")
 	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("relay refused to issue a code (HTTP %d)", resp.StatusCode)
+	if event.Type != protocol.EvtPairCode || event.PairCode == nil {
+		if event.Error != "" {
+			return errors.New(event.Error)
+		}
+		return fmt.Errorf("agentman couldn't make a code")
 	}
-
-	body, err := readPairCodeResponse(resp.Body, time.Now())
-	if err != nil {
-		return err
-	}
-
-	printPairCode(relayURL, body.Code, body.Token, time.UnixMilli(body.ExpiresAt))
+	_ = relayURL
+	printPairCode(event.PairCode.URL, event.PairCode.Code, time.UnixMilli(event.PairCode.ExpiresAt))
 	return nil
 }
 
@@ -714,7 +725,14 @@ func PairingURL(relayURL, token string) string {
 		url.QueryEscape(relay), url.QueryEscape(token))
 }
 
-func printPairCode(relayURL, code, token string, expiresAt time.Time) {
+// SealedPairingURL adds this Mac's public key and a one-time secret to a
+// pairing link. The relay never sees either: a phone that scans the code
+// learns the key it will seal with, and proves to this Mac it saw the code.
+func SealedPairingURL(link, macKey, secret string) string {
+	return link + "&k=" + url.QueryEscape(macKey) + "&s=" + url.QueryEscape(secret)
+}
+
+func printPairCode(link, code string, expiresAt time.Time) {
 	remaining := time.Until(expiresAt).Round(time.Second)
 	if remaining < 0 {
 		remaining = 0
@@ -723,7 +741,7 @@ func printPairCode(relayURL, code, token string, expiresAt time.Time) {
 	// The QR carries the long token, so scanning needs no typing and no relay
 	// address — and because that secret is 128 bits, it is not something worth
 	// guessing, unlike the ten digits below it.
-	if token != "" && isTerminal() {
+	if link != "" && isTerminal() {
 		fmt.Println()
 		// Half blocks pack two QR rows into one terminal line, which is most of
 		// why this fits on screen alongside the prompt that printed it.
@@ -738,7 +756,7 @@ func printPairCode(relayURL, code, token string, expiresAt time.Time) {
 		// The quiet zone stays for the same reason: it is the margin a scanner
 		// uses to find the code at all, and measuring showed removing it saves
 		// nothing anyway.
-		qrterminal.GenerateWithConfig(PairingURL(relayURL, token), qrterminal.Config{
+		qrterminal.GenerateWithConfig(link, qrterminal.Config{
 			// Level L, not M. Error correction exists to survive physical
 			// damage — smudges, tears, dirt on a printed label. A code drawn
 			// on a screen and scanned seconds later has none of that, and the

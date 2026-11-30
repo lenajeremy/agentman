@@ -13,9 +13,11 @@ import {
   decodeEnvelope,
 } from "./protocol";
 import { deviceInfo } from "./device";
+import { encode, newPrivateKey, Session } from "./e2e";
+import { nativeAead, nativeRandom } from "./e2e-native";
 import { newFrameId } from "./id";
 import { installId } from "./install";
-import { normalizeCredentials, normalizeRelayUrl } from "./pairing";
+import { normalizeCredentials, normalizeRelayUrl, type StoredSealing } from "./pairing";
 
 const STORAGE_KEY = "agentman.credentials";
 const PAIR_TIMEOUT_MS = 15_000;
@@ -28,6 +30,18 @@ const SECURE_OPTIONS: SecureStore.SecureStoreOptions = {
 export interface Credentials {
   relayUrl: string;
   token: string;
+  /** This phone's keys for sealing with the Mac (lib/e2e.ts). */
+  e2e?: StoredSealing;
+}
+
+/** A new private key, and the Mac's key and secret from its QR code. */
+function sealingFor(sealing?: { mac?: string; secret?: string }): StoredSealing {
+  const keys: StoredSealing = { key: encode(newPrivateKey(nativeRandom)) };
+  if (sealing?.mac && sealing.secret) {
+    keys.mac = sealing.mac;
+    keys.secret = sealing.secret;
+  }
+  return keys;
 }
 
 export async function loadCredentials(): Promise<Credentials | null> {
@@ -75,22 +89,25 @@ function parseCredentials(raw: string | null): Credentials | null {
 	}
 }
 
-/** Exchange a scanned pairing token for a device token. */
+/** Exchange a scanned pairing token for a device token. The Mac's key and
+ *  secret, when the code carried them, let the phone seal from the start. */
 export async function pairWithToken(
   relayUrl: string,
   token: string,
+  sealing?: { mac?: string; secret?: string },
 ): Promise<Credentials> {
   const payload = normalizeCredentials({ relayUrl, token });
   if (!payload) throw new Error("This pairing link is invalid. Generate a fresh one with `am pair`.");
   // Same endpoint: the relay tells a scanned token from a typed code by its
   // shape, so the client cannot pick which path it gets.
-  return pair(payload.relayUrl, payload.token);
+  return pair(payload.relayUrl, payload.token, sealing);
 }
 
 /** Exchange a pairing code for a long-lived device token. */
 export async function pair(
   relayUrl: string,
   code: string,
+  sealing?: { mac?: string; secret?: string },
 ): Promise<Credentials> {
   const base = normalizeRelayUrl(relayUrl);
   const controller = new AbortController();
@@ -109,7 +126,7 @@ export async function pair(
       throw new Error(body.error ?? "That code did not work. Generate a new one with `am pair`.");
     }
     const body = (await response.json()) as { token?: string };
-    const creds = normalizeCredentials({ relayUrl: base, token: body.token });
+    const creds = normalizeCredentials({ relayUrl: base, token: body.token, e2e: sealingFor(sealing) });
     if (!creds) throw new Error("The relay did not return a valid token.");
 
     return creds;
@@ -130,13 +147,21 @@ export type ConnectionState =
   | "incompatible"
   /** The computer removed this phone; only pairing again brings it back. */
   | "removed"
+  /** The computer can't confirm this phone's key; pairing again does. */
+  | "unconfirmed"
   | "unpaired";
 
 export interface ClientHandlers {
   onEvent(event: DaemonEvent, replyTo?: string): void;
   onControl(control: Control, replyTo?: string): void;
   onConnectionChange(state: ConnectionState, daemonOnline: boolean): void;
+  /** The credentials have changed and are to be kept: the Mac's key
+   *  learned, a secret spent, keys made for a pairing from before them. */
+  onCredentials?(creds: Credentials): void;
 }
+
+/** How long to wait for the Mac to answer a request for a session. */
+const OPEN_TIMEOUT_MS = 15_000;
 
 /**
  * Live connection to the daemon, by way of the relay.
@@ -177,13 +202,56 @@ export class Client {
   private inFlightActions = new Map<string, Request>();
   private actionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
+  /**
+   * Sealing (lib/e2e.ts). Every connection opens a session before anything
+   * else is sent, and from then on requests go sealed and only sealed
+   * events are believed. A Mac too old to seal is talked to unsealed, as
+   * before, but only one this phone has never sealed with: once the Mac's
+   * key is known, an answer that it can't seal is not the Mac's.
+   */
+  private session: Session;
+  /** "off": this Mac doesn't seal, and never has with this phone. */
+  private sealing: "on" | "off" = "on";
+  /** The id of the session request awaiting its answer. */
+  private opening: string | null = null;
+  private openTimer: ReturnType<typeof setTimeout> | null = null;
+  private reopenTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The Mac can't confirm this phone: retrying would meet the same refusal. */
+  private unconfirmed = false;
+  /** The Mac is online, by the relay's word, but no session is open yet. */
+  private daemonUp = false;
+  private lastReopen = 0;
+  /** Frames are opened and sent in order, though sealing takes a moment. */
+  private inbox: Promise<void> = Promise.resolve();
+  private outbox: Promise<void> = Promise.resolve();
+
   constructor(creds: Credentials, handlers: ClientHandlers) {
-    this.creds = creds;
     this.handlers = handlers;
+    if (!creds.e2e) {
+      // Paired before sealing: keys of its own from now on, kept with the
+      // credentials. The Mac takes them on trust, once.
+      creds = { ...creds, e2e: sealingFor() };
+      this.creds = creds;
+      // At once, so a connection made again starts from these keys.
+      this.handlers.onCredentials?.(creds);
+    }
+    this.creds = creds;
+    this.session = new Session(nativeAead, nativeRandom, creds.e2e!);
+  }
+
+  /** Whether this phone seals with the Mac: images it sends are sealed
+   *  too, and a sealed message's must be. */
+  get sealed(): boolean {
+    return this.sealing === "on";
+  }
+
+  /** Whether requests can go now: connected, and sealed if sealing. */
+  private canSend(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN && (this.sealing === "off" || this.session.ready);
   }
 
   connect(): void {
-	if (this.closed || this.incompatible || this.removed) return;
+	if (this.closed || this.incompatible || this.removed || this.unconfirmed) return;
 	if (
 	  this.ws?.readyState === WebSocket.CONNECTING ||
 	  this.ws?.readyState === WebSocket.OPEN
@@ -232,12 +300,12 @@ export class Client {
 	  if (this.ws !== ws || this.closed) return;
       this.clearConnectTimer();
       this.attempt = 0;
-      // Re-establish streaming for whatever screen is open: the relay holds no
-      // state, so a reconnect starts from nothing on its side.
-	  this.sendSubscriptions();
-	  this.resendReplayable();
-	  // Saying which phone this is, for the Mac's list of devices.
-	  this.write(newFrameId(), { type: "list_sessions", device: deviceInfo() });
+      this.inbox = Promise.resolve();
+      this.outbox = Promise.resolve();
+      // Asked again on every connection: a Mac too old to seal last time
+      // may have been updated since.
+      this.sealing = "on";
+      this.openSession();
     };
 
 	ws.onmessage = (event) => {
@@ -265,32 +333,28 @@ export class Client {
 		  this.failAction(envelope.replyTo, control.message ?? "The daemon is offline.");
 		}
         if (control.type === "hello") {
-          this.handlers.onConnectionChange("online", control.daemonOnline ?? false);
+          this.daemonUp = control.daemonOnline ?? false;
+          // With the Mac there, online once a session is open, so nothing is
+          // sent before it: until then, still connecting.
+          if (!this.daemonUp || this.canSend()) this.handlers.onConnectionChange("online", this.daemonUp);
         } else if (control.type === "daemon_online") {
-          this.handlers.onConnectionChange("online", true);
-		  // The relay rejected every command while the daemon was absent; unlike
-		  // a socket reconnect there is no onopen event to restore these.
-		  this.sendSubscriptions();
-		  this.resendReplayable();
-		  this.write(newFrameId(), { type: "list_sessions", device: deviceInfo() });
+          this.daemonUp = true;
+          // A Mac back from away has a new group key, and may have been
+          // updated to seal: a new session either way. What waits to be
+          // sent goes once it is open, or once the Mac says it can't seal.
+          this.sealing = "on";
+          this.openSession();
         } else if (control.type === "daemon_offline") {
+          this.daemonUp = false;
           this.handlers.onConnectionChange("online", false);
         }
         this.handlers.onControl(control, envelope.replyTo);
         return;
 	  }
 	  if (envelope.to === "app") {
-		const daemonEvent = decodeDaemonEvent(envelope.payload);
-		if (!daemonEvent) return;
-		if (envelope.replyTo) {
-		  if (daemonEvent.type === "page" || daemonEvent.type === "workspace" ||
-		      daemonEvent.type === "directories" || daemonEvent.type === "error") {
-			this.replayable.delete(envelope.replyTo);
-		  }
-		  if (daemonEvent.type === "send_result" || daemonEvent.type === "session_started" ||
-		      daemonEvent.type === "error") this.finishAction(envelope.replyTo);
-		}
-	    this.handlers.onEvent(daemonEvent, envelope.replyTo);
+	    // In order: opening a sealed event takes a moment, and the next one
+	    // must not overtake it.
+	    this.inbox = this.inbox.then(() => this.receive(ws, envelope)).catch(() => {});
 	  }
     };
 
@@ -303,7 +367,10 @@ export class Client {
 	  // one. It must not null out that replacement or schedule a second retry.
 	  if (this.ws !== ws) return;
 	  this.clearConnectTimer();
+	  this.clearOpenTimer();
 	  this.ws = null;
+	  this.opening = null;
+	  this.daemonUp = false;
       if (this.closed) return;
 	  for (const id of Array.from(this.inFlightActions.keys())) {
 		this.failAction(id,
@@ -311,14 +378,14 @@ export class Client {
 	  }
       // The relay already said why it hung up. Leave that on screen rather than
       // replacing it with "offline" and retrying against the same wall.
-      if (this.incompatible || this.removed) return;
+      if (this.incompatible || this.removed || this.unconfirmed) return;
       this.handlers.onConnectionChange("offline", false);
       this.scheduleRetry();
     };
   }
 
   private scheduleRetry(): void {
-    if (this.closed || this.incompatible || this.removed) return;
+    if (this.closed || this.incompatible || this.removed || this.unconfirmed) return;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     // Back off, but stay responsive: someone staring at the screen waiting for
     // it to come back should not wait 30s for the next try.
@@ -333,13 +400,160 @@ export class Client {
     this.connectTimer = null;
   }
 
+  private clearOpenTimer(): void {
+    if (this.openTimer) clearTimeout(this.openTimer);
+    this.openTimer = null;
+    if (this.reopenTimer) clearTimeout(this.reopenTimer);
+    this.reopenTimer = null;
+  }
+
+  /** Asks the Mac for a session; what waits to be sent goes once it opens. */
+  private openSession(): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN || this.sealing === "off") return;
+    this.clearOpenTimer();
+    const id = newFrameId();
+    this.opening = id;
+    this.lastReopen = Date.now();
+    this.rawWrite(id, { type: "e2e_open", e2e: this.session.ask() } as unknown as Request);
+    // A Mac that never answers, the relay having lost the request: ask again.
+    this.openTimer = setTimeout(() => {
+      if (this.ws === ws && this.opening === id && this.daemonUp) this.openSession();
+    }, OPEN_TIMEOUT_MS);
+  }
+
+  /** The Mac has moved on to another session: ask again, but not in a
+   *  loop. Asked too soon after the last time, it asks when it may. */
+  private reopen(): void {
+    if (this.sealing === "off" || this.opening || this.reopenTimer) return;
+    const wait = this.lastReopen + 2_000 - Date.now();
+    if (wait <= 0) {
+      this.openSession();
+      return;
+    }
+    const ws = this.ws;
+    this.reopenTimer = setTimeout(() => {
+      this.reopenTimer = null;
+      if (this.ws === ws && !this.closed) this.reopen();
+    }, wait);
+  }
+
+  /** Requests can go: what streams and what waits is sent. */
+  private ready(): void {
+    if (this.daemonUp) this.handlers.onConnectionChange("online", true);
+    // Re-establish streaming for whatever screen is open: the relay holds no
+    // state, so a reconnect starts from nothing on its side.
+    this.sendSubscriptions();
+    this.resendReplayable();
+    // Saying which phone this is, for the Mac's list of devices.
+    this.write(newFrameId(), { type: "list_sessions", device: deviceInfo() });
+  }
+
+  /** One frame from the Mac. */
+  private async receive(ws: WebSocket, envelope: Envelope): Promise<void> {
+    if (this.ws !== ws || this.closed) return;
+    const replyTo = envelope.replyTo;
+    let payload: unknown = envelope.payload;
+    if (envelope.sealed) {
+      if (this.sealing === "off" || !this.session.ready) return;
+      let opened: unknown;
+      try {
+        opened = await this.session.open(envelope.id, replyTo ?? "", envelope.sealed);
+      } catch {
+        return; // not the Mac's, or replayed
+      }
+      if (this.ws !== ws) return;
+      if (opened === "elsewhere") {
+        this.reopen();
+        return;
+      }
+      payload = opened;
+    } else if (this.sealing === "on") {
+      // Unsealed, only what opening a session needs is believed.
+      await this.unsealedWhileSealing(ws, replyTo, payload);
+      return;
+    }
+    this.deliver(payload, replyTo);
+  }
+
+  private async unsealedWhileSealing(ws: WebSocket, replyTo: string | undefined, payload: unknown): Promise<void> {
+    const body = payload as { type?: unknown; error?: unknown; e2e?: { mac?: unknown; box?: unknown } } | null;
+    if (!body || typeof body !== "object") return;
+    if (body.type === "e2e_reopen") {
+      this.reopen();
+      return;
+    }
+    if (!this.opening || replyTo !== this.opening) return;
+    if (body.type === "e2e_session" && typeof body.e2e?.mac === "string" && typeof body.e2e?.box === "string") {
+      let kept;
+      try {
+        kept = await this.session.accept({ mac: body.e2e.mac, box: body.e2e.box });
+      } catch {
+        // Not the Mac's answer. Ask again when the timer says.
+        return;
+      }
+      if (this.ws !== ws || this.opening !== replyTo) return;
+      this.opening = null;
+      this.clearOpenTimer();
+      const before = this.creds.e2e;
+      if (before?.mac !== kept.mac || before?.secret !== kept.secret) {
+        this.creds = { ...this.creds, e2e: kept };
+        this.session.remember(kept);
+        this.handlers.onCredentials?.(this.creds);
+      }
+      this.ready();
+      return;
+    }
+    if (body.type === "error") {
+      const message = typeof body.error === "string" ? body.error : "";
+      this.opening = null;
+      this.clearOpenTimer();
+      if (/^unsupported request/.test(message) && !this.creds.e2e?.mac) {
+        // A Mac from before sealing, and this phone has never sealed with
+        // it: as before.
+        this.sealing = "off";
+        this.ready();
+        return;
+      }
+      if (/^unsupported request/.test(message)) {
+        // A Mac this phone has sealed with, now saying it can't: not to be
+        // believed, and nothing to send unsealed meanwhile.
+        this.incompatible = true;
+        this.handlers.onConnectionChange("incompatible", false);
+        return;
+      }
+      this.unconfirmed = true;
+      this.handlers.onConnectionChange("unconfirmed", false);
+      try {
+        ws.close();
+      } catch {
+        // Already closing.
+      }
+    }
+  }
+
+  /** An event, opened: to whatever waits on it. */
+  private deliver(payload: unknown, replyTo?: string): void {
+    const daemonEvent = decodeDaemonEvent(payload);
+    if (!daemonEvent) return;
+    if (replyTo) {
+      if (daemonEvent.type === "page" || daemonEvent.type === "workspace" ||
+          daemonEvent.type === "directories" || daemonEvent.type === "error") {
+        this.replayable.delete(replyTo);
+      }
+      if (daemonEvent.type === "send_result" || daemonEvent.type === "session_started" ||
+          daemonEvent.type === "error") this.finishAction(replyTo);
+    }
+    this.handlers.onEvent(daemonEvent, replyTo);
+  }
+
   private resendReplayable(): void {
-    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    if (!this.canSend()) return;
     for (const [id, request] of this.replayable) this.write(id, request);
   }
 
   private sendSubscriptions(): void {
-    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    if (!this.canSend()) return;
     for (const sessionId of this.subscriptions) {
       this.write(newFrameId(), { type: "subscribe", sessionId });
     }
@@ -348,6 +562,10 @@ export class Client {
   /** Reconnect immediately, e.g. when the app returns to the foreground. */
   poke(): void {
 	if (this.ws?.readyState === WebSocket.OPEN) {
+	  if (!this.canSend()) {
+	    if (!this.opening) this.openSession();
+	    return;
+	  }
       this.resendReplayable();
       this.send({ type: "list_sessions" });
 	  return;
@@ -370,10 +588,10 @@ export class Client {
 	  // broken caller cannot retain arbitrary request state forever.
 	  if (this.replayable.size >= 64) return null;
 	  this.replayable.set(id, request);
-	  if (this.ws?.readyState === WebSocket.OPEN) this.write(id, request);
+	  if (this.canSend()) this.write(id, request);
 	  return id;
 	}
-	if (this.ws?.readyState !== WebSocket.OPEN) return null;
+	if (!this.canSend()) return null;
 	if (request.clientId && isAction(request)) {
 	  this.inFlightActions.set(id, request);
 	  this.actionTimers.set(id, setTimeout(() => {
@@ -411,12 +629,31 @@ export class Client {
     }) ? id : null;
   }
 
+  /** Sends a request: sealed, unless this Mac doesn't seal. */
   private write(id: string, request: Request): boolean {
+    if (!this.canSend()) return false;
+    if (this.sealing === "off") return this.rawWrite(id, request);
+    const ws = this.ws!;
+    const session = this.session;
+    request = withUploadKeys(request);
+    // In order: each is numbered as it is sealed, and the Mac refuses one
+    // numbered lower than the last.
+    this.outbox = this.outbox.then(async () => {
+      const sealed = await session.seal(id, request);
+      if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+      const envelope: Envelope = { v: PROTOCOL_VERSION, id, to: "daemon", payload: null, sealed };
+      ws.send(JSON.stringify(envelope));
+    }).catch(() => {});
+    return true;
+  }
+
+  /** Sends a request as it is: unsealed, so no upload's key goes with it. */
+  private rawWrite(id: string, request: Request): boolean {
     const envelope: Envelope = {
       v: PROTOCOL_VERSION,
       id,
       to: "daemon",
-      payload: request,
+      payload: withoutUploadKeys(request),
     };
 	if (this.ws?.readyState !== WebSocket.OPEN) return false;
 	try {
@@ -480,6 +717,7 @@ export class Client {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
     this.clearConnectTimer();
+    this.clearOpenTimer();
     this.ws?.close();
     this.ws = null;
 	this.replayable.clear();
@@ -487,6 +725,24 @@ export class Client {
 	for (const timer of this.actionTimers.values()) clearTimeout(timer);
 	this.actionTimers.clear();
   }
+}
+
+/** An upload sealed by lib/upload.ts is named id~key until the request
+ *  goes: sealed, the key goes beside the id; unsealed, never. */
+function withUploadKeys(request: Request): Request {
+  const ids = request.uploadIds;
+  if (!ids?.some((id) => id.includes("~"))) return request;
+  return {
+    ...request,
+    uploadIds: ids.map((id) => id.split("~")[0]),
+    uploadKeys: ids.map((id) => id.split("~")[1] ?? ""),
+  };
+}
+
+function withoutUploadKeys(request: Request): Request {
+  const ids = request.uploadIds;
+  if (!ids?.some((id) => id.includes("~"))) return request;
+  return { ...request, uploadIds: ids.map((id) => id.split("~")[0]) };
 }
 
 function isAction(request: Request): boolean {

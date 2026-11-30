@@ -61,3 +61,12 @@ export function simulatorLocked(): boolean {
   if (Platform.OS !== "ios" || Constants.isDevice) return false;
   return Settings.get("AGENTMAN_LOCK") === "on";
 }
+
+/**
+ * Whether a simulator started on a pairing link with `-AGENTMAN_PAIR auto`
+ * pairs at once, as if Pair device were tapped: for testing pairing end to
+ * end, where nothing outside can tap. Never on a phone.
+ */
+export function simulatorPairs(): boolean {
+  return simulatorRoute() !== null && Settings.get("AGENTMAN_PAIR") === "auto";
+}

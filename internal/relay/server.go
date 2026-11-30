@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/lenajeremy/agentman/internal/e2e"
 	"github.com/lenajeremy/agentman/internal/protocol"
 	"github.com/lenajeremy/agentman/internal/tunnel"
 )
@@ -25,6 +26,10 @@ const (
 	// scrollback with long tool output, small enough to bound memory per
 	// connection.
 	maxFrame = 4 << 20
+	// maxDaemonFrame bounds a frame from a daemon: maxFrame, and room for
+	// sealing it, which makes it a third bigger. The daemon is told it as
+	// it connects.
+	maxDaemonFrame = 6 << 20
 	// App requests contain at most a 64 KiB message plus envelope metadata.
 	// Daemon events may legitimately be much larger, but accepting 4 MiB from
 	// an app only increases relay/daemon allocation exposure.
@@ -315,14 +320,18 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	// flag from the caller matters: otherwise anyone could claim this path and
 	// skip the limits that protect the typed code.
 	if IsPairingToken(code) {
-		account, ok := s.hub.RedeemPairingCode(code)
-		if !ok {
+		account, found, online := s.hub.RedeemPairingCodeIfOnline(code)
+		if !found {
 			writeJSON(w, http.StatusForbidden, map[string]string{
 				"error": "this pairing has expired — scan a fresh code",
 			})
 			return
 		}
-		s.issueDeviceToken(w, account, body.DeviceID)
+		if !online {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": computerAway})
+			return
+		}
+		s.issueDeviceToken(w, account, body.DeviceID, code)
 		return
 	}
 
@@ -342,9 +351,16 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	account, ok := s.hub.RedeemPairingCode(code)
+	account, found, online := s.hub.RedeemPairingCodeIfOnline(code)
+	ok := found && online
+	// A code found while its computer is away counts as a failed attempt
+	// too: it is left for later, and must not be tried for free meanwhile.
 	s.perClientFailures.release(client, time.Now(), !ok)
 	s.globalFailures.release("", time.Now(), !ok)
+	if found && !online {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": computerAway})
+		return
+	}
 	if !ok {
 		// Deliberately vague: distinguishing "wrong" from "expired" would help
 		// someone probing the code space more than it helps a real user.
@@ -354,7 +370,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.issueDeviceToken(w, account, body.DeviceID)
+	s.issueDeviceToken(w, account, body.DeviceID, code)
 }
 
 func isTimeout(err error) bool {
@@ -362,8 +378,12 @@ func isTimeout(err error) bool {
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
+// computerAway answers a code whose computer isn't connected: kept, to be
+// tried again once it is.
+const computerAway = "the computer that made this code isn't connected right now — try again in a moment"
+
 // issueDeviceToken completes a successful pairing.
-func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, deviceID string) {
+func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, deviceID, code string) {
 	if deviceID == "" {
 		deviceID = "device"
 	}
@@ -379,6 +399,12 @@ func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, devi
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not issue token"})
 		return
+	}
+	// The daemon that asked for the code hears which token it went to,
+	// before the phone can connect with it: a phone that typed the code can
+	// prove nothing to the Mac itself.
+	if _, _, tokenID, err := VerifyDeviceTokenID(s.secret, token); err == nil {
+		s.notifyDaemon(account, protocol.Control{Type: protocol.CtlPaired, Code: code, TokenID: tokenID})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
@@ -564,12 +590,14 @@ func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.releaseConnection(client)
 
+	w.Header().Set(protocol.MaxFrameHeader, strconv.Itoa(maxDaemonFrame))
 	ws, err := s.accept(w, r)
 	if err != nil {
 		return
 	}
-	// Keep the daemon at accept's maxFrame. It publishes history pages and
-	// session snapshots that are legitimately far larger than any app request.
+	// A daemon publishes history pages and session snapshots legitimately
+	// far larger than any app request, and seals them.
+	ws.SetReadLimit(maxDaemonFrame)
 	conn := newWSConn(ws)
 	defer conn.Close()
 
@@ -1084,7 +1112,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	mime, _, ok := sniffImage(data)
+	// A sealed upload is a box only the Mac can open: kept as it is, and
+	// the Mac decides what it was.
+	mime, ok := e2e.SealedUploadType, true
+	if r.Header.Get("Content-Type") != e2e.SealedUploadType {
+		mime, _, ok = sniffImage(data)
+	}
 	if !ok {
 		writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{
 			"error": "only PNG, JPEG, GIF and WebP images can be sent",

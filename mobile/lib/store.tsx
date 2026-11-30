@@ -128,6 +128,9 @@ export interface Store {
   pushActive: boolean;
   credentials: Credentials | null;
   connection: ConnectionState;
+  /** Whether what this phone and the Mac say to each other is sealed, so
+   *  the relay can't read it: images sent are sealed too. */
+  sealed: boolean;
   /** Whether the Mac itself is reachable, which is distinct from the relay. */
   daemonOnline: boolean;
   /** Which agentman the Mac runs and what is newer, from its last session
@@ -369,15 +372,24 @@ function notifyQuestion(session: Session, prefs: NotifyPrefs, agentmanOn: boolea
   }).catch(() => {});
 }
 
-export function StoreProvider({ children, credentials, signIn, signOut }: {
+export function StoreProvider({ children, credentials, signIn, signOut, keep }: {
   children: React.ReactNode;
   credentials: Credentials | null;
   signIn: Store["signIn"];
   signOut: Store["signOut"];
+  /** Keeps credentials their connection changed (lib/fleet.tsx). */
+  keep?: (credentials: Credentials) => void;
 }) {
+  // The newest credentials for this pairing: the connection changes them
+  // (keys made, the Mac's learned), and a connection made again must start
+  // from those, or the phone would offer the Mac a key it doesn't know.
+  const kept = useRef<Credentials | null>(null);
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
   const scope = credentials ? draftNamespace(credentials) : "unpaired";
   const [ready, setReady] = useState(false);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const [sealed, setSealed] = useState(false);
   const [daemonOnline, setDaemonOnline] = useState(false);
   const [daemonInfo, setDaemonInfo] = useState<DaemonInfo | null>(null);
   // Whether Agentman is on, for alerts raised outside a render.
@@ -946,7 +958,13 @@ export function StoreProvider({ children, credentials, signIn, signOut }: {
       clearLaunchRequests();
       clearAskRequests();
       clientRef.current?.close();
-      const client = new Client(creds, {
+      const latest = kept.current && kept.current.token === creds.token && kept.current.relayUrl === creds.relayUrl
+        ? kept.current : creds;
+      const client = new Client(latest, {
+        onCredentials: (next) => {
+          kept.current = next;
+          keepRef.current?.(next);
+        },
         onEvent: handleEvent,
         onControl: (control, replyTo) => {
           if (control.type === "daemon_offline" && control.lastSeenAt) {
@@ -1019,6 +1037,7 @@ export function StoreProvider({ children, credentials, signIn, signOut }: {
         onConnectionChange: (state, online) => {
           setConnection(state);
           setDaemonOnline(online);
+          setSealed(client.sealed);
           // Nothing waiting on the Mac can be answered while it is away, so
           // it is told now rather than when its timer runs out.
           if (!online) {
@@ -1228,6 +1247,7 @@ export function StoreProvider({ children, credentials, signIn, signOut }: {
     () => ({
       ready,
       credentials,
+      sealed,
       connection,
       daemonOnline,
       daemonInfo,
@@ -1932,7 +1952,7 @@ export function StoreProvider({ children, credentials, signIn, signOut }: {
         };
       },
     }),
-    [signIn, signOut, pushActive, scope, ready, credentials, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest],
+    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest],
   );
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;

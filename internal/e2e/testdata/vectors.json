@@ -1,0 +1,20 @@
+{
+  "macPrivate": "NIpin1zu0DLD6HBuxH2b-vsA-0JQsBjdllQ1ylDLg24",
+  "phonePrivate": "RVadpX9Le_Ry16hk70eBRRyuY4P-6fsK5AxZqhzkdbc",
+  "macPublic": "js2NqtqUd5oNjqoWtw7UlvbRh8L0bO3vdWXQLQyaqFg",
+  "phonePublic": "posD-Btwgg-OkMFbBgQsYJ65IrKyFSIIhkZCQYs7xHQ",
+  "deviceKey": "hqM21fKV0y2XbMm_lPx23p5nABq4LOaI9JAb51R8sv0",
+  "session": "Pzrx7Ou9FBCrQX7A0nu_yw",
+  "requestKey": "lowKhUW926nZJMCgIA_ZmfbB1_1TAic310ZnE-aRBTQ",
+  "secret": "K7gNU3sdo-OL0wNhqoVWhg",
+  "proof": "STjeZqH_a-9GKQih2MG7u0kXSxev83dDDYQimFzLavQ",
+  "nonce": "eDd7UldXtJRCf4kB",
+  "plaintext": "{\"s\":1,\"p\":{\"type\":\"list_sessions\"}}",
+  "requestId": "r1",
+  "requestBox": "eDd7UldXtJRCf4kBNOPH9BI6ZYEmE4IntF-m5pCtc9fcGWN2Klvdtio8splindz14hphz7tOKzS3KSLTXXPQSA",
+  "eventId": "e1",
+  "replyTo": "r1",
+  "group": "rZNvy-1jH6Z-BcPqA5U5BSIcnUavBha3C63xBalm-xE",
+  "eventBox": "eDd7UldXtJRCf4kBNvtky6PjdLDOAyxyzyj4LYXubAUGuOZX-2Hcoe0hLhj_LyoRwrAjRNaX2nBArpFHjAOHPw",
+  "sessionBox": "eDd7UldXtJRCf4kBpFakbWz5lfHRwoO78wIsMkVe8XziVDJIW4kMZ8Cte_5rGTOYBnS3fYS5ljuv9vJsJVnxEQ"
+}

@@ -246,13 +246,20 @@ func TestAppFrameReachesDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, data, err := daemon.Read(ctx)
-	if err != nil {
-		t.Fatalf("daemon did not receive the app's request: %v", err)
-	}
+	// The relay's own word to the daemon, that the code was redeemed, comes
+	// first.
 	var got protocol.Envelope
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
+	for {
+		_, data, err := daemon.Read(ctx)
+		if err != nil {
+			t.Fatalf("daemon did not receive the app's request: %v", err)
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.To != protocol.PeerRelay {
+			break
+		}
 	}
 	if got.ID != "req-1" {
 		t.Errorf("frame id = %q, want the app's original id", got.ID)
@@ -291,6 +298,8 @@ func TestPairBodyTimeoutReleasesCapacity(t *testing.T) {
 	server, ts := newTestServer(t)
 	server.pairingRequests = make(chan struct{}, 1)
 	server.pairingReadTimeout = 250 * time.Millisecond
+	// A code is redeemed only while its computer is connected.
+	server.hub.AddDaemon(DeriveAccount("daemon-token"), nopConn{})
 
 	secrets, err := server.hub.NewPairing(DeriveAccount("daemon-token"))
 	if err != nil {
@@ -358,6 +367,7 @@ func TestPairBodyTimeoutReleasesCapacity(t *testing.T) {
 
 func TestPairBodySizeLimitIsPreserved(t *testing.T) {
 	server, ts := newTestServer(t)
+	server.hub.AddDaemon(DeriveAccount("daemon-token"), nopConn{})
 	secrets, err := server.hub.NewPairing(DeriveAccount("daemon-token"))
 	if err != nil {
 		t.Fatal(err)
@@ -494,6 +504,7 @@ func TestOneCallersGuessingDoesNotAffectAnother(t *testing.T) {
 	// X-Forwarded-For the caller is known exactly, so a failure is charged to
 	// them alone and no innocent user is ever caught in it.
 	server, ts := newTestServer(t)
+	server.hub.AddDaemon(DeriveAccount("victim-daemon"), nopConn{})
 	code, err := server.hub.NewPairingCode(DeriveAccount("victim-daemon"))
 	if err != nil {
 		t.Fatal(err)
@@ -572,6 +583,7 @@ func TestSuccessfulPairingSpendsNoBudget(t *testing.T) {
 	// legitimate use would eventually rate limit itself.
 	server, ts := newTestServer(t)
 	account := DeriveAccount("busy-daemon")
+	server.hub.AddDaemon(account, nopConn{})
 
 	for range 40 {
 		code, err := server.hub.NewPairingCode(account)
@@ -593,6 +605,7 @@ func TestScannedTokenPairsAndIsNotRateLimited(t *testing.T) {
 	// pairing by scanning.
 	server, ts := newTestServer(t)
 	account := DeriveAccount("daemon-token")
+	server.hub.AddDaemon(account, nopConn{})
 
 	secrets, err := server.hub.NewPairing(account)
 	if err != nil {
@@ -626,6 +639,7 @@ func TestRedeemingOneSecretRetiresTheOther(t *testing.T) {
 	// A pairing consumed by scanning must not still be redeemable by typing,
 	// or the unused half would linger as a second way in for its full minute.
 	server, ts := newTestServer(t)
+	server.hub.AddDaemon(DeriveAccount("daemon-token"), nopConn{})
 	secrets, err := server.hub.NewPairing(DeriveAccount("daemon-token"))
 	if err != nil {
 		t.Fatal(err)
@@ -723,5 +737,50 @@ func TestAppendingProxyKeysOnTheAddressItSaw(t *testing.T) {
 	// An overwriting proxy leaves one address: the caller's.
 	if got := key("203.0.113.8"); got != "203.0.113.8" {
 		t.Errorf("one address: %q", got)
+	}
+}
+
+// A sealed frame is a third bigger than the frame it seals. The relay says,
+// as a daemon connects, how big a frame it takes, and takes one that big.
+func TestADaemonMaySendSealedFramesBiggerThanBefore(t *testing.T) {
+	server, ts := newTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const token = "daemon-token-big-frames"
+	daemon, resp, err := websocket.Dial(ctx, wsAddr(ts.URL)+"/ws/daemon", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer daemon.CloseNow()
+	if got := resp.Header.Get(protocol.MaxFrameHeader); got != "6291456" {
+		t.Fatalf("the relay said %q", got)
+	}
+	for online, _ := server.hub.DaemonOnline(DeriveAccount(token)); !online; online, _ = server.hub.DaemonOnline(DeriveAccount(token)) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	appToken := pairAs(t, ts.URL, token, "install-bigframes1")
+	app, _, err := dialApp(ctx, ts.URL, appToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.CloseNow()
+	app.SetReadLimit(8 << 20)
+
+	big := protocol.Envelope{V: protocol.Version, ID: "big", To: protocol.PeerApp,
+		Sealed: &protocol.Sealed{K: "epoch", B: strings.Repeat("A", 5<<20)}}
+	frame, _ := json.Marshal(big)
+	if err := daemon.Write(ctx, websocket.MessageText, frame); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, data, err := app.Read(ctx)
+		if err != nil {
+			t.Fatalf("the big frame never arrived: %v", err)
+		}
+		if len(data) > 5<<20 {
+			return
+		}
 	}
 }

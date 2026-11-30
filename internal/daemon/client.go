@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +71,12 @@ type Client struct {
 	// Refused says whether a device's connection carries a removed token:
 	// its requests are answered with an error and go no further.
 	Refused func(deviceID string) bool
+	// Secure seals what goes to phones and opens what comes from them;
+	// without it nothing is sealed.
+	Secure *Secure
+	// sealMu keeps sealed events in the order they are numbered: a phone
+	// takes none numbered lower than the last it took.
+	sealMu sync.Mutex
 }
 
 // NewClient creates a relay client. The URL may use http(s) or ws(s).
@@ -135,19 +143,72 @@ func (c *Client) Send(event protocol.Event) error {
 		return nil
 	}
 
-	envelope, err := protocol.NewEnvelope(newID(), protocol.PeerApp, event)
+	return c.emit(conn, "", event, false)
+}
+
+// sendSealed numbers, seals and queues one event, all three in one go:
+// two events numbered in one order and queued in the other would have the
+// phone drop the first as a replay.
+func (c *Client) sendSealed(conn *daemonRelayConn, replyTo string, payload json.RawMessage) error {
+	c.sealMu.Lock()
+	defer c.sealMu.Unlock()
+	envelope := protocol.Envelope{V: protocol.Version, ID: newID(), ReplyTo: replyTo, To: protocol.PeerApp}
+	sealed, err := c.Secure.SealEvent(envelope.ID, replyTo, payload)
 	if err != nil {
 		return err
 	}
+	envelope.Sealed = sealed
 	frame, err := json.Marshal(envelope)
 	if err != nil {
 		return err
 	}
-	if len(frame) > maxFrame {
+	if len(frame) > conn.limit {
 		return fmt.Errorf("daemon: event exceeds websocket frame limit")
 	}
-
 	return conn.Send(frame)
+}
+
+// SendUnsealed sends an event every phone can read, sealing or not: only
+// for one that says nothing a phone may not, such as EvtE2EReopen.
+func (c *Client) SendUnsealed(event protocol.Event) error {
+	c.mu.Lock()
+	conn := c.ws
+	c.mu.Unlock()
+	if conn == nil {
+		return nil
+	}
+	return c.emit(conn, "", event, true)
+}
+
+// emit sends an event to the phones: sealed, to those with a session, and
+// unsealed, to those connected that talk unsealed. Only an answer to
+// e2e_open, or a refusal, goes unsealed alone.
+func (c *Client) emit(conn *daemonRelayConn, replyTo string, event protocol.Event, unsealedOnly bool) error {
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	sealed, unsealed := false, true
+	if c.Secure != nil && !unsealedOnly {
+		sealed, unsealed = c.Secure.Audience()
+	}
+	if sealed {
+		if err := c.sendSealed(conn, replyTo, payload); err != nil {
+			return err
+		}
+	}
+	if unsealed {
+		envelope := protocol.Envelope{V: protocol.Version, ID: newID(), ReplyTo: replyTo, To: protocol.PeerApp, Payload: payload}
+		frame, err := json.Marshal(envelope)
+		if err != nil {
+			return err
+		}
+		if len(frame) > maxFrame {
+			return fmt.Errorf("daemon: event exceeds websocket frame limit")
+		}
+		return conn.Send(frame)
+	}
+	return nil
 }
 
 // SendRemoved tells the relay the removed device tokens, the whole list, so
@@ -286,7 +347,7 @@ func (c *Client) connectOnce(
 	c.mu.Lock()
 	token := c.token
 	c.mu.Unlock()
-	ws, _, err := websocket.Dial(dialCtx, c.url+"/ws/daemon", &websocket.DialOptions{
+	ws, resp, err := websocket.Dial(dialCtx, c.url+"/ws/daemon", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
 	})
 	if err != nil {
@@ -303,6 +364,7 @@ func (c *Client) connectOnce(
 		return errors.New("daemon: relay identity changed while connecting")
 	}
 	conn := newDaemonRelayConn(ws)
+	conn.limit = frameLimit(resp)
 	c.ws = conn
 	c.mu.Unlock()
 	connectionCtx, stopConnection := context.WithCancel(ctx)
@@ -312,6 +374,9 @@ func (c *Client) connectOnce(
 	defer func() {
 		stopConnection()
 		dispatch.close()
+		if c.Secure != nil {
+			c.Secure.Disconnected()
+		}
 		lost := c.OnDeviceUnreachable
 		if lost == nil {
 			lost = c.OnDeviceDisconnected
@@ -374,7 +439,7 @@ func (c *Client) connectOnce(
 		// A removed device: the relay drops it on hearing the list, and this
 		// is for anything that got through before.
 		if c.Refused != nil && c.Refused(envelope.From) {
-			c.sendReplyOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtError, Error: "this device was removed from this Mac"})
+			c.refuseOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtError, Error: "this device was removed from this Mac"})
 			continue
 		}
 		devices[envelope.From] = struct{}{}
@@ -382,9 +447,52 @@ func (c *Client) connectOnce(
 			c.OnDeviceSeen(envelope.From)
 		}
 
+		if envelope.Sealed != nil {
+			if c.Secure == nil {
+				continue
+			}
+			req, err := c.Secure.Unseal(envelope.From, envelope)
+			if err != nil {
+				// Open a session again: the phone that sealed this will, and
+				// anything else is told nothing it didn't know.
+				c.refuseOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtE2EReopen, Error: err.Error()})
+				continue
+			}
+			// A sealed message's images are sealed too: one left unsealed
+			// with the relay could be swapped for another.
+			if len(req.UploadKeys) != len(req.UploadIDs) || slices.Contains(req.UploadKeys, "") {
+				// Answered sealed: the phone believes nothing else from a Mac
+				// it seals with.
+				refusal := protocol.Event{Type: protocol.EvtError, Error: "a sealed message's images must be sealed too"}
+				if req.ClientID != "" {
+					refusal = protocol.Event{Type: protocol.EvtSendResult, SessionID: req.SessionID, ClientID: req.ClientID,
+						Status: protocol.StatusFailed, Error: refusal.Error}
+				}
+				c.sendReplyOn(conn, envelope.ID, refusal)
+				continue
+			}
+			dispatch.dispatch(envelope.From, envelope.ID, req)
+			continue
+		}
 		req, err := DecodeRequest(envelope.Payload)
 		if err != nil {
 			continue
+		}
+		// Keys travel sealed or not at all.
+		req.UploadKeys = nil
+		if c.Secure != nil {
+			if req.Type == protocol.ReqE2EOpen {
+				answer, err := c.Secure.Open(envelope.From, req.E2E)
+				if err != nil {
+					answer = protocol.Event{Type: protocol.EvtError, Error: err.Error()}
+				}
+				c.refuseOn(conn, envelope.ID, answer)
+				continue
+			}
+			if err := c.Secure.Unsealed(envelope.From); err != nil {
+				c.refuseOn(conn, envelope.ID, protocol.Event{Type: protocol.EvtError, Error: err.Error()})
+				continue
+			}
 		}
 		dispatch.dispatch(envelope.From, envelope.ID, req)
 	}
@@ -444,28 +552,33 @@ func (c *Client) handleControl(envelope protocol.Envelope) string {
 			return ""
 		}
 	}
+	if control.Type == protocol.CtlPaired && c.Secure != nil {
+		c.Secure.Redeemed(control.Code, control.TokenID)
+		return ""
+	}
 	if control.Type == protocol.CtlPairCode && c.OnPairCode != nil {
 		c.OnPairCode(control.Code, control.Token, time.UnixMilli(control.ExpiresAt))
 	}
-	if control.Type == protocol.CtlAppDisconnected &&
-		control.DeviceID != "" && c.OnDeviceDisconnected != nil {
-		c.OnDeviceDisconnected(control.DeviceID)
+	if control.Type == protocol.CtlAppDisconnected && control.DeviceID != "" {
+		if c.Secure != nil {
+			c.Secure.Left(control.DeviceID)
+		}
+		if c.OnDeviceDisconnected != nil {
+			c.OnDeviceDisconnected(control.DeviceID)
+		}
 		return control.DeviceID
 	}
 	return ""
 }
 
 func (c *Client) sendReplyOn(conn *daemonRelayConn, replyTo string, event protocol.Event) {
-	envelope, err := protocol.NewEnvelope(newID(), protocol.PeerApp, event)
-	if err != nil {
-		return
-	}
-	envelope.ReplyTo = replyTo
-	frame, err := json.Marshal(envelope)
-	if err != nil || len(frame) > maxFrame {
-		return
-	}
-	_ = conn.Send(frame)
+	_ = c.emit(conn, replyTo, event, false)
+}
+
+// refuseOn answers a request unsealed: it couldn't be taken, so nothing
+// sealed is owed to it.
+func (c *Client) refuseOn(conn *daemonRelayConn, replyTo string, event protocol.Event) {
+	_ = c.emit(conn, replyTo, event, true)
 }
 
 var (
@@ -484,7 +597,22 @@ type daemonSocket interface {
 // daemonRelayConn is the single writer for one relay websocket. Daemon event
 // producers enqueue without performing network I/O; one goroutine preserves
 // event/reply order and owns both data writes and keepalive pings.
+// frameLimit is the largest frame the relay takes from this daemon: what it
+// said as the connection opened, within reason, or maxFrame.
+func frameLimit(resp *http.Response) int {
+	if resp == nil {
+		return maxFrame
+	}
+	said, err := strconv.Atoi(resp.Header.Get(protocol.MaxFrameHeader))
+	if err != nil || said < maxFrame {
+		return maxFrame
+	}
+	return min(said, 8<<20)
+}
+
 type daemonRelayConn struct {
+	// limit is the largest frame the relay takes: frameLimit.
+	limit       int
 	ws          daemonSocket
 	outbound    chan []byte
 	done        chan struct{}
@@ -499,7 +627,7 @@ func newDaemonRelayConn(ws daemonSocket) *daemonRelayConn {
 
 func newDaemonRelayConnWithQueue(ws daemonSocket, capacity int) *daemonRelayConn {
 	conn := &daemonRelayConn{
-		ws: ws, outbound: make(chan []byte, capacity), done: make(chan struct{}),
+		ws: ws, outbound: make(chan []byte, capacity), done: make(chan struct{}), limit: maxFrame,
 	}
 	go conn.writeLoop()
 	return conn

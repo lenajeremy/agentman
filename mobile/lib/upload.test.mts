@@ -73,3 +73,17 @@ test("a response without an id is refused", async () => {
   stubFetch(() => json({}));
   await assert.rejects(uploadImage("https://relay", "t", "AAAA"), /upload id/);
 });
+
+test("sealed, the relay is given a box it can't read, and the key rides with the id", async () => {
+  const calls = stubFetch(() => json({ id: "TICKET" }));
+  const id = await uploadImage("https://agentman.online", "device-token", "AAAA", undefined,
+    async () => ({ box: new Uint8Array([9, 9, 9]), key: "KEY" }));
+  assert.equal(id, "TICKET~KEY");
+  assert.equal((calls[0].init.headers as Record<string, string>)["Content-Type"], "application/x-agentman-sealed");
+  assert.deepEqual(Array.from(calls[0].init.body as Uint8Array), [9, 9, 9]);
+});
+
+test("an id with the key's separator in it is not the relay's", async () => {
+  stubFetch(() => json({ id: "TICK~ET" }));
+  await assert.rejects(uploadImage("https://agentman.online", "device-token", "AAAA"));
+});

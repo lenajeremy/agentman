@@ -113,11 +113,11 @@ func (d *Daemon) saveInlineImages(sessionID string, images []protocol.InlineImag
 // uploadedImages collects a phone's images for a message to Agentman and
 // returns their bytes. They are filed as an agent's are, read back, and the
 // files removed: Agentman keeps its own copies with the conversation.
-func (d *Daemon) uploadedImages(ctx context.Context, ids []string) ([]protocol.InlineImage, error) {
+func (d *Daemon) uploadedImages(ctx context.Context, ids, keys []string) ([]protocol.InlineImage, error) {
 	if len(ids) > maxUploadIDs {
 		return nil, fmt.Errorf("send at most %d images at a time", maxUploadIDs)
 	}
-	paths, err := d.saveAttachments(ctx, "agentman", ids)
+	paths, err := d.saveAttachments(ctx, "agentman", ids, keys)
 	if err != nil {
 		return nil, err
 	}
