@@ -242,6 +242,7 @@ func (s *Secure) Open(conn string, open *protocol.E2EOpen) (protocol.Event, erro
 	}
 	session := &secureSession{id: e2e.Encode(id), conn: conn, token: token, key: requestKey}
 	state := s.connLocked(conn)
+	state.unsealed = false
 	state.sessions = append(state.sessions, session.id)
 	s.sessions[session.id] = session
 	for len(state.sessions) > maxSessionsPerConn {
@@ -363,13 +364,19 @@ func (s *Secure) Unsealed(conn string) error {
 }
 
 // Audience says how events must go out: sealed, for the phones with a
-// session; unsealed, for those connected that talk unsealed.
+// session; unsealed, for those connected that talk unsealed and still may.
+// That is asked of the device each time, not remembered of the connection:
+// one that has sealed since, or been removed, hears nothing unsealed, even
+// if the relay never says it left.
 func (s *Secure) Audience() (sealed, unsealed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, state := range s.conns {
+	for conn, state := range s.conns {
 		sealed = sealed || len(state.sessions) > 0
-		unsealed = unsealed || state.unsealed
+		if state.unsealed && !unsealed {
+			token := tokenOf(conn)
+			unsealed = token != "" && s.devices.MayTalkUnsealed(token) && !s.devices.Refused(conn)
+		}
 	}
 	return sealed, unsealed
 }

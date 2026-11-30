@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -56,5 +57,44 @@ func TestATypedCodeGoesToTheTokenThatRedeemedIt(t *testing.T) {
 	}
 	if _, err := secure.Open(conn("t0000000000000002"), opener()); err != nil {
 		t.Fatalf("the token that redeemed the code was refused: %v", err)
+	}
+}
+
+// A phone paired before sealing hears events unsealed only while it still
+// may: once it seals, or is removed, it hears nothing unsealed, even if the
+// relay never says it left.
+func TestUnsealedEventsStopWhenThePhoneMayNoLongerHaveThem(t *testing.T) {
+	for _, how := range []string{"seals", "is removed"} {
+		t.Run(how, func(t *testing.T) {
+			dir := t.TempDir()
+			known := `[{"id":"acc-p01","name":"Old iPhone","firstSeen":1,"lastSeen":2}]`
+			if err := os.WriteFile(filepath.Join(dir, "devices.json"), []byte(known), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			devices := NewDevices(filepath.Join(dir, "devices.json"))
+			secure, err := NewSecure(dir, devices)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := "acc-p01-t00000000000000a1-1"
+			devices.Seen(conn)
+			if err := secure.Unsealed(conn); err != nil {
+				t.Fatalf("the old phone was refused: %v", err)
+			}
+			if _, unsealed := secure.Audience(); !unsealed {
+				t.Fatal("the old phone isn't heard unsealed")
+			}
+			if how == "seals" {
+				key, _ := e2e.NewKey()
+				if _, err := secure.Open(conn, &protocol.E2EOpen{Pub: e2e.Encode(key.PublicKey().Bytes()), Nonce: e2e.Encode(e2e.Random(16))}); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, _, err := devices.Remove("acc-p01"); err != nil {
+				t.Fatal(err)
+			}
+			if _, unsealed := secure.Audience(); unsealed {
+				t.Fatalf("after it %s, events still go out unsealed", how)
+			}
+		})
 	}
 }
