@@ -112,6 +112,7 @@ struct NewAgentView: View {
             }
         }
         .onChange(of: store.newAgentPreset) { _, _ in applyPreset() }
+        .onChange(of: store.newTaskWords) { _, _ in applyPreset() }
     }
 
     private var canStart: Bool { !starting && !folder.isEmpty }
@@ -180,6 +181,11 @@ struct NewAgentView: View {
     }
 
     private func applyPreset() {
+        if let words = store.newTaskWords {
+            store.newTaskWords = nil
+            message = words
+            focused = true
+        }
         guard let preset = store.newAgentPreset else { return }
         store.newAgentPreset = nil
         folder = preset.folder

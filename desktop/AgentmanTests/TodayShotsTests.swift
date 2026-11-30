@@ -60,4 +60,21 @@ extension SiteShotsTests {
             }
         }
     }
+
+    /// ⌘K over Today: nothing typed, a word, and a question; New, and one
+    /// in Classic.
+    func testRenderSearch() throws {
+        let shots = try out
+        let theme = ThemeChoice.shared.theme
+        defer { ThemeChoice.shared.theme = theme }
+        for (look, query, name) in [(AppTheme.site, "", "search-empty"), (.site, "onboard", "search-word"),
+                                    (.site, "which agent touched the receipts?", "search-question"),
+                                    (.classic, "onboard", "search-word-classic")] {
+            ThemeChoice.shared.theme = look
+            let world = try world()
+            world.store.selection = .manager
+            try shoot(ZStack { ContentView(); CommandPalette(query: query) }, size: CGSize(width: 1440, height: 900), dark: false,
+                      store: world.store, wait: 2.0, prepare: Self.caretAtEnd, to: shots.appendingPathComponent("\(name).png"))
+        }
+    }
 }

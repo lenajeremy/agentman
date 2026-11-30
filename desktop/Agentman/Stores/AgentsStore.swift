@@ -83,6 +83,8 @@ final class AgentsStore {
     /// What the New Agent page opens on, when something sends the user there
     /// to start one in a particular place.
     var newAgentPreset: NewAgentPreset?
+    /// Words for the New task box, from a search: "New task: “…”".
+    var newTaskWords: String?
     /// The command palette, over the main window.
     var showPalette = false
     /// The folder of the editor the palette is open over; nil over the main
