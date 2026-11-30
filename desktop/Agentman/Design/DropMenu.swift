@@ -14,6 +14,9 @@ struct DropMenu<Label: View, Content: View>: View {
     /// Which edge of the button the card lines up with.
     var edge: HorizontalEdge = .leading
     var width: CGFloat = 280
+    /// Moves the card along, to line it up with something beside the
+    /// button: a heading the button sits in, say.
+    var shift: CGFloat = 0
     @ViewBuilder let label: () -> Label
     @ViewBuilder let content: () -> Content
     @State private var monitor: Any?
@@ -28,7 +31,7 @@ struct DropMenu<Label: View, Content: View>: View {
             .overlay(alignment: edge == .leading ? .topLeading : .topTrailing) {
                 if open {
                     card
-                        .offset(y: buttonFrame.height + 6)
+                        .offset(x: shift, y: buttonFrame.height + 6)
                         .transition(.opacity)
                 }
             }

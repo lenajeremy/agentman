@@ -52,6 +52,7 @@ struct AgentPanel: View {
         .background(EditorInk.code)
         .environment(\.flatThread, true)
         .environment(\.fileMentions, editor.mentions)
+        .task { editor.mentions.prepare() }
         // Images open full size over the editor, not Agentman's window.
         .environment(\.lightboxPlace, editor.root.path)
         // Lines picked in the code: to the agent shown, or the folder's.

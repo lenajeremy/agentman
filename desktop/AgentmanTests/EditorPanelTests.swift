@@ -156,9 +156,9 @@ final class EditorPanelTests: XCTestCase {
         XCTAssertTrue(picker.isOpen)
         XCTAssertEqual(picker.results.first, "src/main.ts")
         XCTAssertEqual(picker.query, "mai")
-        // Just @: the file in front first.
+        // Just @: the file in front first, then the folder's, its top first.
         picker.update(text: "@", caret: 1)
-        XCTAssertEqual(picker.results, ["README.md"])
+        XCTAssertEqual(picker.results, ["README.md", "src/main.ts", "src/util/format.ts"])
         // Not at the end of the word, not after a space, or a chip already
         // made: nothing to pick.
         picker.update(text: "@mai later", caret: 2)

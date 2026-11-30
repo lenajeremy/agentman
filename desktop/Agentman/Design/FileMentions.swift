@@ -19,11 +19,16 @@ final class FileMentions {
     @ObservationIgnored private let files: () -> [String]
     /// What to offer before anything is typed: the file in front first.
     @ObservationIgnored private let suggested: () -> [String]
+    /// Then the files changed lately, before the folder's own.
+    @ObservationIgnored private let recent: () -> [String]
     /// Lists the folder's files, when they haven't been yet.
     @ObservationIgnored private let load: () async -> Void
     /// What is typed after the `@`, while the list is open.
     private(set) var query: String?
     private(set) var results: [String] = []
+    /// The folder's files are still being listed: in a large folder the
+    /// first listing can take seconds.
+    private(set) var loading = false
     var selected = 0
     /// Where the `@` and what follows it are in the box, for the pick to
     /// replace.
@@ -33,14 +38,33 @@ final class FileMentions {
 
     static let shown = 8
 
-    init(root: URL, files: @escaping () -> [String], suggested: @escaping () -> [String], load: @escaping () async -> Void) {
+    init(root: URL, files: @escaping () -> [String], suggested: @escaping () -> [String],
+         recent: @escaping () -> [String] = { [] }, load: @escaping () async -> Void) {
         self.root = root
         self.files = files
         self.suggested = suggested
+        self.recent = recent
         self.load = load
     }
 
+    /// There are files to pick: the arrows, Return and Tab are the list's.
     var isOpen: Bool { query != nil && !results.isEmpty }
+
+    /// The list is over the box: files to pick, or word that it's looking,
+    /// or that nothing matches. `@` never seems to do nothing.
+    var isShown: Bool { query != nil && (!results.isEmpty || loading || query?.isEmpty == false) }
+
+    /// Lists the folder's files ahead of the first `@`, so they're ready.
+    func prepare() {
+        guard !loaded else { return }
+        loaded = true
+        loading = true
+        Task { [weak self] in
+            await self?.load()
+            self?.loading = false
+            self?.refresh()
+        }
+    }
 
     // MARK: - Typing
 
@@ -56,13 +80,7 @@ final class FileMentions {
         let typed = String(word.dropFirst())
         // A chip already made isn't asked about again.
         if !typed.isEmpty, isFile(typed) { return dismiss() }
-        if !loaded {
-            loaded = true
-            Task { [weak self] in
-                await self?.load()
-                self?.refresh()
-            }
-        }
+        prepare()
         range = NSRange(location: start, length: caret - start)
         if query != typed { selected = 0 }
         query = typed
@@ -72,8 +90,22 @@ final class FileMentions {
     private func refresh() {
         guard let query else { return }
         if query.isEmpty {
+            // What's being worked on, then what changed lately, then the
+            // folder's own files from the top: never nothing in a folder
+            // with files, clean as it may be.
             var seen = Set<String>()
-            results = suggested().filter { seen.insert($0).inserted }.prefix(Self.shown).map { $0 }
+            var offered: [String] = []
+            for path in suggested() + recent() where offered.count < Self.shown {
+                if seen.insert(path).inserted, isFile(path) { offered.append(path) }
+            }
+            if offered.count < Self.shown {
+                let all = files()
+                let top = all.filter { !$0.contains("/") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                for path in top + all where offered.count < Self.shown {
+                    if seen.insert(path).inserted { offered.append(path) }
+                }
+            }
+            results = offered
         } else {
             results = files()
                 .compactMap { path in Fuzzy.score(query, path).map { (path, $0) } }
@@ -101,7 +133,7 @@ final class FileMentions {
     }
 
     func dismiss() {
-        guard query != nil else { return }
+        guard query != nil || !results.isEmpty else { return }
         query = nil
         results = []
         selected = 0
@@ -178,6 +210,19 @@ struct MentionList: View {
                     .onTapGesture { mentions.choose(index) }
                     .onHover { if $0 { mentions.selected = index } }
             }
+            if mentions.results.isEmpty {
+                HStack(spacing: 8) {
+                    if mentions.loading {
+                        ProgressView().controlSize(.mini)
+                    }
+                    Text(mentions.loading ? "Looking for files…" : "No files match \u{201C}\(mentions.query ?? "")\u{201D}")
+                        .font(Fonts.sans(13))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+            }
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,7 +277,8 @@ extension FileMentions {
     static func folder(_ path: String) -> FileMentions {
         let root = URL(fileURLWithPath: path)
         let index = FolderIndex(root: root)
-        return FileMentions(root: root, files: { index.files }, suggested: { index.changed }, load: { await index.load() })
+        return FileMentions(root: root, files: { index.files }, suggested: { index.changed }, recent: { index.recent },
+                            load: { await index.load() })
     }
 }
 
@@ -242,6 +288,8 @@ final class FolderIndex {
     let root: URL
     private(set) var files: [String] = []
     private(set) var changed: [String] = []
+    /// The files the last commits changed, newest first.
+    private(set) var recent: [String] = []
 
     init(root: URL) {
         self.root = root
@@ -252,6 +300,9 @@ final class FolderIndex {
             files = listed.split(separator: "\0").map(String.init)
             changed = (await Git.run(["ls-files", "-mo", "--exclude-standard", "-z"], in: root))?
                 .split(separator: "\0").map(String.init) ?? []
+            var seen = Set<String>()
+            recent = ((await Git.run(["log", "-n", "20", "--no-merges", "--name-only", "--format=", "--relative"], in: root)) ?? "")
+                .split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
         } else {
             let root = self.root
             files = await Task.detached(priority: .utility) { EditorStore.walk(root) }.value

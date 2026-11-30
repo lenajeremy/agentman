@@ -3,8 +3,8 @@ import Observation
 
 /// One project in the sidebar: the agents working in it, under its name.
 struct ProjectGroup: Identifiable, Equatable, Sendable {
-    /// The project's key: its name, lowercased, so an Agentman worktree and
-    /// the checkout it came from are one project.
+    /// The project's key: its repository's folder, so an Agentman worktree
+    /// and the checkout it came from are one project.
     let id: String
     let name: String
     /// A folder in it, for starting a new task there: a checkout of its own
@@ -201,5 +201,45 @@ final class SeenAgents {
     func hasNews(_ session: Session) -> Bool {
         guard session.state == .idle, let last = session.lastActivityAt else { return false }
         return last > (seen[session.id] ?? since)
+    }
+}
+
+/// The project the sidebar is filtered to: its key, and a folder in it to
+/// read what ran there from.
+struct ProjectFilter: Equatable, Sendable {
+    let id: String
+    let folder: String
+
+    /// A folder inside a repository reads the whole repository's past, as
+    /// the project it names is the whole repository.
+    init(folder: String, root: (String) -> String = RepositoryRoots.root) {
+        id = ProjectGroups.project(of: folder, root: root).id
+        self.folder = root(folder)
+    }
+}
+
+/// A project offered by the sidebar's filter: one with agents at work, or
+/// one agents worked in before.
+struct FilterChoice: Identifiable, Equatable {
+    let group: ProjectGroup
+    /// Its agents at work now.
+    let active: Int
+    let hidden: Bool
+    var id: String { group.id }
+
+    /// The projects at work first, by name; then those whose agents are all
+    /// archived; then those from before, newest first.
+    static func make(live: [ProjectGroup], archived: [ProjectGroup] = [], past: [(id: String, name: String, folders: [String], agents: Int)], hidden: Set<String>) -> [FilterChoice] {
+        let working = Set(live.map(\.id))
+        let shelved = archived.filter { !working.contains($0.id) }
+        let listed = working.union(shelved.map(\.id))
+        return live.map { FilterChoice(group: $0, active: $0.sessions.count, hidden: hidden.contains($0.id)) }
+            + shelved.map { FilterChoice(group: $0, active: 0, hidden: hidden.contains($0.id)) }
+            + past.filter { !listed.contains($0.id) }.compactMap { project in
+                guard let folder = project.folders.first else { return nil }
+                let group = ProjectGroup(id: project.id, name: project.name, folder: folder, sessions: [],
+                                         colour: ProjectGroups.colourIndex(for: project.id))
+                return FilterChoice(group: group, active: 0, hidden: hidden.contains(project.id))
+            }
     }
 }
