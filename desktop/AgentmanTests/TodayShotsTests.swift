@@ -44,4 +44,20 @@ extension SiteShotsTests {
         try shoot(ContentView(), size: CGSize(width: 1440, height: 900), dark: false, store: quiet.store,
                   to: shots.appendingPathComponent("today-quiet.png"))
     }
+
+    /// New task, beside the sidebar, in both looks.
+    func testRenderNewTask() throws {
+        let shots = try out
+        let theme = ThemeChoice.shared.theme
+        defer { ThemeChoice.shared.theme = theme }
+        for look in [AppTheme.site, .classic] {
+            ThemeChoice.shared.theme = look
+            for dark in [false, true] {
+                let world = try world()
+                world.store.selection = .newAgent
+                try shoot(ContentView(), size: CGSize(width: 1440, height: 900), dark: dark, store: world.store,
+                          to: shots.appendingPathComponent("new-task-\(look == .site ? "new" : "classic")-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
 }

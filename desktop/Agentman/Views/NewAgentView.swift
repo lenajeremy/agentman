@@ -1,15 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Starting an agent: what it should work on, which agent, and where, in one
-/// box, the way Codex and Cursor start a task. Return starts it. Where can be
-/// a worktree of the folder, one already made or a new one, so several
-/// agents can work on one repository at once.
+/// Starting an agent: what it should work on, in one box, with the
+/// project, the agent, and whether it works on a copy as chips under the
+/// words, the way Codex and Cursor start a task. Return starts it. On a
+/// copy, it gets a worktree of its own named from the task, so several
+/// agents can work on one repository at once and your files don't change
+/// until you commit; a copy made before can be picked from the project.
 struct NewAgentView: View {
-    @Environment(\.detailHeaderLeading) private var headerLeading
     @Environment(AgentsStore.self) private var store
     @AppStorage("newAgentKind") private var kind = "claude"
     @AppStorage("newAgentFolder") private var folder = ""
+    /// Whether a new task works on a copy, as the last one did.
+    @AppStorage("newTaskOnACopy") private var onACopy = false
     @State private var message = ""
     @State private var focused = true
     @State private var starting = false
@@ -18,8 +21,6 @@ struct NewAgentView: View {
     @State private var place: Place = .folder
     /// The folder's worktrees, its own first; none when it isn't in a repository.
     @State private var worktrees: [Worktree] = []
-    /// Naming a new worktree, in a popover from the where menu.
-    @State private var naming = false
     /// Where it starts out, for screenshots of each choice.
     var startingPlace: Place?
 
@@ -35,13 +36,15 @@ struct NewAgentView: View {
     var body: some View {
         VStack(spacing: 22) {
             Spacer(minLength: 40)
-            Text("What should we work on?")
-                .font(TextStyle.display)
+            Text("What should an agent work on?")
+                .font(Look.site ? Fonts.display(30) : Fonts.sans(26, .semibold))
+                .tracking(Look.site ? -0.4 : -0.5)
                 .foregroundStyle(Palette.text)
-            VStack(alignment: .leading, spacing: 8) {
+                .multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 10) {
                 MessageField(
                     text: $message,
-                    placeholder: "Describe the task, or leave it empty to start a session",
+                    placeholder: "Describe the task, or start with nothing and talk to it",
                     fontSize: 15,
                     enabled: !starting,
                     focused: $focused,
@@ -49,64 +52,51 @@ struct NewAgentView: View {
                 )
                 .padding(.horizontal, 8)
                 .padding(.top, 6)
+                .frame(minHeight: 46, alignment: .topLeading)
                 HStack(spacing: 6) {
-                    agentMenu
                     whereMenu
-                    Spacer()
-                    Button(action: start) {
-                        Group {
-                            if starting {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(Palette.onInverse)
-                            }
-                        }
-                        .frame(width: 32, height: 32)
-                        .background(Palette.inverse.opacity(canStart ? 1 : 0.25), in: Circle())
+                    agentMenu
+                    if !worktrees.isEmpty, !onAWorktree {
+                        CopyChip(on: $onACopy, repo: repo)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canStart)
-                    .help("Start \(AgentName.of(kind))")
+                    Spacer(minLength: 8)
+                    startButton
                 }
             }
             .padding(10)
             .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous).hardShadowFill(Palette.surface, shadow: Palette.edge, depth: 3)
+                RoundedRectangle(cornerRadius: 20, style: .continuous).hardShadowFill(Palette.surface, shadow: Palette.edge, depth: 3)
                     .onTapGesture { focused = true }
             }
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
             .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
             .frame(maxWidth: 640)
 
-            if let problem {
-                Text(problem)
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.errorText)
-            } else if !folder.isEmpty {
-                Text(starting ? "Starting \(AgentName.of(kind)) \(whereItStarts)…" : "Starts \(whereItStarts)")
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
+            // Only what needs saying: a problem, or where it's starting.
+            Group {
+                if let problem {
+                    Text(problem)
+                        .foregroundStyle(Palette.errorText)
+                } else if starting {
+                    Text("Starting \(AgentName.of(kind)) \(whereItStarts)…")
+                        .foregroundStyle(Palette.muted)
+                } else {
+                    Text(" ")
+                }
             }
+            .font(TextStyle.caption)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 640)
             Spacer(minLength: 80)
         }
         .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // A title row, as every page has; it was empty.
+        // Room for the window's top edge, as every page has.
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                Text("New agent").font(Fonts.heading(14))
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.leading, headerLeading)
-            .frame(height: 32)
-            .windowTopBar()
+            Color.clear.frame(height: 32).windowTopBar()
         }
         .background(Palette.paper)
-        .navigationTitle("New agent")
+        .navigationTitle("New task")
         .task {
             applyPreset()
             await store.loadFolders()
@@ -116,12 +106,38 @@ struct NewAgentView: View {
         }
         .task(id: folder) {
             await loadWorktrees()
-            if let startingPlace { place = startingPlace }
+            if let startingPlace {
+                place = startingPlace
+                if case .newWorktree = startingPlace { onACopy = true; place = .folder }
+            }
         }
         .onChange(of: store.newAgentPreset) { _, _ in applyPreset() }
     }
 
     private var canStart: Bool { !starting && !folder.isEmpty }
+
+    /// An existing worktree is chosen: it is the copy.
+    private var onAWorktree: Bool {
+        if case .worktree = place { return true }
+        return false
+    }
+
+    private var startButton: some View {
+        Button(action: start) {
+            HStack(spacing: 7) {
+                if starting {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("Start")
+                    Image(systemName: "return").font(.system(size: 10, weight: .semibold)).opacity(0.65)
+                }
+            }
+        }
+        .buttonStyle(.brand)
+        .controlSize(.large)
+        .disabled(!canStart)
+        .help(folder.isEmpty ? "Choose a project first" : "Start \(AgentName.of(kind)) \(whereItStarts)")
+    }
 
     /// The repository's name, as its worktrees know it.
     private var repo: String { worktrees.first?.repo ?? (folder as NSString).lastPathComponent }
@@ -130,12 +146,11 @@ struct NewAgentView: View {
     private var whereItStarts: String {
         switch place {
         case .folder:
-            return "in \(shortened(folder))"
+            return onACopy && !worktrees.isEmpty ? "on a copy of \(repo)" : "in \(shortened(folder))"
         case .worktree(let worktree):
-            return "in the \(worktree.name) worktree, on \(worktree.branch ?? "a detached HEAD")"
+            return "in the \(worktree.name) copy, on \(worktree.branch ?? "a detached HEAD")"
         case .newWorktree(let name):
-            let from = worktrees.first { $0.path == folder }?.branch.map { "from \($0)" } ?? "from what \(shortened(folder)) has checked out"
-            return "in a new worktree, ~/Agentman/Worktrees/\(repo)/\(name.replacingOccurrences(of: "/", with: "-")), on a new branch \(name) \(from)"
+            return "on a new copy of \(repo), \(name)"
         }
     }
 
@@ -146,19 +161,36 @@ struct NewAgentView: View {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-/"))
     }
 
+    /// The copy's name: the task's first words, or the time when there are
+    /// none, kept clear of the copies already there.
+    static func copyName(for task: String, taken: Set<String>, now: Date = .now) -> String {
+        var base = suggestedName(task)
+        if base.isEmpty {
+            let time = DateFormatter()
+            time.dateFormat = "MMdd-HHmm"
+            base = "task-" + time.string(from: now)
+        }
+        var name = base
+        var next = 2
+        while taken.contains(name) {
+            name = "\(base)-\(next)"
+            next += 1
+        }
+        return name
+    }
+
     private func applyPreset() {
         guard let preset = store.newAgentPreset else { return }
         store.newAgentPreset = nil
         folder = preset.folder
         place = .folder
-        naming = preset.newWorktree
+        if preset.newWorktree { onACopy = true }
     }
 
     private func loadWorktrees() async {
         guard !folder.isEmpty, let list = try? await store.listWorktrees(in: folder) else {
             worktrees = []
             if place != .folder { place = .folder }
-            naming = false
             return
         }
         worktrees = list
@@ -191,8 +223,8 @@ struct NewAgentView: View {
         .help("Which agent to start")
     }
 
-    /// Where it works: a recent folder, and in a repository, one of its
-    /// worktrees or a new one, named in a popover.
+    /// Where it works: a recent project, and in a repository, a copy of it
+    /// made before.
     private var whereMenu: some View {
         Menu {
             Section("Recent") {
@@ -209,30 +241,29 @@ struct NewAgentView: View {
                     }
                 }
             }
-            if !worktrees.isEmpty {
-                Section("Worktrees of \(repo)") {
-                    ForEach(worktrees.filter { $0.path != folder }) { worktree in
+            let copies = worktrees.filter { $0.path != folder && $0.main != true }
+            if !copies.isEmpty {
+                Section("Copies of \(repo)") {
+                    ForEach(copies) { worktree in
                         Button { place = .worktree(worktree) } label: {
-                            let title = worktree.main == true ? "\(worktree.name) (the repository)" : worktree.name
-                            if place == .worktree(worktree) { Label(title, systemImage: "checkmark") } else { Text(title) }
+                            if place == .worktree(worktree) { Label(worktree.name, systemImage: "checkmark") } else { Text(worktree.name) }
                         }
                     }
-                    Button("New Worktree…") { naming = true }
                 }
             }
             Divider()
-            Button("Choose a folder…", action: choose)
+            Button("Choose a Folder…", action: choose)
         } label: {
             Pill {
                 switch place {
                 case .folder:
                     Image(systemName: "folder").font(.system(size: 11, weight: .medium))
-                    Text(folder.isEmpty ? "Choose a folder" : (folder as NSString).lastPathComponent)
+                    Text(folder.isEmpty ? "Choose a project" : (folder as NSString).lastPathComponent)
                 case .worktree(let worktree):
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 11, weight: .medium))
+                    Image(systemName: "square.on.square").font(.system(size: 11, weight: .medium))
                     Text("\(worktree.repo) · \(worktree.name)")
                 case .newWorktree(let name):
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 11, weight: .medium))
+                    Image(systemName: "square.on.square").font(.system(size: 11, weight: .medium))
                     Text("\(repo) · \(name)")
                 }
             }
@@ -242,13 +273,6 @@ struct NewAgentView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(folder.isEmpty ? "Where it works" : folder)
-        .popover(isPresented: $naming, arrowEdge: .bottom) {
-            WorktreeNamer(repo: repo, from: worktrees.first { $0.path == folder }?.branch,
-                          suggestion: Self.suggestedName(message)) { name in
-                naming = false
-                if let name { place = .newWorktree(name) }
-            }
-        }
     }
 
     /// A worktree's name from the task: its first few words.
@@ -267,6 +291,7 @@ struct NewAgentView: View {
         panel.prompt = "Choose"
         if panel.runModal() == .OK, let url = panel.url {
             folder = url.path
+            place = .folder
         }
     }
 
@@ -274,6 +299,10 @@ struct NewAgentView: View {
         guard canStart else { return }
         starting = true
         problem = nil
+        // On a copy: a new one, named from the task, unless one was chosen.
+        if place == .folder, onACopy, !worktrees.isEmpty {
+            place = .newWorktree(Self.copyName(for: message, taken: Set(worktrees.map(\.name))))
+        }
         Task {
             var target = folder
             switch place {
@@ -285,24 +314,61 @@ struct NewAgentView: View {
                 do {
                     let made = try await store.createWorktree(in: folder, name: name)
                     target = made.path
-                    // Chosen from now on, so trying again starts the agent
-                    // there rather than making the worktree twice.
                     await loadWorktrees()
-                    place = .worktree(worktrees.first { $0.path == made.path } ?? made)
                 } catch {
                     problem = error.localizedDescription
+                    place = .folder
                     starting = false
                     return
                 }
             }
             problem = await store.startAgent(kind: kind, folder: target, message: message)
             starting = false
+            // The next task starts as this one was set up, on a fresh copy.
+            if case .newWorktree = place { place = .folder }
             if problem == nil { message = "" }
         }
     }
 
     private func shortened(_ path: String) -> String {
         path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+    }
+}
+
+/// "On a copy": a switch in the box's row. On, the agent gets its own copy
+/// of the repository, and your files don't change until you commit its work.
+private struct CopyChip: View {
+    @Binding var on: Bool
+    let repo: String
+    @State private var hovering = false
+
+    var body: some View {
+        Button { on.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: on ? "checkmark" : "square.on.square")
+                    .font(.system(size: 10.5, weight: .semibold))
+                Text("On a copy")
+            }
+            .font(TextStyle.caption)
+            .foregroundStyle(on ? Palette.text : Palette.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(on ? Palette.needsYouWash : (hovering ? Palette.fillStrong : Palette.fill))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(on ? Palette.needsYou.opacity(0.5) : .clear)
+                    }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(on ? "The agent works on its own copy of \(repo). Your files don't change until you commit its work."
+                 : "Works in \(repo) itself. Turn on to give the agent its own copy.")
+        .accessibilityLabel("On a copy")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
