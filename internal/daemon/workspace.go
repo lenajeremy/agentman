@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
+	"github.com/lenajeremy/agentman/internal/secrets"
 )
 
 const (
@@ -62,31 +63,7 @@ func workspacePath(raw string, allowRoot bool) (string, error) {
 // exposure this guards against is a credential committed inside a repo — a
 // .env file, an .npmrc holding a token — and not ~/.ssh, which was never
 // reachable from here.
-func privatePart(part string) bool {
-	lower := strings.ToLower(part)
-	switch lower {
-	// Version-control internals: noise, and .git/config can hold a token.
-	case ".git", ".hg", ".svn",
-		// Credential stores that occasionally appear inside a project.
-		".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
-		".npmrc", ".netrc", ".pypirc", ".pgpass", ".my.cnf",
-		".git-credentials", ".terraformrc", ".htpasswd",
-		"credentials", "credentials.json",
-		// Agentman's own state, and a directory nobody reviews by hand.
-		".agentman", "node_modules":
-		return true
-	}
-	return strings.HasPrefix(lower, ".env") ||
-		strings.HasPrefix(lower, "id_rsa") ||
-		strings.HasPrefix(lower, "id_ed25519") ||
-		strings.HasSuffix(lower, ".pem") ||
-		strings.HasSuffix(lower, ".key") ||
-		strings.HasSuffix(lower, ".p12") ||
-		strings.HasSuffix(lower, ".pfx") ||
-		strings.HasSuffix(lower, ".keystore") ||
-		strings.Contains(lower, "secret") ||
-		strings.Contains(lower, "credential")
-}
+func privatePart(part string) bool { return secrets.PrivatePart(part) }
 
 func (d *Daemon) workspace(ctx context.Context, req protocol.Request) protocol.Event {
 	d.mu.Lock()

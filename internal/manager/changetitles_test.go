@@ -1,8 +1,11 @@
 package manager
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
 const sampleDiff = `diff --git a/src/Sheet.tsx b/src/Sheet.tsx
@@ -54,5 +57,15 @@ func TestChangeTitlesInputNumbersAndCuts(t *testing.T) {
 	}
 	if strings.Count(input, "+x") > maxChangeHunkLines {
 		t.Error("a long change is cut")
+	}
+}
+
+func TestChangeTitlesRefusesPrivateFiles(t *testing.T) {
+	m := &Manager{}
+	for _, path := range []string{".env", "config/.env.local", "deploy/credentials.json", "certs/server.key"} {
+		event := m.changeTitles(context.Background(), protocol.Request{Path: path, Text: sampleDiff})
+		if event.Type != protocol.EvtError {
+			t.Errorf("%s: got %s, want an error", path, event.Type)
+		}
 	}
 }

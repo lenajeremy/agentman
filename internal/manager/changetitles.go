@@ -11,6 +11,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
+	"github.com/lenajeremy/agentman/internal/secrets"
 )
 
 // Titles for the changes in a file, for the person reviewing an agent's
@@ -97,6 +98,10 @@ func changeTitlesKey(path, diff string) string {
 
 // changeTitles answers a request for the titles of a file's changes.
 func (m *Manager) changeTitles(ctx context.Context, req protocol.Request) protocol.Event {
+	// A file that holds keys never goes to the model, whatever asks.
+	if secrets.PrivatePath(req.Path) {
+		return protocol.Event{Type: protocol.EvtError, Error: "that file stays on this Mac"}
+	}
 	hunks := diffHunks(req.Text)
 	if len(hunks) == 0 {
 		return protocol.Event{Type: protocol.EvtError, Error: "no changes to title"}
