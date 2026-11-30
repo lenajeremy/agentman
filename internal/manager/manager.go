@@ -240,7 +240,7 @@ func (m *Manager) Handles(kind protocol.RequestType) bool {
 		protocol.ReqAgentKnowledgeSearch, protocol.ReqAgentKnowledgeRead, protocol.ReqAgentKeys,
 		protocol.ReqAgentRequestKey, protocol.ReqAgentTell,
 		protocol.ReqManagerSchedules, protocol.ReqManagerScheduleCancel, protocol.ReqManagerImage,
-		protocol.ReqToolsTitle, protocol.ReqManagerOpenCards, protocol.ReqManagerCheckPermission,
+		protocol.ReqToolsTitle, protocol.ReqChangeTitles, protocol.ReqManagerOpenCards, protocol.ReqManagerCheckPermission,
 		protocol.ReqTranscribe, protocol.ReqVoiceAccount, protocol.ReqVoiceSignInStart, protocol.ReqVoiceSignInVerify,
 		protocol.ReqVoiceSignOut, protocol.ReqManagerViewing, protocol.ReqManagerVerifications, protocol.ReqManagerMissions, protocol.ReqManagerShip,
 		protocol.ReqManagerQueue, protocol.ReqManagerQueueAdd, protocol.ReqManagerQueueRemove:
@@ -268,6 +268,8 @@ func (m *Manager) Handle(ctx context.Context, req protocol.Request) protocol.Eve
 		return m.readImage(req.Path)
 	case protocol.ReqToolsTitle:
 		return m.toolsTitle(ctx, req)
+	case protocol.ReqChangeTitles:
+		return m.changeTitles(ctx, req)
 	case protocol.ReqManagerCheckPermission:
 		check := checkPermission(m.currentSettings(), string(req.Kind), req.Text, req.Path)
 		return protocol.Event{Type: protocol.EvtManagerPermission, Permission: &check}
