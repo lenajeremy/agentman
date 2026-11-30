@@ -723,7 +723,10 @@ private struct ChangedFiles: View {
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
                     ForEach(paths, id: \.self) { path in
-                        ChangedFileRow(store: store, path: path, mark: store.marks[path], counts: counts[path])
+                        // The tick worked out here, where the list reads the
+                        // files changing again, so each row redraws with it.
+                        ChangedFileRow(store: store, path: path, mark: store.marks[path], counts: counts[path],
+                                       looked: store.isLooked(path))
                     }
                     Text("\(looked) of \(paths.count) looked at")
                         .font(Fonts.sans(12))
@@ -761,6 +764,7 @@ private struct ChangedFileRow: View {
     let path: String
     let mark: GitMark?
     var counts: (added: Int, removed: Int)?
+    let looked: Bool
     @State private var hovering = false
 
     var body: some View {
@@ -769,8 +773,8 @@ private struct ChangedFileRow: View {
         Button { store.review(path) } label: {
             HStack(spacing: 8) {
                 Button {
-                    store.setLooked(path, !store.isLooked(path))
-                } label: { LookedBox(on: store.isLooked(path)) }
+                    store.setLooked(path, !looked)
+                } label: { LookedBox(on: looked) }
                 .buttonStyle(.plain)
                 .help("Looked at")
                 VStack(alignment: .leading, spacing: 1) {
