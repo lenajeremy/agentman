@@ -246,13 +246,20 @@ func TestAppFrameReachesDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, data, err := daemon.Read(ctx)
-	if err != nil {
-		t.Fatalf("daemon did not receive the app's request: %v", err)
-	}
+	// The relay's own word to the daemon, that the code was redeemed, comes
+	// first.
 	var got protocol.Envelope
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
+	for {
+		_, data, err := daemon.Read(ctx)
+		if err != nil {
+			t.Fatalf("daemon did not receive the app's request: %v", err)
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.To != protocol.PeerRelay {
+			break
+		}
 	}
 	if got.ID != "req-1" {
 		t.Errorf("frame id = %q, want the app's original id", got.ID)

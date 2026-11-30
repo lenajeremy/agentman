@@ -581,7 +581,9 @@ func TestConcurrentEventsArriveInOrder(t *testing.T) {
 		t.Fatal(problem)
 	}
 	phone.await(phone.sealed(protocol.Request{Type: protocol.ReqListSessions}))
-	const n = 200
+	// Fewer than the daemon's queue to the relay holds: past it the
+	// connection is dropped on purpose, and that's another test's matter.
+	const n = 24
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
