@@ -110,8 +110,12 @@ enum DeviceLabel {
 }
 
 private struct DeviceRow: View {
+    @Environment(AgentsStore.self) private var store
     let device: Device
     var divider: Bool
+    @State private var confirming = false
+    @State private var removing = false
+    @State private var problem: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -143,15 +147,46 @@ private struct DeviceRow: View {
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                     }
+                    if let problem {
+                        Text(problem)
+                            .font(TextStyle.caption)
+                            .foregroundStyle(Palette.errorText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
+                if removing {
+                    Loader(size: 11)
+                } else {
+                    SmallButton(title: "Remove…") { confirming = true }
+                        .help("Cut \(DeviceLabel.name(device)) off from this Mac")
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
+            .confirmationDialog("Remove \(DeviceLabel.name(device))?", isPresented: $confirming) {
+                Button("Remove", role: .destructive) { Task { await remove() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("It loses access to this Mac's agents at once, and its notifications stop. To use it again, pair it again.")
+            }
             if divider {
                 Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 50)
             }
         }
+    }
+}
+
+extension DeviceRow {
+    private func remove() async {
+        removing = true
+        problem = nil
+        do {
+            try await store.removeDevice(device.id)
+        } catch {
+            problem = error.localizedDescription
+        }
+        removing = false
     }
 }
 

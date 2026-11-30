@@ -75,6 +75,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Tells the user a device has just paired with this Mac, whatever
+    /// alerts they chose: one paired by someone else must not go unnoticed.
+    /// Clicking it opens Settings › Devices, where it can be removed.
+    func devicePaired(_ name: String) {
+        let content = UNMutableNotificationContent()
+        content.threadIdentifier = "devices"
+        content.sound = .default
+        content.title = "New device paired with this Mac"
+        content.body = "\(name) can now reach your agents. Not yours? Remove it in Settings › Devices."
+        content.userInfo = ["link": "agentman://settings/devices"]
+        let request = UNNotificationRequest(identifier: "device-paired-" + UUID().uuidString, content: content, trigger: nil)
+        Task {
+            guard await allowed() else { return }
+            try? await center.add(request)
+        }
+    }
+
     /// Takes back the notification for a card that no longer needs the user.
     func withdraw(_ card: ManagerCard) {
         center.removeDeliveredNotifications(withIdentifiers: [card.id])

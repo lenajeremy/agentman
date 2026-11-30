@@ -56,6 +56,13 @@ struct ContentView: View {
                 Text(AgentThreadView.endNote(session))
             }
         }
+        // A Settings page a notification asked for.
+        .onChange(of: store.settingsRequested) { _, page in
+            guard let page else { return }
+            store.settingsRequested = nil
+            if SettingsPage(rawValue: page) != nil { settingsTab = page }
+            openSettings()
+        }
         // Agentman's news, small, over whatever is open.
         .overlayPreferenceValue(MessageBoxFrame.self) { box in
             GeometryReader { proxy in

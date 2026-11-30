@@ -62,6 +62,7 @@ enum RequestType: String, Codable, Sendable {
     case limits
     case pairCode = "pair_code"
     case devices
+    case removeDevice = "remove_device"
     case search
     case startSession = "start_session"
     case listFolders = "list_folders"
@@ -184,6 +185,8 @@ struct DaemonRequest: Codable, Sendable {
     var file: FilePart?
     /// A step of signing in to Celery, for voice prompts.
     var voiceSignIn: VoiceSignIn?
+    /// The device to remove, on "remove_device".
+    var deviceId: String?
 
     init(_ type: RequestType, sessionId: String? = nil) {
         self.type = type
@@ -233,6 +236,8 @@ struct DaemonEvent: Codable, Sendable {
     var limits: Limits?
     var pairCode: PairCode?
     var devices: [Device]?
+    /// The device that has just paired, on "device_paired".
+    var device: Device?
     var search: MessageSearchResults?
 
     // Agentman, the manager.
