@@ -423,6 +423,9 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             else { return }
             document.line = line
             document.column = column
+            let start = body["selStart"] as? Int ?? 0, end = body["selEnd"] as? Int ?? 0
+            let picked: ClosedRange<Int>? = start > 0 && end >= start ? start...end : nil
+            if document.selectedLines != picked { document.selectedLines = picked }
         case "menu":
             guard let x = body["x"] as? Double, let y = body["y"] as? Double, let items = body["items"] as? [[String: Any]]
             else { return }
@@ -564,6 +567,16 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     // MARK: - The web view
 
+    /// Picks whole lines in the file in front.
+    func selectLines(_ id: UUID, _ lines: ClosedRange<Int>) {
+        call("agentman.selectLines(id, first, last)", ["id": id.uuidString, "first": lines.lowerBound, "last": lines.upperBound])
+    }
+
+    /// The text picked in the file in front.
+    func selectionText(then done: @escaping (String) -> Void) {
+        call("return agentman.selection()") { done($0 as? String ?? "") }
+    }
+
     private func call(_ body: String, _ arguments: [String: Any] = [:], then done: ((Any?) -> Void)? = nil) {
         webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page) { result in
             switch result {
@@ -688,7 +701,7 @@ enum EditorTheme {
                 "editor.lineHighlightBorder": clear,
                 "editorCursor.foreground": hex(Palette.text),
                 "editor.selectionBackground": Look.site ? hex(EditorInk.selection) : hex(Palette.working, 0.25),
-                "editor.inactiveSelectionBackground": hex(Palette.working, 0.14),
+                "editor.inactiveSelectionBackground": Look.site ? hex(EditorInk.selection) : hex(Palette.working, 0.14),
                 "editor.selectionHighlightBackground": hex(Palette.working, 0.1),
                 "editor.wordHighlightBackground": hex(Palette.working, 0.1),
                 "editor.wordHighlightStrongBackground": hex(Palette.working, 0.16),

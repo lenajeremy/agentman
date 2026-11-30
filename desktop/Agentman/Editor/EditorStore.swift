@@ -163,6 +163,50 @@ final class EditorStore {
     var showAgentPanel = UserDefaults.standard.bool(forKey: "agentPanelOpen") {
         didSet { UserDefaults.standard.set(showAgentPanel, forKey: "agentPanelOpen") }
     }
+
+    /// Lines picked in the code, on their way to the agent beside it (⌘L to
+    /// ask about them, ⌘I to have them changed): the panel takes them.
+    struct LinesForAgent: Equatable {
+        let id = UUID()
+        /// "CheckoutSheet.tsx:15–22", on the chip in the message box.
+        let label: String
+        /// What the agent reads: where the lines are, and the lines.
+        let text: String
+        let edit: Bool
+    }
+    var linesForAgent: LinesForAgent?
+
+    /// ⌘L: with lines picked, asks the agent about them; without, shows or
+    /// hides the agent.
+    func askOrTogglePanel() {
+        if active?.selectedLines != nil {
+            sendSelectionToAgent(edit: false)
+        } else {
+            showAgentPanel.toggle()
+        }
+    }
+
+    /// The picked lines into the agent's message box, the panel open.
+    func sendSelectionToAgent(edit: Bool) {
+        guard let document = active, let lines = document.selectedLines, let monaco else { return }
+        monaco.selectionText { [weak self] text in
+            guard let self, !text.isEmpty else { return }
+            let message = Self.linesMessage(path: document.path, lines: lines, text: text)
+            self.showAgentPanel = true
+            self.linesForAgent = LinesForAgent(label: message.label, text: message.text, edit: edit)
+        }
+    }
+
+    /// "CheckoutSheet.tsx:15–22", and the lines as the agent reads them: the
+    /// file and its lines named, the code fenced in its language.
+    nonisolated static func linesMessage(path: String, lines: ClosedRange<Int>, text: String) -> (label: String, text: String) {
+        let name = (path as NSString).lastPathComponent
+        let span = lines.count == 1 ? "\(lines.lowerBound)" : "\(lines.lowerBound)–\(lines.upperBound)"
+        let words = lines.count == 1 ? "line \(lines.lowerBound)" : "lines \(lines.lowerBound)–\(lines.upperBound)"
+        let fence = text.contains("```") ? "````" : "```"
+        let language = (path as NSString).pathExtension
+        return ("\(name):\(span)", "In `\(path)`, \(words):\n\(fence)\(language)\n\(text)\n\(fence)")
+    }
     /// What the panel shows: nil until it first opens, when it picks the
     /// agent working on the folder.
     var panelRoute: PanelRoute?

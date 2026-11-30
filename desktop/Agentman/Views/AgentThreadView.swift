@@ -129,6 +129,12 @@ struct AgentThreadView: View {
     var body: some View {
         if inPanel {
             thread
+                // What the agent changed, for the card over the box.
+                .task(id: WorkRead(state: session.state, activity: store.activity(session.id).at, reread: work.reread)) {
+                    if work.loaded { try? await Task.sleep(for: .seconds(1)) }
+                    guard !Task.isCancelled else { return }
+                    await work.read(store, session: session.id)
+                }
         } else {
             GeometryReader { geometry in
                 let base = RightPanel.clamp(panelWidth, available: geometry.size.width, room: Self.threadRoom)
@@ -381,21 +387,6 @@ struct AgentThreadView: View {
                 .frame(maxWidth: Self.column)
                 .frame(maxWidth: .infinity)
             }
-            // In an editor's panel; in the window the bar above the box
-            // says it, with the panel a click away.
-            if changed > 0, inPanel {
-                ChangedBar(count: changed) {
-                    if let openChanges {
-                        openChanges()
-                    } else {
-                        RightPanel.show(.diff)
-                    }
-                }
-                .padding(.horizontal, gutter)
-                .padding(.top, 10)
-                .frame(maxWidth: Self.column)
-                .frame(maxWidth: .infinity)
-            }
             ZStack {
                 if isEmpty {
                     EmptyThread(session: session)
@@ -555,6 +546,14 @@ struct AgentThreadView: View {
             }
 
             VStack(spacing: 0) {
+                // In an editor's panel: the card the board draws there.
+                if inPanel, session.state == .idle, session.question == nil, !work.changes.isEmpty {
+                    PanelReadyCard(work: work) {
+                        if let openChanges { openChanges() } else { RightPanel.show(.diff) }
+                    }
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+                }
                 // A finished task's changes, while its panel is closed.
                 if !inPanel, !panelOpen, session.state == .idle, session.question == nil, !work.changes.isEmpty {
                     ReadyToReviewBar(session: session, work: work, review: { panelTab = .diff; panelOpen = true },
@@ -822,6 +821,13 @@ private struct ThreadComposerBar: View {
         )
         // An unsent draft waits for the user's return, as on the phone.
         .onAppear { composer.draft = store.drafts[session.id] ?? "" }
+        // Words to start the message with, from elsewhere ("Change these
+        // lines: " with lines picked in the editor).
+        .onChange(of: store.composerPrefill[session.id], initial: true) { _, words in
+            guard let words else { return }
+            store.composerPrefill[session.id] = nil
+            if !composer.draft.hasPrefix(words) { composer.draft = words + composer.draft }
+        }
         .onChange(of: composer.draft) { _, now in store.saveDraft(now, for: session.id) }
         .sheet(item: Binding(get: { composer.panel.map(PanelItem.init) }, set: { composer.panel = $0?.panel })) { item in
             CommandPanelSheet(panel: item.panel)
@@ -912,8 +918,8 @@ private struct ThreadComposerBar: View {
                 }
             }
             // A slash command has to come first to be one: quotes wait.
-            let quoted = text.hasPrefix("/") ? [] : quotes.wrappedValue.map(\.text)
-            let words = ReplyQuotes.message(quoted, words: text)
+            let quoted = text.hasPrefix("/") ? [] : quotes.wrappedValue
+            let words = ReplyQuotes.message(quotes: quoted, words: text)
             let message = references.isEmpty ? words
                 : references.joined(separator: " ") + (words.isEmpty ? "" : "\n\n" + words)
             if await store.send(message, images: images, to: session.id) {
@@ -1389,11 +1395,7 @@ struct MessageRow: View {
                             QuotedMessage(text: sent.text) { LongText(text: $0) }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
-                                .look {
-                                    $0.edged(18, fill: Palette.bubble, depth: 2)
-                                } classic: {
-                                    $0.background(Palette.bubble, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                }
+                                .modifier(SentBubble())
                                 .contextMenu {
                                     Button("Copy") { Clipboard.copy(sent.text) }
                                 }
@@ -2043,15 +2045,7 @@ extension View {
     /// A step, closed: a small grey pill, quieter than the reply around it.
     /// A shade deeper while it is open.
     func stepPill(open: Bool) -> some View {
-        padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .look {
-                $0.edged(13, fill: open ? Palette.bubble : Palette.surface)
-            } classic: {
-                $0.background(open ? Palette.fill.mix(with: Palette.text, by: 0.06) : Palette.fill,
-                              in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        modifier(StepPill(open: open))
     }
 
     /// The loader has no text of its own, so beside a step's words it hung
@@ -2215,6 +2209,7 @@ private struct QueuedBubble: View {
 /// line; it grows to ten lines. With attachments, images can be attached
 /// with the button, pasted or dropped, and wait above the words until sent.
 struct Composer: View {
+    @Environment(\.flatThread) private var flatThread
     @Environment(AgentsStore.self) private var store
     @Environment(\.fileMentions) private var editorMentions
     /// The files for `@`: the editor's, or the thread's own folder's.
@@ -2364,12 +2359,21 @@ struct Composer: View {
         // A click on the card around the text, not on a control, goes to
         // the text.
         .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).hardShadowFill(Palette.surface, shadow: Palette.edge, depth: 4)
-                .onTapGesture { if enabled { focused = true } }
+            // Beside the code, flat with a light line, as the board draws it.
+            if flatThread, Look.site {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(EditorInk.code)
+                    .onTapGesture { if enabled { focused = true } }
+            } else {
+                RoundedRectangle(cornerRadius: 18, style: .continuous).hardShadowFill(Palette.surface, shadow: Palette.edge, depth: 4)
+                    .onTapGesture { if enabled { focused = true } }
+            }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Look.site ? Palette.edge : (focused ? Palette.fillStrong : Palette.line), lineWidth: Look.site ? 2 : Palette.edgeWidth)
+            flatThread && Look.site
+                ? RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(focused ? Palette.faint : EditorInk.line, lineWidth: 1)
+                : RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Look.site ? Palette.edge : (focused ? Palette.fillStrong : Palette.line), lineWidth: Look.site ? 2 : Palette.edgeWidth)
         )
         // The commands for `/`, and the files for `@`, just above the box.
         .overlay(alignment: .top) {
@@ -2589,6 +2593,48 @@ struct ComposerFeedback: ViewModifier {
                     .strokeBorder(Palette.error.opacity(0.3), lineWidth: 1)
                     .allowsHitTesting(false)
             }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// A thread drawn flat, without the window's edges: beside the code in
+    /// the editor, where the board draws its bubbles and steps as soft
+    /// fills.
+    @Entry var flatThread = false
+}
+
+/// What the user sent: cream with the site's edge, or flat beside the code.
+private struct SentBubble: ViewModifier {
+    @Environment(\.flatThread) private var flat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        if flat, Look.site {
+            content.background(EditorInk.row, in: shape)
+        } else {
+            content.look {
+                $0.edged(18, fill: Palette.bubble, depth: 2)
+            } classic: {
+                $0.background(Palette.bubble, in: shape)
+            }
+        }
+    }
+}
+
+private struct StepPill: ViewModifier {
+    @Environment(\.flatThread) private var flat
+    let open: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let padded = content.padding(.horizontal, 10).padding(.vertical, 5)
+        if !Look.site {
+            padded.background(open ? Palette.fill.mix(with: Palette.text, by: 0.06) : Palette.fill, in: shape).contentShape(shape)
+        } else if flat {
+            padded.background(open ? EditorInk.row : EditorInk.row.opacity(0.6), in: shape).contentShape(shape)
+        } else {
+            padded.edged(13, fill: open ? Palette.bubble : Palette.surface).contentShape(shape)
         }
     }
 }

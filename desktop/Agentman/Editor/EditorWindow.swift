@@ -1498,7 +1498,9 @@ private struct StatusBar: View {
             if let document = store.active {
                 if document.kind == .text {
                     ProblemCount(store: store, problems: document.problems)
-                    Text(verbatim: "Ln \(document.line), Col \(document.column)")
+                    Text(verbatim: "Ln \(document.line), Col \(document.column)" + (document.selectedLines.map {
+                        $0.count == 1 ? " (1 line selected)" : " (\($0.count) lines selected)"
+                    } ?? ""))
                     Text(document.indent == "\t" ? "Tabs" : "Spaces: \(document.indent.count)")
                     Text("UTF-8")
                     if document.crlf { Text("CRLF") }
@@ -1808,9 +1810,13 @@ struct EditorCommands: Commands {
             Button("Search in Folder…") { editor?.showSearch() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(editor == nil)
-            Button("Toggle Agent Panel") { editor?.showAgentPanel.toggle() }
+            // With lines picked, ⌘L asks the agent about them.
+            Button("Ask the Agent / Toggle Agent Panel") { editor?.askOrTogglePanel() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(editor == nil)
+            Button("Have the Agent Change the Picked Lines") { editor?.sendSelectionToAgent(edit: true) }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(editor?.active?.selectedLines == nil)
             Button("Toggle Files") {
                 let key = EditorWindow.filesKey
                 UserDefaults.standard.set(!(UserDefaults.standard.object(forKey: key) as? Bool ?? true), forKey: key)

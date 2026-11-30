@@ -93,6 +93,8 @@ final class AgentsStore {
     /// Unsent messages, by session, kept across launches. Kept outside
     /// Observation: views read it once on appear, and updating it on every
     /// keystroke shouldn't wake observers.
+    /// Words a task's message box starts with, by session, taken once.
+    var composerPrefill: [String: String] = [:]
     @ObservationIgnored private(set) var drafts: [String: String] = (UserDefaults.standard.dictionary(forKey: "drafts") as? [String: String]) ?? [:]
     @ObservationIgnored private var draftWrite: Task<Void, Never>?
 

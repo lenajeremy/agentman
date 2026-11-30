@@ -863,3 +863,35 @@ struct ReadyToReviewBar: View {
         }
     }
 }
+
+/// In the editor's agent column, over the box: the task's changes ready to
+/// look at, and Review.
+struct PanelReadyCard: View {
+    let work: TaskWork
+    let review: () -> Void
+
+    var body: some View {
+        let count = work.changes.count
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Ready to review").font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
+                HStack(spacing: 4) {
+                    Text(count == 1 ? "1 file ·" : "\(count) files ·").foregroundStyle(Palette.muted)
+                    Text("+\(work.added)").foregroundStyle(Palette.ok)
+                    Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                }
+                .font(Fonts.sans(12))
+            }
+            Spacer(minLength: 8)
+            Button("Review", action: review).buttonStyle(.brand)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 9)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(EditorInk.code)
+                .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(EditorInk.line) }
+        }
+    }
+}
