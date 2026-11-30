@@ -7,6 +7,8 @@ enum SidebarItem: Hashable {
     case manager
     case newAgent
     case usage
+    /// Settings, a page in the window as Usage is.
+    case settings
     case agent(String)
 }
 
@@ -1687,5 +1689,14 @@ struct QueuedMessage: Hashable, Sendable {
         guard images > 0 else { return words }
         let note = images == 1 ? "1 image" : "\(images) images"
         return words.isEmpty ? note : "\(note) · \(words)"
+    }
+}
+
+extension AgentsStore {
+    /// Settings in the main window, at a page when one is named, else where
+    /// it was last.
+    func showSettings(_ page: SettingsPage? = nil) {
+        if let page { UserDefaults.standard.set(page.rawValue, forKey: "settingsTab") }
+        selection = .settings
     }
 }

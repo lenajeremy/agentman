@@ -65,8 +65,7 @@ struct ContentView: View {
         .onChange(of: store.settingsRequested) { _, page in
             guard let page else { return }
             store.settingsRequested = nil
-            if SettingsPage(rawValue: page) != nil { settingsTab = page }
-            openSettings()
+            store.showSettings(SettingsPage(rawValue: page))
         }
         // Agentman's news, small, over whatever is open.
         .overlayPreferenceValue(MessageBoxFrame.self) { box in
@@ -166,8 +165,7 @@ struct ContentView: View {
             return
         } else if url.host() == "settings" {
             let tab = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if SettingsPage(rawValue: tab) != nil { settingsTab = tab }
-            openSettings()
+            store.showSettings(SettingsPage(rawValue: tab))
         } else {
             store.open(url)
         }
@@ -196,6 +194,8 @@ private struct Detail: View {
                 NewAgentView()
             case .usage:
                 UsageView()
+            case .settings:
+                SettingsView()
             case .manager, nil:
                 TodayView()
             }

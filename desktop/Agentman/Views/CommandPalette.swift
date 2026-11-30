@@ -282,19 +282,17 @@ struct CommandPalette: View {
         }
 
         commands.append(Command(item: PaletteItem(id: "settings", title: "Settings", icon: "gearshape", shortcut: "⌘,")) {
-            openSettings()
+            store.showSettings()
         })
         commands.append(Command(item: PaletteItem(id: "pair", title: "Connect a Device…", detail: "a phone or tablet", icon: "qrcode"),
                                 keywords: "pair phone iphone ipad qr code") {
-            settingsTab = SettingsPage.devices.rawValue
             store.pairingRequested = true
-            openSettings()
+            store.showSettings(.devices)
         })
         for page in SettingsPage.allCases {
             commands.append(Command(item: PaletteItem(id: "settings:" + page.rawValue, title: "Settings: \(page.title)", icon: page.icon),
                                     keywords: "preferences") {
-                settingsTab = page.rawValue
-                openSettings()
+                store.showSettings(page)
             })
         }
         for (value, title) in [("light", "Use the Light Appearance"), ("dark", "Use the Dark Appearance"), ("system", "Match the Mac's Appearance")] {

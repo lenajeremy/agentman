@@ -108,7 +108,13 @@ struct UsageView: View {
                 NothingUsed(days: days)
             } else {
                 ScrollView {
-                    UsagePage(usage: usage, metric: metric, breakdown: $breakdown, width: width)
+                    VStack(alignment: .leading, spacing: 22) {
+                        // A plan running out early, once its limits are read.
+                        if let warning = limits.flatMap({ LimitsFormat.warning($0, now: Date()) }) {
+                            LimitWarning(text: warning) { tab.wrappedValue = .limits }
+                        }
+                        UsagePage(usage: usage, metric: metric, breakdown: $breakdown, width: width)
+                    }
                         .frame(maxWidth: 1080, alignment: .leading)
                         .padding(.horizontal, 36)
                         .padding(.top, 18)
@@ -302,7 +308,7 @@ struct UsagePage: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 HStack(spacing: 4) {
-                    Text(UsageFormat.sessions(usage.sessions) + (cost ? " · API estimate" : ""))
+                    Text(UsageFormat.sessions(usage.sessions) + (cost ? " · what the API would charge" : ""))
                     if cost {
                         Image(systemName: "info.circle")
                             .font(.system(size: 11))
@@ -372,26 +378,38 @@ struct UsagePage: View {
             Text("Totals")
                 .font(Fonts.heading(14))
                 .foregroundStyle(Palette.text)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 20, alignment: .leading)], alignment: .leading, spacing: 18) {
+            // Tiles in a row, split by lines; what caching saved in green.
+            HStack(spacing: 0) {
                 stat("Processed tokens", UsageFormat.tokens(usage.tokens.total))
+                Rectangle().fill(AskInk.hairline).frame(width: 1)
                 stat("Cached input", UsageFormat.tokens(usage.tokens.cacheRead))
+                Rectangle().fill(AskInk.hairline).frame(width: 1)
                 stat("Uncached input", UsageFormat.tokens(usage.tokens.input))
+                Rectangle().fill(AskInk.hairline).frame(width: 1)
                 stat("Output", UsageFormat.tokens(usage.tokens.output))
-                stat("Cache savings", UsageFormat.money(usage.cacheSavings))
+                Rectangle().fill(AskInk.hairline).frame(width: 1)
+                stat("Saved by caching", UsageFormat.money(usage.cacheSavings), saved: true)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge))
         }
     }
 
-    private func stat(_ title: String, _ value: String) -> some View {
+    private func stat(_ title: String, _ value: String, saved: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(Fonts.sans(12))
-                .foregroundStyle(Palette.muted)
+                .foregroundStyle(saved ? Palette.ok : Palette.muted)
             Text(value)
                 .font(Fonts.sans(18, .medium))
                 .monospacedDigit()
-                .foregroundStyle(Palette.text)
+                .foregroundStyle(saved ? Palette.ok : Palette.text)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(saved ? Palette.ok.opacity(0.08) : Color.clear)
     }
 
     // MARK: By kind

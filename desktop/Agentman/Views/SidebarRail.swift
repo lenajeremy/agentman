@@ -69,7 +69,7 @@ struct SidebarRail: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
-            RailTile(help: "Settings (⌘,)") { openSettings() } label: {
+            RailTile(help: "Settings (⌘,)", selected: store.selection == .settings) { store.showSettings() } label: {
                 RailSymbol(name: "gearshape")
             }
             .padding(.bottom, 10)

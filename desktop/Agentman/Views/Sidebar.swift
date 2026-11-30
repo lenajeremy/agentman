@@ -887,8 +887,7 @@ struct ConnectionFooter: View {
         // do; an update to match am serve is Sparkle's to show.
         .onTapGesture {
             if case .failed = store.setup.note {
-                settingsTab = SettingsPage.general.rawValue
-                openSettings()
+                store.showSettings(.general)
             } else if store.setup.note == nil, let note = store.catchUp.note {
                 store.catchUp.act(on: note)
             }
@@ -958,7 +957,8 @@ private struct UsageButton: View {
             Image(systemName: "chart.xyaxis.line")
                 .font(.system(size: 13))
                 .foregroundStyle(open ? Palette.text : Palette.muted)
-                .frame(width: 22, height: 20)
+                .frame(width: 26, height: 24)
+                .modifier(FooterHighlight(on: open))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -969,19 +969,29 @@ private struct UsageButton: View {
 
 /// Opens Settings, as ⌘, does, at the page it was last on.
 private struct SettingsButton: View {
-    @Environment(\.openSettings) private var openSettings
+    @Environment(AgentsStore.self) private var store
 
     var body: some View {
-        Button { openSettings() } label: {
+        Button { store.showSettings() } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 13))
-                .foregroundStyle(Palette.muted)
-                .frame(width: 22, height: 20)
+                .foregroundStyle(store.selection == .settings ? Palette.text : Palette.muted)
+                .frame(width: 26, height: 24)
+                .modifier(FooterHighlight(on: store.selection == .settings))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Settings (⌘,)")
         .accessibilityLabel("Settings")
+    }
+}
+
+/// A footer button whose page is open: drawn as the open task is.
+struct FooterHighlight: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content.background { if on { SidebarHighlight(selected: true, hovering: false, radius: 7) } }
     }
 }
 

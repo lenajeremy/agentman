@@ -17,16 +17,43 @@ struct DevicesSettings: View {
     }
 
     var body: some View {
-        SettingsPageView(title: "Devices") {
-            SettingsSection {
-                VStack(spacing: 0) {
+        SettingsPageView(title: "Your phone") {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your phone").font(Fonts.sans(15, .semibold)).foregroundStyle(Palette.text)
+                Text("See and answer your agents from anywhere. Only this Mac and your phones can read what they say.")
+                    .font(Fonts.sans(12))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: 14) {
+                // The phones paired with this Mac.
+                if let devices = store.devices, !devices.isEmpty {
+                    PhoneCard {
+                        ForEach(Array(devices.enumerated()), id: \.element.id) { index, device in
+                            DeviceRow(device: device, divider: index < devices.count - 1)
+                        }
+                    }
+                } else if store.devices == nil {
+                    PhoneCard {
+                        HStack(spacing: 10) {
+                            Loader(size: 11)
+                            Text("Looking…").font(TextStyle.caption).foregroundStyle(Palette.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                    }
+                }
+                // Adding one: its code, when asked for.
+                PhoneCard {
                     HStack(alignment: .center, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Pair a device")
-                                .font(TextStyle.body)
-                                .foregroundStyle(Palette.text)
-                            Text("Make a one-time code another phone or tablet can scan to reach your agents from anywhere.")
-                                .font(TextStyle.caption)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(AskInk.wellEdge)
+                            .frame(width: 64, height: 64)
+                            .overlay { Image(systemName: "qrcode").font(.system(size: 28, weight: .light)).foregroundStyle(Palette.muted) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Add a phone").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
+                            Text("Open the Agentman app on your phone and scan the code this shows, or type the numbers under it.")
+                                .font(Fonts.sans(12))
                                 .foregroundStyle(Palette.muted)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -34,43 +61,16 @@ struct DevicesSettings: View {
                         if pairing {
                             SmallButton(title: "Cancel") { pairing = false }
                         } else {
-                            SmallButton(title: "Create code", symbol: "qrcode") { pairing = true }
+                            SmallButton(title: "Show a code", symbol: "qrcode") { pairing = true }
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
+                    .padding(14)
                     if pairing {
-                        Rectangle().fill(Palette.line).frame(height: 1)
+                        Rectangle().fill(AskInk.hairline).frame(height: 1)
                         (shown ?? PairingPanel(onDone: { pairing = false }))
-                            .padding(16)
+                            .padding(14)
                     }
                 }
-            }
-            SettingsSection(title: "Your devices") {
-                if let devices = store.devices {
-                    if devices.isEmpty {
-                        Text("No devices yet. Pair one above.")
-                            .font(TextStyle.caption)
-                            .foregroundStyle(Palette.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                    } else {
-                        ForEach(Array(devices.enumerated()), id: \.element.id) { index, device in
-                            DeviceRow(device: device, divider: index < devices.count - 1)
-                        }
-                    }
-                } else {
-                    HStack(spacing: 10) {
-                        Loader(size: 11)
-                        Text("Looking…").font(TextStyle.caption).foregroundStyle(Palette.muted)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                }
-            }
-            SettingsSection {
                 ResetPairingsRow()
             }
         }
@@ -112,6 +112,17 @@ enum DeviceLabel {
     private static func date(_ millis: Int64) -> Date { Date(timeIntervalSince1970: Double(millis) / 1000) }
 }
 
+/// A card on the phone page: white, with a light line around it.
+private struct PhoneCard<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AskInk.wellEdge))
+    }
+}
+
 /// Whether what a device and this Mac say to each other is sealed from the
 /// relay: a phone with an app from before sealing isn't, until it updates.
 private struct EncryptionLabel: View {
@@ -143,9 +154,10 @@ private struct DeviceRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: DeviceLabel.symbol(device))
-                    .font(.system(size: 15))
+                    .font(.system(size: 14))
                     .foregroundStyle(Palette.muted)
-                    .frame(width: 22)
+                    .frame(width: 30, height: 30)
+                    .background(AskInk.chip, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(DeviceLabel.name(device))
@@ -225,10 +237,10 @@ private struct ResetPairingsRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Reset all pairings")
-                    .font(TextStyle.body)
+                Text("Lost a phone?")
+                    .font(Fonts.sans(13.5, .medium))
                     .foregroundStyle(Palette.text)
-                Text(problem ?? "Every phone and tablet loses access at once, including any you've lost track of. Pair the ones you want again.")
+                Text(problem ?? "Disconnect every phone at once. You'll scan again on the ones you keep.")
                     .font(TextStyle.caption)
                     .foregroundStyle(problem == nil ? Palette.muted : Palette.errorText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -237,7 +249,13 @@ private struct ResetPairingsRow: View {
             if resetting {
                 Loader(size: 11)
             } else {
-                SmallButton(title: "Reset…", symbol: "arrow.counterclockwise") { confirming = true }
+                Button("Reset all phones…") { confirming = true }
+                    .buttonStyle(.plain)
+                    .font(Fonts.sans(12.5, .medium))
+                    .foregroundStyle(Palette.needsYouText)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.needsYouEdge))
             }
         }
         .padding(.horizontal, 16)
