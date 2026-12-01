@@ -269,6 +269,20 @@ func (w *window) resolve(id int, file, folder string) string {
 	return f.Status.Session
 }
 
+// resolveFailing asks for a file's server and waits for it to fail. A
+// server that can't start fails at once, so its failed status can come
+// before the answer to resolve, which then carries it: either counts.
+// (resolve would pass over that early status and wait for one that never
+// comes; on a slower machine than a Mac, CI's, it often came first.)
+func (w *window) resolveFailing(id int, file, folder string) frame {
+	w.t.Helper()
+	w.send(frame{T: "resolve", ID: id, File: file, Folder: folder, Language: "fake"})
+	return w.until("failed", func(f frame) bool {
+		answer := f.T == "status" || (f.T == "resolved" && f.ID == id)
+		return answer && f.Status != nil && f.Status.State == StateFailed
+	})
+}
+
 func (w *window) ready(session string) {
 	w.t.Helper()
 	w.until(session+" ready", func(f frame) bool {
@@ -459,8 +473,7 @@ func TestAMissingServerSaysWhatToDo(t *testing.T) {
 	h := newHarness(t, Options{Find: func(*Server) string { return "" }})
 	root := project(t)
 	w := h.window()
-	w.resolve(1, filepath.Join(root, "a.fake"), root)
-	f := w.until("failed", func(f frame) bool { return f.T == "status" && f.Status.State == StateFailed })
+	f := w.resolveFailing(1, filepath.Join(root, "a.fake"), root)
 	if f.Status.Detail != "Fake isn't installed" {
 		t.Errorf("detail = %q", f.Status.Detail)
 	}
