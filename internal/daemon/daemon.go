@@ -1577,7 +1577,8 @@ func validateRequest(req protocol.Request) error {
 		req.Type == protocol.ReqCommitDiff || req.Type == protocol.ReqListBranches ||
 		req.Type == protocol.ReqRenameSession || req.Type == protocol.ReqSetAgentAlerts ||
 		req.Type == protocol.ReqListCommands || req.Type == protocol.ReqCommandPanel ||
-		req.Type == protocol.ReqFindFiles || req.Type == protocol.ReqAttachFile ||
+		// A new task's files are found by its folder: there is no session yet.
+		(req.Type == protocol.ReqFindFiles && req.Path == "") || req.Type == protocol.ReqAttachFile ||
 		req.Type == protocol.ReqGitStatus || req.Type == protocol.ReqGitCommit ||
 		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR ||
 		req.Type == protocol.ReqUndoChange
@@ -1733,6 +1734,11 @@ func validateRequest(req protocol.Request) error {
 	case protocol.ReqFindFiles:
 		if len(req.Text) > maxMentionQueryBytes || containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: that is too long to look for")
+		}
+		if req.SessionID == "" {
+			if err := validateLaunchPath(req.Path, false); err != nil {
+				return err
+			}
 		}
 		return nil
 	case protocol.ReqRenameSession:

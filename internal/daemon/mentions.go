@@ -114,15 +114,28 @@ func splitPaths(text string, limit int) []string {
 
 // findFiles answers ReqFindFiles.
 func (d *Daemon) findFiles(ctx context.Context, req protocol.Request) protocol.Event {
-	d.mu.Lock()
-	session, known := d.sessions[req.SessionID]
-	d.mu.Unlock()
-	if !known || session.Cwd == "" {
-		return workspaceError(req, "that session is no longer available")
+	// A session's folder; or, for a task not started yet, the folder it
+	// will start in, under home as a launch is.
+	var cwd string
+	if req.SessionID == "" {
+		dir, err := launchDirectory(req.Path, false)
+		if err != nil {
+			return workspaceError(req, strings.TrimPrefix(err.Error(), "daemon: "))
+		}
+		cwd = dir
+	} else {
+		d.mu.Lock()
+		session, known := d.sessions[req.SessionID]
+		d.mu.Unlock()
+		if !known || session.Cwd == "" {
+			return workspaceError(req, "that session is no longer available")
+		}
+		cwd = session.Cwd
 	}
-	if info, err := os.Stat(session.Cwd); err != nil || !info.IsDir() {
-		return workspaceError(req, "the session directory is unavailable")
+	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
+		return workspaceError(req, "that folder is unavailable")
 	}
+	session := protocol.Session{Cwd: cwd}
 	query := strings.TrimSpace(req.Text)
 	var found []string
 	if query == "" {

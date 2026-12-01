@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
+	"github.com/lenajeremy/agentman/internal/source"
 )
 
 func TestFilesRankAsTheEditorRanksThem(t *testing.T) {
@@ -110,5 +111,30 @@ func TestFindFilesWalksAFolderOutsideGit(t *testing.T) {
 	got := rankFiles("plan", folderFiles(context.Background(), dir), 10)
 	if !slices.Equal(got, []string{"plan.md", "src/plan_test.go"}) {
 		t.Errorf("plan = %v", got)
+	}
+}
+
+// A task not started yet has no session: its files are found by the folder
+// it will start in, under home only.
+func TestFindFilesForANewTaskByItsFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	project := filepath.Join(home, "code", "site")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "release.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := New(source.NewRegistry(), nil)
+	event := d.HandleFrom(context.Background(), "app-1", protocol.Request{Type: protocol.ReqFindFiles, Path: "code/site", Text: "rel"})
+	if event.Type != protocol.EvtFiles || !slices.Equal(event.Files, []string{"release.json"}) {
+		t.Fatalf("event = %+v", event)
+	}
+	for _, path := range []string{"", "/etc", "../outside", "code/../../outside"} {
+		event := d.HandleFrom(context.Background(), "app-1", protocol.Request{Type: protocol.ReqFindFiles, Path: path, Text: "x"})
+		if event.Type == protocol.EvtFiles {
+			t.Errorf("%q: files found outside home, or with no folder: %+v", path, event)
+		}
 	}
 }
