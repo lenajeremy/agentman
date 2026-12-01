@@ -321,6 +321,14 @@ final class AgentsStore {
 
     func isPinned(_ id: String) -> Bool { sidebarChoices.pinned.contains(id) }
 
+    /// The agents pinned and archived as the daemon keeps them for every
+    /// app: what was chosen on a phone shows here too.
+    func adoptChoices(_ prefs: Prefs) {
+        let dates = { (times: [String: Int64]?) in (times ?? [:]).mapValues { Date(timeIntervalSince1970: Double($0) / 1000) } }
+        let next = SidebarSections.Choices(pinned: prefs.pinned ?? [], archived: dates(prefs.archived), unarchived: dates(prefs.unarchived))
+        if next != sidebarChoices { sidebarChoices = next }
+    }
+
     // MARK: - The Board
 
     /// Whether Agentman's conversation is open beside the Board.
@@ -1054,7 +1062,7 @@ final class AgentsStore {
             }
             // Projects' names and pictures, as the daemon keeps them for
             // the phones too.
-            await ProjectPrefs.shared.connected(choices: sidebarChoices)
+            if let prefs = await ProjectPrefs.shared.connected(choices: sidebarChoices) { adoptChoices(prefs) }
             await manager.reload()
             seeManagerIfShown()
             refreshBadge()
@@ -1126,7 +1134,11 @@ final class AgentsStore {
             devices = event.devices ?? []
         case "prefs":
             // Changed here or on a phone.
-            if let prefs = event.prefs { ProjectPrefs.shared.apply(prefs) }
+            // Pins and archives too: chosen on a phone, they show here.
+            if let prefs = event.prefs {
+                ProjectPrefs.shared.apply(prefs)
+                adoptChoices(prefs)
+            }
         case "device_paired":
             if let device = event.device { notifier.devicePaired(DeviceLabel.name(device)) }
         case "messages":

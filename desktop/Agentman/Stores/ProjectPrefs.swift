@@ -63,14 +63,16 @@ final class ProjectPrefs {
     }
 
     /// The daemon is there: its prefs are asked for, and the first time
-    /// this Mac's own go over, with the agents pinned and archived.
-    func connected(choices: SidebarSections.Choices) async {
-        guard let client else { return }
-        guard let reply = try? await client.request(DaemonRequest(.prefs), timeout: 15) else { return }
+    /// this Mac's own go over, with the agents pinned and archived. The
+    /// prefs as they then are, or nil from a daemon too old to keep them.
+    @discardableResult
+    func connected(choices: SidebarSections.Choices) async -> Prefs? {
+        guard let client else { return nil }
+        guard let reply = try? await client.request(DaemonRequest(.prefs), timeout: 15) else { return nil }
         // A daemon too old to keep them: this Mac keeps them alone.
         guard reply.type == "prefs", var prefs = reply.prefs else {
             daemonKeeps = false
-            return
+            return nil
         }
         if prefs.seeded != true {
             var request = DaemonRequest(.seedPrefs)
@@ -80,6 +82,7 @@ final class ProjectPrefs {
             }
         }
         apply(prefs)
+        return prefs
     }
 
     /// The prefs as the daemon has them: in answer, or sent to every app

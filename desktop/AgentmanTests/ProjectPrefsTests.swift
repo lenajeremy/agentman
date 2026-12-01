@@ -173,6 +173,14 @@ final class ProjectPrefsTests: XCTestCase {
         store.pin("claude:x")
         store.archive("claude:y")
         XCTAssertEqual(fake.sent(.changePrefs).compactMap { $0.change?.choice }, ["pin", "archive"])
+
+        // And a phone's pins and archives come back to the sidebar.
+        var fromPhone = DaemonEvent(type: "prefs")
+        fromPhone.prefs = Prefs(projects: [:], pinned: ["claude:p"], archived: ["claude:q": 3_000], unarchived: nil, seeded: true)
+        store.apply(fromPhone)
+        XCTAssertTrue(store.isPinned("claude:p"))
+        XCTAssertFalse(store.isPinned("claude:x"))
+        XCTAssertEqual(store.sidebarChoices.archived["claude:q"], Date(timeIntervalSince1970: 3))
     }
 
     func testADaemonTooOldLeavesThemToThisMac() async {
