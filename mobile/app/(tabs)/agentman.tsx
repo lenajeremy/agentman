@@ -248,7 +248,7 @@ function AgentmanScreen() {
                 Add it in Agentman on your Mac; it never leaves the Mac.
               </Text>
               {settings ? (
-                <MotionPressable onPress={() => setModelMenu(true)} hitSlop={8} accessibilityRole="button">
+                <MotionPressable onPress={() => setModelMenu(true)} pressedScale={0.96} hitSlop={6} style={styles.noticeButton} accessibilityRole="button">
                   <Text style={styles.noticeAction}>Switch model</Text>
                 </MotionPressable>
               ) : null}
@@ -1005,6 +1005,31 @@ const makeStyles = (c: Palette): Styles =>
  *  way on, Agentman's mark beside what it says, and when it picked up. */
 const makeRedesignStyles = (c: Palette) =>
   StyleSheet.create({
+    // The no-key notice as the redesign's cards are: outlined, its action an
+    // outlined button rather than a blue link.
+    notice: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    noticeBody: { flex: 1, gap: 10 },
+    noticeText: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(19), color: c.subtle },
+    noticeButton: {
+      alignSelf: "flex-start",
+      height: 34,
+      paddingHorizontal: 14,
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: c.outline,
+      justifyContent: "center",
+    },
+    noticeAction: { ...font.sansMedium, fontSize: scaled(13.5), color: c.text },
     timeLine: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, textAlign: "center", paddingVertical: 4 },
     reply: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
     replyMark: { paddingTop: 2 },
