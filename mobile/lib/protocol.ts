@@ -1405,6 +1405,9 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
       if (!boundedString(value.error, 64 * 1024, true) ||
           !optionalBoundedString(value.sessionId, 512) ||
           (value.port !== undefined && !isPort(value.port))) return null;
+      // Said to a person, not a log: which part of the Mac's program
+      // refused is no part of it ("daemon: claude is not installed").
+      value.error = value.error.replace(/^(daemon|source): /, "");
       break;
     case "workspace":
       // An image kept with Agentman's conversation belongs to no session.

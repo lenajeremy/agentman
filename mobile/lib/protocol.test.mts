@@ -581,3 +581,11 @@ test("a computer removing this phone is a control the app reads", () => {
   assert.equal(control?.type, "device_removed");
   assert.equal(decodeControl({ type: "device_removed", message: 42 }), null);
 });
+
+test("an error is said without the part of the Mac that refused", () => {
+  assert.equal(decodeDaemonEvent({ type: "error", error: "daemon: claude is not installed on this Mac" })?.error,
+    "claude is not installed on this Mac");
+  assert.equal(decodeDaemonEvent({ type: "error", error: "source: kiro: no history" })?.error, "kiro: no history");
+  assert.equal(decodeDaemonEvent({ type: "error", error: "unsupported request: git_status" })?.error,
+    "unsupported request: git_status", "the rest is left as the Mac said it");
+});

@@ -2122,7 +2122,7 @@ function DeliveryNote({
     // is now describing something already happening.
     text = "Reopening this session on your Mac…";
   } else if (resumeError) {
-    text = resumeError;
+    text = resumeError.charAt(0).toUpperCase() + resumeError.slice(1);
   } else if (inject === "hook") {
     text =
       state === "busy"
