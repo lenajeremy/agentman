@@ -17,7 +17,7 @@ import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
-import { agentOrder, colourIndex, projectFolder, projectName, projectTitle, when } from "../lib/today";
+import { agentOrder, colourIndex, isArchived, pinnedFirst, projectFolder, projectName, projectTitle, when } from "../lib/today";
 
 /**
  * A project: its agents at work now, and those that worked in it before,
@@ -81,9 +81,14 @@ export default function Project() {
   const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
   if (!host || !folder) return <Redirect href="/projects" />;
 
-  const now = rows
-    .filter((row) => row.session.state !== "ended" && host.store.liveSessions.some((live) => live.id === row.session.id))
-    .sort((a, b) => agentOrder(a.session, b.session));
+  // Archived agents are Earlier's, as on the Mac; pinned ones first.
+  const now = pinnedFirst(
+    rows
+      .filter((row) => row.session.state !== "ended" && !isArchived(row.session, host.store.prefs) &&
+        host.store.liveSessions.some((live) => live.id === row.session.id))
+      .sort((a, b) => agentOrder(a.session, b.session)),
+    () => host.store.prefs,
+  );
   const nowIds = new Set(now.map((row) => row.session.id));
   const earlier = rows
     .filter((row) => !nowIds.has(row.session.id))

@@ -72,7 +72,7 @@ import { chooseImageSource } from "../../lib/image-source-sheet";
 import { draftNamespace } from "../../lib/draft-policy";
 import { clearDraft, loadDraft, saveDraft } from "../../lib/drafts";
 import { useAttachments } from "../../lib/use-attachments";
-import { Message, type Question, type SlashCommand } from "../../lib/protocol";
+import { Message, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
 import { commandSend, listCommands, matchCommands, menuQuery as commandMenu, pickedCommand, runPanel, takesCommands } from "../../lib/commands";
 import { findFiles, mentionAt, withMention } from "../../lib/mentions";
 import { withFiles } from "../../lib/files";
@@ -80,7 +80,7 @@ import { sessionNeedsAnswer } from "../../lib/question-alerts";
 import { Handoff, handoffError, handoffItem } from "../../lib/handoff";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { PendingSend, useStore } from "../../lib/store";
-import { projectFolder, projectTitle, when } from "../../lib/today";
+import { isArchived, projectFolder, projectTitle, when } from "../../lib/today";
 import { AskBody } from "../../components/home/AskBody";
 import { askHeadline } from "../../lib/ask-words";
 import { takeCompose } from "../../lib/compose";
@@ -756,6 +756,16 @@ function SessionScreen() {
         setRenaming(session.name);
       },
     });
+    // Its own name back, after a rename, as on the Mac.
+    if (session.originalName && session.originalName !== session.name) {
+      sessionMenuItems.push({
+        key: "own-name",
+        label: `Use its own name, “${session.originalName}”`,
+        icon: "rotate-ccw",
+        disabled: !store.daemonOnline,
+        onPress: () => void store.renameSession(session.id, ""),
+      });
+    }
     sessionMenuItems.push({
       key: "files",
       label: "Files & changes",
@@ -783,6 +793,30 @@ function SessionScreen() {
         icon: alerts ? "bell-off" : "bell",
         onPress: () => void store.setAgentAlerts(session.id, !alerts),
       });
+    }
+    // Pinned first in its project, archived out of the lists until it works
+    // or asks again: as on the Mac, and kept for both.
+    if (store.prefs && !store.prefsOutdated) {
+      const pinned = store.prefs.pinned?.includes(session.id) === true;
+      const archived = isArchived(session, store.prefs);
+      const choose = (choice: AgentChoice) => void store.changePrefs({ sessionId: session.id, choice }).catch(() => {});
+      sessionMenuItems.push({
+        key: "pin",
+        label: pinned ? "Unpin" : "Pin",
+        icon: "bookmark",
+        disabled: !store.daemonOnline,
+        onPress: () => choose(pinned ? "unpin" : "pin"),
+      });
+      // Working or asking, it is never archived: nothing to do then.
+      if (session.state !== "busy" && !session.question && session.state !== "waiting_input") {
+        sessionMenuItems.push({
+          key: "archive",
+          label: archived ? "Unarchive" : "Archive",
+          icon: "archive",
+          disabled: !store.daemonOnline,
+          onPress: () => choose(archived ? "unarchive" : "archive"),
+        });
+      }
     }
     // Only between turns: the Mac refuses mid-turn, so the row is dimmed
     // until the turn ends, with Stop just below it.

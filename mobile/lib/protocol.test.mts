@@ -609,10 +609,17 @@ test("the Mac's project prefs are read, with anything malformed left out", () =>
       "/Users/me/code/site": {},
     },
     pinned: ["claude:x"],
+    archived: {},
+    unarchived: {},
   });
   assert.equal(decodeDaemonEvent({ type: "prefs" }), null);
   // An older Mac's empty prefs are no prefs set.
-  assert.deepEqual(decodeDaemonEvent({ type: "prefs", prefs: {} })?.prefs, { projects: {}, pinned: [] });
+  assert.deepEqual(decodeDaemonEvent({ type: "prefs", prefs: {} })?.prefs, { projects: {}, pinned: [], archived: {}, unarchived: {} });
+  // Archives and bring-backs are times; anything else is left out.
+  assert.deepEqual(
+    decodeDaemonEvent({ type: "prefs", prefs: { archived: { "claude:a": 5, "claude:b": "soon" }, unarchived: { "claude:c": 9 } } })?.prefs,
+    { projects: {}, pinned: [], archived: { "claude:a": 5 }, unarchived: { "claude:c": 9 } },
+  );
 });
 
 test("a project's picture is only taken whole and of a known type", () => {

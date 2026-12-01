@@ -785,8 +785,15 @@ export interface Limits {
  */
 export interface Prefs {
   projects?: Record<string, ProjectPref>;
+  /** Agents pinned, by session id, in the order pinned. */
   pinned?: string[];
+  /** When an agent was archived, or brought back, by hand: ms since 1970. */
+  archived?: Record<string, number>;
+  unarchived?: Record<string, number>;
 }
+
+/** A choice about one agent, on change_prefs. */
+export type AgentChoice = "pin" | "unpin" | "archive" | "unarchive";
 
 export interface ProjectPref {
   /** The user's own name for it; none is its folder's. */
@@ -804,6 +811,9 @@ export interface PrefsChange {
   hidden?: boolean;
   picture?: { data: string; type: string };
   clearPicture?: boolean;
+  /** An agent pinned, unpinned, archived or brought back. */
+  sessionId?: string;
+  choice?: AgentChoice;
 }
 
 /** A project's picture, on project_picture: base64 and its type. */
@@ -1312,7 +1322,15 @@ export function decodePrefs(value: unknown): Prefs | null {
   const pinned = Array.isArray(value.pinned)
     ? value.pinned.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 512).slice(-400)
     : [];
-  return { projects, pinned };
+  const times = (raw: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (!isRecord(raw)) return out;
+    for (const [id, at] of Object.entries(raw).slice(0, 1000)) {
+      if (id && id.length <= 512 && typeof at === "number" && Number.isFinite(at)) out[id] = at;
+    }
+    return out;
+  };
+  return { projects, pinned, archived: times(value.archived), unarchived: times(value.unarchived) };
 }
 
 /** Validate a daemon event, including its nested session/message data. */

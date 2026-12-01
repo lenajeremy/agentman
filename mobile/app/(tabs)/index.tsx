@@ -18,7 +18,7 @@ import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { useStore } from "../../lib/store";
 import { ago, font, type Palette, scaled } from "../../lib/theme";
-import { projectFolder, projectTitle, todayParts, when } from "../../lib/today";
+import { isArchived, projectFolder, projectTitle, todayParts, when } from "../../lib/today";
 import { useUpdates } from "../../lib/updates-context";
 import { folderName } from "../../lib/session-view";
 
@@ -52,10 +52,19 @@ export default function Today() {
     return () => clearInterval(timer);
   }, []));
 
+  // Archiving on another app changes Today without changing its agents.
+  const archivedKey = rows.filter((row) => isArchived(row.session, row.host.store.prefs)).map((row) => row.key).join("\0");
   const parts = useMemo(
-    () => todayParts(rows, (row) => isNews(row.host.id, row.session)),
+    () =>
+      todayParts(
+        rows,
+        (row) => isNews(row.host.id, row.session),
+        Date.now(),
+        // Archived on the phone or the Mac: done with, until it works or asks.
+        (row) => isArchived(row.session, row.host.store.prefs),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, seen],
+    [rows, seen, archivedKey],
   );
   const totals = useChangeTotals(parts.ready);
 

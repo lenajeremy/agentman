@@ -16,7 +16,7 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { hostName, useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { font, type Palette, scaled } from "../../lib/theme";
-import { projectGroups, projectTitle } from "../../lib/today";
+import { isArchived, pinnedFirst, projectGroups, projectTitle } from "../../lib/today";
 
 /**
  * Projects: every project with agents in it, and its agents under it. A
@@ -40,15 +40,22 @@ export default function Projects() {
   const { isNews } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
 
-  // Ended agents belong to a project's Earlier, not here.
+  // Pins and archives made on another app change Projects without changing
+  // its agents.
+  const choicesKey = fleet.hosts
+    .map((host) => `${(host.store.prefs?.pinned ?? []).join(",")}|${rows.filter((row) => row.host.id === host.id && isArchived(row.session, host.store.prefs)).map((row) => row.key).join(",")}`)
+    .join("\0");
+  // Ended and archived agents belong to a project's Earlier, not here, as
+  // on the Mac; pinned ones come first in their project.
   const groups = useMemo(
     () =>
       projectGroups(
-        rows.filter((row) => row.session.state !== "ended"),
+        rows.filter((row) => row.session.state !== "ended" && !isArchived(row.session, row.host.store.prefs)),
         (row) => row.host.id,
         (row, folder) => projectTitle(row.host.store.prefs, folder),
-      ),
-    [rows],
+      ).map((group) => ({ ...group, rows: pinnedFirst(group.rows, (row) => row.host.store.prefs) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, choicesKey],
   );
   // Projects hidden on any of the user's apps stay out of the list, as on
   // the Mac; the filter still has them, to open or show again.

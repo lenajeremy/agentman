@@ -33,6 +33,7 @@ export function todayParts<T extends WithSession>(
   rows: T[],
   news: (row: T) => boolean,
   now: number = Date.now(),
+  archived: (row: T) => boolean = () => false,
 ): TodayParts<T> {
   const parts: TodayParts<T> = { needsYou: [], ready: [], working: [], finished: [] };
   const morning = new Date(now);
@@ -41,6 +42,8 @@ export function todayParts<T extends WithSession>(
     const { session } = row;
     if (session.state === "ended") continue;
     if (needsAnswer(session)) parts.needsYou.push(row);
+    // Done with: out of Today until it works or asks again.
+    else if (archived(row)) continue;
     else if (session.state === "busy") parts.working.push(row);
     else if (news(row)) parts.ready.push(row);
     else if (session.lastActivityAt >= morning.getTime()) parts.finished.push(row);
@@ -82,6 +85,35 @@ export function colourIndex(key: string): number {
 /** The folder an agent's project is known by. */
 export function projectFolder(session: Session): string {
   return (session.project || session.cwd || "/").replace(/\/+$/, "") || "/";
+}
+
+/** An agent idle this long is archived by itself, as on the Mac. */
+export const ARCHIVE_AFTER = 3 * 24 * 3_600_000;
+
+/**
+ * Archived, as the Mac's sidebar has it: by hand, until the agent works or
+ * asks again; or by itself once it has ended or sat idle for three days,
+ * unless the user brought it back since it last did anything. An agent
+ * working or waiting on the user never is.
+ */
+export function isArchived(session: Session, prefs: Prefs | null | undefined, now: number = Date.now()): boolean {
+  if (session.state === "busy" || needsAnswer(session)) return false;
+  const active = session.lastActivityAt || 0;
+  const at = prefs?.archived?.[session.id];
+  if (at !== undefined) return active <= at;
+  const back = prefs?.unarchived?.[session.id];
+  if (back !== undefined && active <= back) return false;
+  if (session.state === "ended") return true;
+  return now - active > ARCHIVE_AFTER;
+}
+
+/** Pinned agents first, in the order pinned; the rest as they were. */
+export function pinnedFirst<T extends WithSession>(rows: T[], prefs: (row: T) => Prefs | null | undefined): T[] {
+  const place = (row: T) => {
+    const index = prefs(row)?.pinned?.indexOf(row.session.id) ?? -1;
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  return rows.map((row, index) => ({ row, index })).sort((a, b) => place(a.row) - place(b.row) || a.index - b.index).map(({ row }) => row);
 }
 
 /** What a project is called: the name the user gave it on any of their

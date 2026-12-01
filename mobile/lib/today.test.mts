@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { colourIndex, hasNews, projectGroups, projectName, projectTitle, todayParts, when, type Seen } from "./today.ts";
+import { ARCHIVE_AFTER, colourIndex, hasNews, isArchived, pinnedFirst, projectGroups, projectName, projectTitle, todayParts, when, type Seen } from "./today.ts";
 import type { Session } from "./protocol.ts";
 
 const now = new Date(2026, 11, 1, 15, 0).getTime();
@@ -96,4 +96,33 @@ test("projects are grouped, ordered and named by the user's names", () => {
   const names: Record<string, string> = { "/Users/me/code/zeta": "Alpha" };
   const groups = projectGroups(rows, () => "", (_row, folder) => names[folder] ?? projectName(folder));
   assert.deepEqual(groups.map((group) => group.name), ["Alpha", "beta"]);
+});
+
+test("an agent is archived as on the Mac: by hand until it does something, or after three idle days", () => {
+  const idle = session({ id: "a", state: "idle", lastActivityAt: now - hour });
+  assert.equal(isArchived(idle, null, now), false);
+  assert.equal(isArchived(idle, { archived: { a: now } }, now), true, "archived by hand");
+  assert.equal(isArchived({ ...idle, lastActivityAt: now + 1 }, { archived: { a: now } }, now + 2), false, "it did something since");
+  const old = session({ id: "b", state: "idle", lastActivityAt: now - ARCHIVE_AFTER - hour });
+  assert.equal(isArchived(old, null, now), true, "three idle days");
+  assert.equal(isArchived(old, { unarchived: { b: now } }, now), false, "brought back");
+  assert.equal(isArchived(session({ id: "c", state: "ended" }), null, now), true);
+  assert.equal(isArchived(session({ id: "d", state: "busy", lastActivityAt: 0 }), { archived: { d: now } }, now), false, "working never is");
+  assert.equal(isArchived(session({ id: "e", state: "waiting_input" }), { archived: { e: now } }, now), false, "asking never is");
+});
+
+test("Today leaves archived agents out, but never one that needs you", () => {
+  const rows = [
+    { session: session({ id: "done", state: "idle", lastActivityAt: now - 1000 }) },
+    { session: session({ id: "asks", state: "waiting_input", lastActivityAt: now - 1000 }) },
+  ];
+  const parts = todayParts(rows, () => false, now, () => true);
+  assert.deepEqual(parts.finished, []);
+  assert.deepEqual(parts.needsYou.map((row) => row.session.id), ["asks"]);
+});
+
+test("pinned agents come first, in the order pinned", () => {
+  const rows = ["a", "b", "c", "d"].map((id) => ({ session: session({ id }) }));
+  const prefs = { pinned: ["c", "a"] };
+  assert.deepEqual(pinnedFirst(rows, () => prefs).map((row) => row.session.id), ["c", "a", "b", "d"]);
 });
