@@ -39,8 +39,8 @@ test("ranges and their buckets are named", () => {
   assert.equal(momentLabel("week", monday, "en-GB"), "Week of 26 Oct");
   assert.equal(rowLabel("week", monday, "en-GB"), "Week of 26 Oct 2026");
   assert.equal(momentLabel("month", monday, "en-GB"), "October 2026");
-  assert.equal(axisLabel("day", monday, 89 * 86_400_000, "en-GB"), "26 OCT");
-  assert.equal(axisLabel("week", monday, 364 * 86_400_000, "en-GB"), "OCT 2026");
+  assert.equal(axisLabel("day", monday, 89 * 86_400_000, "en-GB"), "26 Oct");
+  assert.equal(axisLabel("week", monday, 364 * 86_400_000, "en-GB"), "Oct 2026");
 });
 
 // Three or four round steps, up to past the highest point.

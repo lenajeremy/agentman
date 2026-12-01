@@ -3,7 +3,7 @@ import { requireOptionalNativeModule } from "expo";
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { useState, type ComponentProps, type ReactNode } from "react";
-import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useTheme } from "../../lib/appearance";
 import { MotionPressable } from "../MotionPressable";
@@ -244,6 +244,92 @@ export function GlassMenu({
   );
 }
 
+/**
+ * A glass capsule that says what is chosen and opens the choices: a range,
+ * "Last 7 days". iOS's own menu where the app has SwiftUI, the app's
+ * popover otherwise.
+ */
+export function GlassMenuPill({
+  text,
+  label,
+  title,
+  groups,
+  top = 0,
+}: {
+  text: string;
+  label: string;
+  title?: string;
+  groups: MenuChoice[][];
+  top?: number;
+}) {
+  const { color, scheme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const shown = groups.filter((group) => group.length > 0);
+  if (SwiftUI && Modifiers) {
+    return (
+      <View accessible accessibilityRole="button" accessibilityLabel={`${label}: ${text}`}>
+        <SwiftUI.Host matchContents colorScheme={scheme} style={{ margin: -SHADOW_ROOM }}>
+          <SwiftUI.Menu
+            label={
+              <SwiftUI.HStack spacing={6}>
+                <SwiftUI.Text modifiers={[Modifiers.font({ family: "GoogleSans-Medium", size: 14 }), Modifiers.foregroundColor(color.text)]}>
+                  {text}
+                </SwiftUI.Text>
+                <SwiftUI.Image systemName={"chevron.down" as never} size={10} color={color.quiet} />
+              </SwiftUI.HStack>
+            }
+            modifiers={[
+              Modifiers.buttonStyle("glass"),
+              Modifiers.buttonBorderShape("capsule"),
+              Modifiers.controlSize("regular"),
+              Modifiers.padding({ all: SHADOW_ROOM }),
+            ]}
+          >
+            {shown.map((group, index) => (
+              <SwiftUI.Section key={index} title={index === 0 ? title : undefined}>
+                {group.map((item) => (
+                  <SwiftUI.Button
+                    key={item.key}
+                    onPress={item.onPress}
+                    systemImage={(item.checked ? "checkmark" : item.symbol) as never}
+                    label={item.label}
+                  />
+                ))}
+              </SwiftUI.Section>
+            ))}
+          </SwiftUI.Menu>
+        </SwiftUI.Host>
+      </View>
+    );
+  }
+  return (
+    <>
+      <MotionPressable onPress={() => setOpen(true)} pressedScale={0.95} accessibilityRole="button" accessibilityLabel={`${label}: ${text}`}>
+        <Glass style={styles.pill}>
+          <Text style={[styles.pillText, { color: color.text }]}>{text}</Text>
+          <Feather name="chevron-down" size={13} color={color.quiet} />
+        </Glass>
+      </MotionPressable>
+      <Popover
+        visible={open}
+        onDismiss={() => setOpen(false)}
+        top={top}
+        title={title}
+        items={shown.flat().map((item) => ({
+          key: item.key,
+          label: item.label,
+          detail: item.detail,
+          checked: item.checked,
+          icon: item.checked ? undefined : item.icon,
+          onPress: item.onPress,
+        }))}
+      />
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
   frost: { overflow: "hidden", borderWidth: StyleSheet.hairlineWidth },
+  pill: { height: 40, borderRadius: 20, paddingHorizontal: 15, flexDirection: "row", alignItems: "center", gap: 6 },
+  pillText: { fontFamily: "GoogleSans-Medium", fontSize: 14 },
 });
