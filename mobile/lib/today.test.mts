@@ -29,7 +29,20 @@ test("Today sorts agents the way the Mac does", () => {
   assert.deepEqual(parts.needsYou.map((row) => row.session.id), ["asking-early", "asking-late"]);
   assert.deepEqual(parts.working.map((row) => row.session.id), ["busy"]);
   assert.deepEqual(parts.ready.map((row) => row.session.id), ["new"]);
-  assert.deepEqual(parts.finished.map((row) => row.session.id), ["seen-today"]);
+  assert.deepEqual(parts.idle.map((row) => row.session.id), ["seen-today", "seen-yesterday"]);
+});
+
+test("an agent opened stays on Today, idle, until it is archived", () => {
+  const opened = { session: session({ id: "opened", state: "idle", lastActivityAt: now - 1000 }) };
+  const days = { session: session({ id: "days", state: "idle", lastActivityAt: now - 2 * 24 * hour }) };
+  const stale = { session: session({ id: "stale", state: "idle", lastActivityAt: now - ARCHIVE_AFTER - hour }) };
+  const rows = [stale, days, opened];
+  assert.deepEqual(todayParts(rows, () => true, now).ready.map((row) => row.session.id), ["opened", "days"], "news until opened");
+  const parts = todayParts(rows, () => false, now);
+  assert.deepEqual(parts.ready, []);
+  assert.deepEqual(parts.idle.map((row) => row.session.id), ["opened", "days"], "latest first; three idle days archive it");
+  const archivedByHand = todayParts(rows, () => false, now, (row) => isArchived(row.session, { archived: { opened: now } }, now));
+  assert.deepEqual(archivedByHand.idle.map((row) => row.session.id), ["days"], "archived by hand");
 });
 
 test("an agent is news until it is seen as it is", () => {
@@ -117,7 +130,7 @@ test("Today leaves archived agents out, but never one that needs you", () => {
     { session: session({ id: "asks", state: "waiting_input", lastActivityAt: now - 1000 }) },
   ];
   const parts = todayParts(rows, () => false, now, () => true);
-  assert.deepEqual(parts.finished, []);
+  assert.deepEqual(parts.idle, []);
   assert.deepEqual(parts.needsYou.map((row) => row.session.id), ["asks"]);
 });
 

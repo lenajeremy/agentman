@@ -25,19 +25,20 @@ export function hasNews(seen: Seen, key: string, session: Session): boolean {
   return session.lastActivityAt > (seen.seen[key] ?? seen.since);
 }
 
-/** Today's parts: asking, ready to review, working, and the rest that
- *  finished today. Ended agents are in none of them. */
-export type TodayParts<T> = { needsYou: T[]; ready: T[]; working: T[]; finished: T[] };
+/** Today's parts: asking, ready to review, working, and the rest, idle:
+ *  seen, or done before the phone kept track, until they are archived
+ *  (by hand, or after three idle days, as on the Mac). Ended agents are in
+ *  none of them. */
+export type TodayParts<T> = { needsYou: T[]; ready: T[]; working: T[]; idle: T[] };
 
 export function todayParts<T extends WithSession>(
   rows: T[],
   news: (row: T) => boolean,
   now: number = Date.now(),
-  archived: (row: T) => boolean = () => false,
+  // Without the user's choices, still the three idle days.
+  archived: (row: T) => boolean = (row) => isArchived(row.session, null, now),
 ): TodayParts<T> {
-  const parts: TodayParts<T> = { needsYou: [], ready: [], working: [], finished: [] };
-  const morning = new Date(now);
-  morning.setHours(0, 0, 0, 0);
+  const parts: TodayParts<T> = { needsYou: [], ready: [], working: [], idle: [] };
   for (const row of rows) {
     const { session } = row;
     if (session.state === "ended") continue;
@@ -46,14 +47,14 @@ export function todayParts<T extends WithSession>(
     else if (archived(row)) continue;
     else if (session.state === "busy") parts.working.push(row);
     else if (news(row)) parts.ready.push(row);
-    else if (session.lastActivityAt >= morning.getTime()) parts.finished.push(row);
+    else parts.idle.push(row);
   }
   const recent = (a: T, b: T) => b.session.lastActivityAt - a.session.lastActivityAt;
   // What has waited longest first; the rest, the latest first.
   parts.needsYou.sort((a, b) => a.session.lastActivityAt - b.session.lastActivityAt);
   parts.ready.sort(recent);
   parts.working.sort(recent);
-  parts.finished.sort(recent);
+  parts.idle.sort(recent);
   return parts;
 }
 

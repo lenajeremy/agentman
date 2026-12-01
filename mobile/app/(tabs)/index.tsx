@@ -18,7 +18,7 @@ import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { useStore } from "../../lib/store";
 import { ago, font, type Palette, scaled } from "../../lib/theme";
-import { isArchived, projectFolder, projectTitle, todayParts, when } from "../../lib/today";
+import { isArchived, pinnedFirst, projectFolder, projectTitle, todayParts, when } from "../../lib/today";
 import { useUpdates } from "../../lib/updates-context";
 import { folderName } from "../../lib/session-view";
 
@@ -26,7 +26,8 @@ let promptedThisLaunch = false;
 
 /**
  * Today: what needs you, answered right here; what finished and is ready to
- * review; what is working. The rest of your agents are in Projects.
+ * review; what is working; then the rest, idle, until they are archived.
+ * Ended and archived agents are in their projects.
  */
 export default function Today() {
   const styles = useStyles(makeStyles);
@@ -67,6 +68,8 @@ export default function Today() {
     [rows, seen, archivedKey],
   );
   const totals = useChangeTotals(parts.ready);
+  // Pinned on any app: first among the idle, as in the Mac's sidebar.
+  const idle = pinnedFirst(parts.idle, (row) => row.host.store.prefs);
 
   // A newer app or Mac is offered here once per version: not before the
   // list has drawn, and not twice in one launch.
@@ -210,19 +213,20 @@ export default function Today() {
             />
           ) : null}
 
-          {nothing && parts.finished.length > 0 ? (
+          {/* Done with for now, opened or not: still here to go back to,
+              until archived, as in the Mac's sidebar. */}
+          {idle.length > 0 ? (
             <>
-              <SectionHeading title="Earlier today" count={parts.finished.length} />
+              <SectionHeading title="Idle" count={idle.length} first={nothing && !anyOnline} />
               <CardList>
-                {parts.finished.map((row) => (
+                {idle.map((row) => (
                   <Row
                     key={row.key}
                     tile={<AgentTile session={row.session} />}
                     title={row.session.name}
                     detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
                     onPress={() => open(row)}
-                    label={row.session.name}
-                    dimmed
+                    label={`${row.session.name}, idle`}
                   />
                 ))}
               </CardList>
