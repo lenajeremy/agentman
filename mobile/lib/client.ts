@@ -17,7 +17,7 @@ import { encode, newPrivateKey, Session } from "./e2e";
 import { nativeAead, nativeRandom } from "./e2e-native";
 import { newFrameId } from "./id";
 import { installId } from "./install";
-import { normalizeCredentials, normalizeRelayUrl, type StoredSealing } from "./pairing";
+import { normalizeCredentials, normalizeRelayUrl, type StoredSealing, pairingProblem } from "./pairing";
 
 const STORAGE_KEY = "agentman.credentials";
 const PAIR_TIMEOUT_MS = 15_000;
@@ -123,7 +123,7 @@ export async function pair(
 
     if (!response.ok) {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
-      throw new Error(body.error ?? "That code did not work. Generate a new one with `am pair`.");
+      throw new Error(pairingProblem(response.status, body.error));
     }
     const body = (await response.json()) as { token?: string };
     const creds = normalizeCredentials({ relayUrl: base, token: body.token, e2e: sealingFor(sealing) });
