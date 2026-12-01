@@ -121,6 +121,11 @@ export default function Project() {
       "plain-text",
       name,
     );
+  const setHidden = (project: string, hidden: boolean) => {
+    host.store
+      .changePrefs({ project, hidden })
+      .catch((error) => failed(hidden ? `Couldn't hide ${name}` : `Couldn't show ${name}`, error));
+  };
   const menu: MenuChoice[][] = root
     ? [[
         { key: "rename", label: "Rename…", symbol: "pencil", icon: "edit-2", onPress: () => rename(root) },
@@ -143,6 +148,11 @@ export default function Project() {
               },
             }]
           : []),
+      ], [
+        // Out of Projects, on the Mac too; its agents still reach Today.
+        own?.hidden
+          ? { key: "show", label: "Show Project", symbol: "eye", icon: "eye" as const, onPress: () => setHidden(root, false) }
+          : { key: "hide", label: "Hide Project", symbol: "eye.slash", icon: "eye-off" as const, onPress: () => setHidden(root, true) },
       ]]
     : [];
 
@@ -170,7 +180,7 @@ export default function Project() {
             </Text>
           </View>
           <Text style={styles.path} numberOfLines={1} ellipsizeMode="head">
-            {[home, branch, fleet.hosts.length > 1 ? hostName(host, index) : ""].filter(Boolean).join(" · ")}
+            {[home, branch, fleet.hosts.length > 1 ? hostName(host, index) : "", own?.hidden ? "hidden" : ""].filter(Boolean).join(" · ")}
           </Text>
         </View>
         <View style={styles.feed}>

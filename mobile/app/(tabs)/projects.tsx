@@ -50,6 +50,12 @@ export default function Projects() {
       ),
     [rows],
   );
+  // Projects hidden on any of the user's apps stay out of the list, as on
+  // the Mac; the filter still has them, to open or show again.
+  const isHidden = (group: (typeof groups)[number]) =>
+    Boolean(group.rows[0].host.store.prefs?.projects?.[group.folder]?.hidden);
+  const shown = groups.filter((group) => !isHidden(group));
+  const hidden = groups.filter(isHidden);
   const filterIndex = fleet.hosts.findIndex((host) => host.id === fleet.filter);
   const filtered = filterIndex >= 0 ? hostName(fleet.hosts[filterIndex], filterIndex) : "";
   const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
@@ -65,7 +71,7 @@ export default function Projects() {
   const menu: MenuChoice[][] = [
     [
       { key: "all", label: "All projects", checked: true, onPress: () => {} },
-      ...groups.map((group) => ({
+      ...shown.map((group) => ({
         key: group.key,
         label: group.name,
         detail: multiDevice
@@ -76,6 +82,14 @@ export default function Projects() {
         onPress: () => openProject(group),
       })),
     ],
+    hidden.map((group) => ({
+      key: group.key,
+      label: group.name,
+      detail: `Hidden · ${group.rows.length} active`,
+      symbol: "eye.slash",
+      icon: "eye-off" as const,
+      onPress: () => openProject(group),
+    })),
     multiDevice
       ? [
           { key: "every-mac", label: "Every Mac", checked: !fleet.filter, onPress: () => fleet.setFilter(null) },
@@ -115,7 +129,7 @@ export default function Projects() {
           actions={[{ icon: "search", label: "Search", onPress: () => router.push("/search") }]}
         />
         <View style={styles.feed}>
-          {groups.map((group, index) => {
+          {shown.map((group, index) => {
             const device = multiDevice ? group.rows[0].deviceName : undefined;
             return (
               <View key={group.key}>
@@ -158,6 +172,12 @@ export default function Projects() {
               </View>
             );
           })}
+          {shown.length === 0 && hidden.length > 0 ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>{hidden.length === 1 ? "Your project is hidden" : "Your projects are hidden"}</Text>
+              <Text style={styles.emptyDetail}>Hidden projects are in the filter above, to open or show again.</Text>
+            </View>
+          ) : null}
           {groups.length === 0 ? (
             <View style={styles.empty}>
               {/* Nothing heard from the Mac isn't "no projects". */}
