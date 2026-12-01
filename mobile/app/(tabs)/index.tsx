@@ -1,4 +1,3 @@
-import Feather from "@expo/vector-icons/Feather";
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -201,8 +200,7 @@ export default function Today() {
 
           {/* With no Mac to ask, the notice above says it all: nothing here
               could say whether anything needs you. */}
-          {/* Over idle agents, a line: the list says the rest. */}
-          {nothing && anyOnline && idle.length > 0 ? <AllClear /> : null}
+          {/* Only on an empty page: over idle agents, the list says it. */}
           {nothing && anyOnline && idle.length === 0 ? (
             <Calm
               agents={rows.length}
@@ -220,7 +218,7 @@ export default function Today() {
               until archived, as in the Mac's sidebar. */}
           {idle.length > 0 ? (
             <>
-              <SectionHeading title="Idle" count={idle.length} first={nothing && !anyOnline} />
+              <SectionHeading title="Idle" count={idle.length} first={nothing} />
               <CardList>
                 {idle.map((row) => (
                   <Row
@@ -298,26 +296,7 @@ function lastSeen(at: number | null): string {
   return since === "now" ? " · last seen just now" : ` · last seen ${since} ago`;
 }
 
-/** Nothing needs you, over a list of idle agents: one quiet line, as the
- *  list and the + say the rest. */
-function AllClear() {
-  const styles = useStyles(makeStyles);
-  const { color } = useTheme();
-  return (
-    <View style={styles.clear} accessible accessibilityLabel="Nothing needs you. No agent is working or waiting on you.">
-      <View style={styles.clearMark}>
-        <Feather name="check" size={14} color={color.ok} />
-      </View>
-      <View style={styles.clearText}>
-        <Text style={styles.clearTitle}>Nothing needs you</Text>
-        <Text style={styles.clearDetail}>No agent is working or waiting on you.</Text>
-      </View>
-    </View>
-  );
-}
-
-/** Nothing needs you, and nothing else to show: said plainly, with the
- *  way on. */
+/** Nothing needs you: said plainly, with the way on. */
 function Calm({ agents, onProjects, onStart }: { agents: number; onProjects(): void; onStart(): void }) {
   const styles = useStyles(makeStyles);
   return (
@@ -360,11 +339,6 @@ const makeStyles = (c: Palette) =>
     askName: { ...font.sansMedium, fontSize: scaled(13), color: c.subtle, flex: 1 },
     askWhen: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
     askLine: { ...font.sansBold, fontSize: scaled(15.5), color: c.text },
-    clear: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 4, paddingTop: 20, paddingBottom: 4 },
-    clearMark: { width: 28, height: 28, borderRadius: 14, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
-    clearText: { flex: 1, gap: 1 },
-    clearTitle: { ...font.sansBold, fontSize: scaled(15), color: c.text },
-    clearDetail: { ...font.sans, fontSize: scaled(13), color: c.quiet },
     calm: { paddingTop: 48, paddingHorizontal: 8, alignItems: "flex-start", gap: 6 },
     calmTitle: { ...font.sansBold, fontSize: scaled(17), color: c.text },
     calmDetail: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.quiet },
