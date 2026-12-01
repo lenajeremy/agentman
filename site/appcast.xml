@@ -14,6 +14,23 @@
     <description>Updates to Agentman for Mac.</description>
     <language>en</language>
     <item>
+      <title>Agentman 0.52.0</title>
+      <link>https://github.com/lenajeremy/agentman/releases/tag/v0.52.0</link>
+      <pubDate>Tue, 01 Dec 2026 19:06:48 GMT</pubDate>
+      <sparkle:version>63</sparkle:version>
+      <sparkle:shortVersionString>0.52.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/lenajeremy/agentman/releases/tag/v0.52.0</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[**Your Mac and the new iPhone app keep the same projects.**
+
+- A project's **name** and **picture** are now the same on your Mac and your phone. Change either one in either place. A picture can come from any file on your Mac, even when you pick it from the phone.
+- **Hidden projects**, **pinned agents** and **archived agents** carry over between your Mac and your phone too.
+- The iPhone app can **undo one change** in a file from its Review.
+- A question from Claude in a window you never opened in a terminal now reaches your phone. Before, Claude cut off the top of a long question there, and Agentman missed it.
+- A project you reach through a link to its folder is one project, not two.]]></description>
+      <enclosure url="https://github.com/lenajeremy/agentman/releases/download/v0.52.0/Agentman.dmg" length="47532777" type="application/octet-stream" sparkle:edSignature="cR5czn6nA4pxsbwzkD+n7dE2O17/OuCqi+z5p8VNFEsK47XPSYAUoMCHmOtgGCMRB87IpmOy4MNWq8ezjzsgCQ=="/>
+    </item>
+    <item>
       <title>Agentman 0.51.1</title>
       <link>https://github.com/lenajeremy/agentman/releases/tag/v0.51.1</link>
       <pubDate>Mon, 30 Nov 2026 20:37:23 GMT</pubDate>
