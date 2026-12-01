@@ -1435,6 +1435,9 @@ func (d *Daemon) HandleFrom(
 	case protocol.ReqGitStatus, protocol.ReqGitCommit, protocol.ReqGitPush, protocol.ReqGitCreatePR:
 		return d.gitAction(ctx, req)
 
+	case protocol.ReqUndoChange:
+		return d.undoChange(req)
+
 	case protocol.ReqCreateWorktree, protocol.ReqListWorktrees, protocol.ReqRemoveWorktree:
 		return d.worktrees(ctx, req)
 
@@ -1576,7 +1579,8 @@ func validateRequest(req protocol.Request) error {
 		req.Type == protocol.ReqListCommands || req.Type == protocol.ReqCommandPanel ||
 		req.Type == protocol.ReqFindFiles || req.Type == protocol.ReqAttachFile ||
 		req.Type == protocol.ReqGitStatus || req.Type == protocol.ReqGitCommit ||
-		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR
+		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR ||
+		req.Type == protocol.ReqUndoChange
 	if requiresSession && (req.SessionID == "" || len(req.SessionID) > maxSessionIDBytes) {
 		return fmt.Errorf("daemon: invalid session id")
 	}
@@ -1644,6 +1648,8 @@ func validateRequest(req protocol.Request) error {
 		return nil
 	case protocol.ReqGitCommit:
 		return validateCommit(req.Text, req.Paths)
+	case protocol.ReqUndoChange:
+		return validateUndo(req)
 	case protocol.ReqCreateWorktree, protocol.ReqListWorktrees, protocol.ReqRemoveWorktree:
 		return validateWorktree(req)
 	case protocol.ReqUsage:

@@ -219,6 +219,11 @@ const (
 	// ReqGitCreatePR pushes what isn't pushed and opens a pull request with
 	// the GitHub CLI. Each is answered with EvtGit, the branch as it stands
 	// after, and what was done.
+	// ReqUndoChange puts one change in a file back as it was, in the folder
+	// of the session named by SessionID: Path is the file, Undo the change's
+	// lines. Answered with EvtChangeUndone, or an error when the file no
+	// longer has the change where it was.
+	ReqUndoChange  RequestType = "undo_change"
 	ReqGitStatus   RequestType = "git_status"
 	ReqGitCommit   RequestType = "git_commit"
 	ReqGitPush     RequestType = "git_push"
@@ -336,6 +341,8 @@ type Request struct {
 	// Paths are the files ReqGitCommit commits, relative to the session's
 	// directory as ReqListChanges names them.
 	Paths []string `json:"paths,omitempty"`
+	// Undo is the change ReqUndoChange puts back.
+	Undo *UndoChange `json:"undo,omitempty"`
 	// Force removes a worktree with uncommitted changes or an agent in it,
 	// on ReqRemoveWorktree, and reads plan limits again on ReqLimits.
 	Force bool `json:"force,omitempty"`
@@ -382,6 +389,7 @@ const (
 	EvtError          EventType = "error"
 	EvtWorkspace      EventType = "workspace"
 	EvtGit            EventType = "git"
+	EvtChangeUndone   EventType = "change_undone"
 	EvtWorktree       EventType = "worktree"
 	EvtWorktrees      EventType = "worktrees"
 	EvtDirectories    EventType = "directories"
@@ -796,4 +804,13 @@ type NotifyPrefs struct {
 	// Agents: each agent's own alerts even while Agentman is on and speaks
 	// for them. Absent means no.
 	Agents *bool `json:"agents,omitempty"`
+}
+
+// UndoChange is one change in a file, as its diff gave it: where its lines
+// start in the file now, the lines it made there (with those around them),
+// and the lines it replaced.
+type UndoChange struct {
+	NewStart int      `json:"newStart"`
+	NewLines []string `json:"newLines"`
+	OldLines []string `json:"oldLines"`
 }
