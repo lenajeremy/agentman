@@ -1,25 +1,24 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Feather from "@expo/vector-icons/Feather";
-import { useRouter, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AgentIcon } from "../components/AgentIcon";
-import { ContentColumn } from "../components/ContentColumn";
+import { FileBadge } from "../components/FileBadge";
 import { MotionPressable } from "../components/MotionPressable";
+import { Popover, type PopoverItem } from "../components/Popover";
+import { ProjectMark } from "../components/home/ProjectTile";
 import { useStyles, useTheme } from "../lib/appearance";
-import type { Worktree } from "../lib/protocol";
 import { hostName, useFleet } from "../lib/fleet";
+import { findFiles, mentionAt, type MentionAt, splitPath, withMention } from "../lib/mentions";
+import { takePickedFolder } from "../lib/picked-folder";
+import type { Worktree } from "../lib/protocol";
 import { useStore } from "../lib/store";
-import { font, Palette, radius, size, space } from "../lib/theme";
-import { edged, eyebrow, hardShadow, screenTitle } from "../components/Brand";
+import { font, type Palette, scaled } from "../lib/theme";
+import { colourIndex, projectFolder, projectName } from "../lib/today";
 
 type LaunchKind = "claude" | "codex" | "cursor-cli" | "opencode" | "kiro" | "antigravity" | "muse";
 const agents: { kind: LaunchKind; label: string }[] = [
@@ -32,387 +31,420 @@ const agents: { kind: LaunchKind; label: string }[] = [
   { kind: "muse", label: "Muse" },
 ];
 
-export default function NewSession() {
-  const activeStore = useStore();
-  const fleet = useFleet();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
+/** What New task remembers, as the Mac does: the agent, the folder, and
+ *  whether a task works on a copy. */
+const REMEMBERED = "newTask.v1";
+
+/** A folder as a launch names it, from the Mac's home ("code/site"). */
+function launchPath(folder: string): string {
+  return folder.replace(/^\/Users\/[^/]+\/?/, "").replace(/^~\/?/, "").replace(/\/+$/, "");
+}
+
+/** The copy's name, the Mac's: the task's first words, or the time, kept
+ *  clear of the copies already there. */
+function copyName(task: string, taken: Set<string>): string {
+  let base = task.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 4).join("-");
+  if (!base) {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    base = `task-${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  }
+  let name = base;
+  for (let next = 2; taken.has(name); next += 1) name = `${base}-${next}`;
+  return name;
+}
+
+/**
+ * New task, as the board draws it: what the agent should do, in one box
+ * with `@` for the project's files, and the project, the agent and whether
+ * it works on a copy (a new worktree) as chips on the keyboard. Cancel and
+ * Start at the top. It remembers how the last task was set up.
+ */
+export default function NewTask() {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const fleet = useFleet();
+  const activeStore = useStore();
+  const { folder: folderParam } = useLocalSearchParams<{ folder?: string }>();
+
   const [hostId, setHostId] = useState(
     () =>
-      fleet.filter ??
       fleet.hosts.find((host) => host.id === fleet.active && host.store.daemonOnline)?.id ??
       fleet.hosts.find((host) => host.store.daemonOnline)?.id ??
       fleet.active,
   );
-  const targetIndex = Math.max(0, fleet.hosts.findIndex((host) => host.id === hostId));
-  const targetHost = fleet.hosts[targetIndex] ?? fleet.hosts[0];
-  const store = targetHost?.store ?? activeStore;
-  const targetId = targetHost?.id ?? fleet.active;
-  const targetName = targetHost
-    ? hostName(targetHost, targetIndex)
-    : store.daemonInfo?.deviceName || "this computer";
+  const hostIndex = Math.max(0, fleet.hosts.findIndex((host) => host.id === hostId));
+  const host = fleet.hosts[hostIndex] ?? fleet.hosts[0];
+  const store = host?.store ?? activeStore;
 
   const [kind, setKind] = useState<LaunchKind>("claude");
-  // A project's New task starts in its folder, which a launch names from
-  // the Mac's home.
-  const { folder } = useLocalSearchParams<{ folder?: string }>();
-  const [path, setPath] = useState(() =>
-    typeof folder === "string" ? folder.replace(/^\/Users\/[^/]+\/?/, "").replace(/\/+$/, "") : "",
-  );
-  const [directories, setDirectories] = useState<string[]>([]);
-  const [loadingDirectories, setLoadingDirectories] = useState(false);
-  const [prompt, setPrompt] = useState("Wait for my next instruction.");
+  const [path, setPath] = useState(() => (typeof folderParam === "string" ? launchPath(folderParam) : ""));
+  const [onACopy, setOnACopy] = useState(false);
+  const [text, setText] = useState("");
+  const [caret, setCaret] = useState(0);
+  const [selection, setSelection] = useState<{ start: number; end: number } | undefined>(undefined);
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState("");
-  // Naming a new folder happens inline rather than in a system prompt:
-  // Alert.prompt is iOS-only, and a row that expands keeps the list as the
-  // one place folders are chosen.
-  const [naming, setNaming] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [menu, setMenu] = useState<"project" | "agent" | null>(null);
+  const [trees, setTrees] = useState<Worktree[]>([]);
+  const [chipsHeight, setChipsHeight] = useState(0);
 
-  const selectHost = (nextId: string) => {
-    if (nextId === hostId) return;
-    setHostId(nextId);
-    setPath("");
-    setDirectories([]);
-    setTrees([]);
-    setDestination("");
-    setBranchName("");
-    setNaming(false);
-    setNewName("");
-    setError("");
+  // How the last task was set up, unless a project's New task named one.
+  useEffect(() => {
+    void AsyncStorage.getItem(REMEMBERED)
+      .then((raw) => {
+        if (!raw) return;
+        const saved = JSON.parse(raw) as { kind?: LaunchKind; path?: string; onACopy?: boolean };
+        if (saved.kind && agents.some((agent) => agent.kind === saved.kind)) setKind(saved.kind);
+        if (typeof saved.onACopy === "boolean") setOnACopy(saved.onACopy);
+        if (!folderParam && saved.path) setPath((current) => current || saved.path || "");
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const remember = (next: { kind?: LaunchKind; path?: string; onACopy?: boolean }) => {
+    void AsyncStorage.setItem(REMEMBERED, JSON.stringify({ kind, path, onACopy, ...next })).catch(() => {});
   };
 
+  // Back from the folder picker with a folder.
+  useFocusEffect(
+    useCallback(() => {
+      const picked = takePickedFolder();
+      if (!picked) return;
+      if (picked.host !== hostId) setHostId(picked.host);
+      const next = launchPath(picked.path);
+      setPath(next);
+      remember({ path: next });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hostId]),
+  );
+
+  // The folder's worktrees: whether it can work on a copy, and the names
+  // a new copy must keep clear of.
   useEffect(() => {
-    if (!store.daemonOnline) {
-      setDirectories([]);
-      setLoadingDirectories(false);
+    setTrees([]);
+    if (!path || !store.daemonOnline) return;
+    let live = true;
+    store
+      .worktrees(path)
+      .then((rows) => {
+        if (live) setTrees(rows);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, hostId, store.daemonOnline]);
+  const inRepo = trees.some((tree) => tree.launchPath);
+
+  // The projects agents work in on this Mac, the latest first, to choose
+  // from.
+  const projects = useMemo(() => {
+    const seen = new Map<string, { folder: string; at: number }>();
+    for (const session of store.sessions) {
+      const folder = projectFolder(session);
+      const at = Math.max(seen.get(folder)?.at ?? 0, session.lastActivityAt);
+      seen.set(folder, { folder, at });
+    }
+    return [...seen.values()].sort((a, b) => b.at - a.at).slice(0, 8);
+  }, [store.sessions]);
+  const name = path ? (path.split("/").pop() ?? path) : "";
+
+  // `@` and part of a name: the folder's files that match.
+  const mention: MentionAt | null = useMemo(() => mentionAt(text, caret), [text, caret]);
+  const [files, setFiles] = useState<string[]>([]);
+  const asked = useRef(0);
+  useEffect(() => {
+    if (!mention || !path || !store.daemonOnline) {
+      setFiles([]);
       return;
     }
-    let live = true;
-    setLoadingDirectories(true);
-    setError("");
-    void store.listDirectories(path)
-      .then((listing) => { if (live) setDirectories(listing.names); })
-      .catch((err: Error) => { if (live) setError(err.message); })
-      .finally(() => { if (live) setLoadingDirectories(false); });
-    return () => { live = false; };
-    // Only a path, host, or connection change should re-read; store methods
-    // change identity as session state updates while this screen is open.
+    const ask = ++asked.current;
+    const timer = setTimeout(() => {
+      void findFiles((request, timeout) => store.ask({ ...request, sessionId: undefined, path }, timeout), "", mention.query)
+        .then((found) => {
+          if (asked.current === ask) setFiles(found.slice(0, 6));
+        })
+        .catch(() => {
+          if (asked.current === ask) setFiles([]);
+        });
+    }, 120);
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, targetId, store.daemonOnline]);
-
-  const [trees, setTrees] = useState<Worktree[]>([]);
-  const [destination, setDestination] = useState("");
-  const [branchName, setBranchName] = useState("");
-  useEffect(() => {
-    let current = true;
-    setTrees([]);
-    setDestination("");
-    setBranchName("");
-    if (path && store.daemonOnline) {
-      void store.worktrees(path).then(rows => { if (current) setTrees(rows); }).catch(() => {});
-    }
-    return () => { current = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, targetId, store.daemonOnline, store.credentials]);
-
-  const up = () => setPath((current) => current.split("/").slice(0, -1).join("/"));
-
-  const createFolder = async () => {
-    const name = newName.trim();
-    if (!name || creating) return;
-    setError("");
-    setCreating(true);
-    try {
-      const listing = await store.createDirectory(path ? `${path}/${name}` : name);
-      setDirectories(listing.names);
-      setNaming(false);
-      setNewName("");
-      // Straight into it: naming a folder is how you say where the agent
-      // should work, so stopping at its parent would be half the action.
-      setPath((current) => (current ? `${current}/${name}` : name));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create that folder.");
-    } finally {
-      setCreating(false);
-    }
+  }, [mention?.query, mention?.start, path, store.daemonOnline]);
+  const pick = (file: string) => {
+    if (!mention) return;
+    const next = withMention(text, mention, file);
+    setText(next.text);
+    setCaret(next.caret);
+    setSelection({ start: next.caret, end: next.caret });
+    setFiles([]);
   };
+
+  const canStart = Boolean(path && text.trim() && store.daemonOnline && !starting);
+  const made = useRef<{ from: string; launchPath: string } | null>(null);
   const start = async () => {
-    if (!path || !prompt.trim() || (destination === ":new" && !branchName.trim()) || starting || !store.daemonOnline) return;
-    setError("");
+    if (!canStart) return;
     setStarting(true);
+    setProblem("");
     try {
-      let target = destination || path;
-      if (destination === ":new") {
-        const [tree] = await store.worktrees(path, branchName.trim());
-        if (!tree?.launchPath) throw new Error("Update Agentman on this computer to launch in a worktree.");
-        target = tree.launchPath;
-        setTrees(rows => [...rows, tree]);
-        setDestination(target);
+      let target = path;
+      // On a copy: a worktree of its own, named from the task; the one made
+      // for a start that then failed is used again, not another.
+      if (onACopy && inRepo) {
+        if (made.current?.from === path) {
+          target = made.current.launchPath;
+        } else {
+          const [tree] = await store.worktrees(path, copyName(text, new Set(trees.map((each) => each.name))));
+          if (!tree?.launchPath) throw new Error("Update Agentman on your Mac to start on a copy.");
+          made.current = { from: path, launchPath: tree.launchPath };
+          target = tree.launchPath;
+        }
       }
-      if (targetId) fleet.select(targetId);
-      const id = await store.startSession(kind, target, prompt.trim());
-      router.replace({ pathname: "/session/[id]", params: { id, device: targetId } });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start the agent.");
+      if (host) fleet.select(host.id);
+      const id = await store.startSession(kind, target, text.trim());
+      router.replace({ pathname: "/session/[id]", params: { id, device: host?.id } });
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : "The agent didn't start.";
+      setProblem(message.charAt(0).toUpperCase() + message.slice(1));
       setStarting(false);
     }
   };
 
+  const keyboard = useAnimatedKeyboard();
+  const chipsStyle = useAnimatedStyle(() => ({
+    bottom: keyboard.height.value > 0 ? keyboard.height.value : insets.bottom,
+  }));
+
+  const projectItems: PopoverItem[] = [
+    ...(fleet.hosts.length > 1
+      ? fleet.hosts.map((each, index) => ({
+          key: `mac:${each.id}`,
+          label: hostName(each, index),
+          icon: "monitor" as const,
+          checked: each.id === hostId,
+          detail: each.store.daemonOnline ? undefined : "Offline",
+          disabled: !each.store.daemonOnline,
+          onPress: () => {
+            if (each.id === hostId) return;
+            setHostId(each.id);
+            setPath("");
+          },
+        }))
+      : []),
+    ...projects.map((project) => ({
+      key: project.folder,
+      label: projectName(project.folder),
+      checked: launchPath(project.folder) === path,
+      onPress: () => {
+        const next = launchPath(project.folder);
+        setPath(next);
+        remember({ path: next });
+      },
+    })),
+    {
+      key: "choose",
+      label: "Choose a folder…",
+      icon: "folder-plus" as const,
+      onPress: () => router.push("/folders?for=task"),
+    },
+  ];
+  const agentItems: PopoverItem[] = agents.map((agent) => ({
+    key: agent.kind,
+    label: agent.label,
+    checked: agent.kind === kind,
+    onPress: () => {
+      setKind(agent.kind);
+      remember({ kind: agent.kind });
+    },
+  }));
+  const agentLabel = agents.find((agent) => agent.kind === kind)?.label ?? "Agent";
+
   return (
-    <View style={[styles.page, { paddingTop: insets.top }]}>
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + space.xxl }}>
-        <View pointerEvents={starting ? "none" : "auto"}><ContentColumn style={styles.content}>
-          <MotionPressable onPress={() => router.back()} style={styles.back}
-            accessibilityRole="button" accessibilityLabel="Back" hitSlop={12}>
-            <Feather name="chevron-left" size={21} color={color.text} />
+    <View style={styles.page}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: chipsHeight + 24 }}>
+        <View style={styles.grabber} />
+        <View style={styles.bar}>
+          <MotionPressable onPress={() => router.back()} pressedScale={0.95} style={styles.cancel} accessibilityRole="button">
+            <Text style={styles.cancelText}>Cancel</Text>
           </MotionPressable>
-          <Text style={styles.title} accessibilityRole="header">New session</Text>
-          <Text style={styles.subtitle}>Start an agent on {targetName}.</Text>
-
-          {fleet.hosts.length > 1 ? (
-            <>
-              <Text style={styles.label}>Computer</Text>
-              <View style={styles.agentGrid}>
-                {fleet.hosts.map((host, index) => {
-                  const name = hostName(host, index);
-                  const chosen = host.id === targetId;
-                  const online = host.store.daemonOnline;
-                  return (
-                    <MotionPressable
-                      key={host.id}
-                      onPress={() => selectHost(host.id)}
-                      style={[
-                        styles.agentOption,
-                        chosen && styles.selected,
-                        !online && styles.hostOffline,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: chosen, disabled: !online }}
-                      accessibilityLabel={`${name}, ${online ? "Online" : "Offline"}`}
-                    >
-                      <Feather name="monitor" size={19} color={online ? color.text : color.muted} />
-                      <View style={styles.hostCopy}>
-                        <Text style={styles.agentName} numberOfLines={1}>{name}</Text>
-                        <Text style={styles.hostStatus}>{online ? "Online" : "Offline"}</Text>
-                      </View>
-                      {chosen ? <Feather name="check" size={17} color={color.working} /> : null}
-                    </MotionPressable>
-                  );
-                })}
-              </View>
-            </>
-          ) : null}
-
-          <Text style={styles.label}>Agent</Text>
-          <View style={styles.agentGrid}>
-            {agents.map((agent) => (
-              <MotionPressable key={agent.kind} onPress={() => setKind(agent.kind)}
-                style={[styles.agentOption, kind === agent.kind && styles.selected]}
-                accessibilityRole="button" accessibilityState={{ selected: kind === agent.kind }}>
-                <AgentIcon kind={agent.kind} size={23} />
-                <Text style={styles.agentName}>{agent.label}</Text>
-                {kind === agent.kind ? <Feather name="check" size={17} color={color.working} /> : null}
-              </MotionPressable>
-            ))}
-          </View>
-
-          <Text style={styles.label}>
-            {fleet.hosts.length > 1 ? `Folder on ${targetName}` : "Folder on your Mac"}
-          </Text>
-          <View style={styles.pathBar}>
-            {path ? <MotionPressable onPress={up} hitSlop={10} style={styles.up}
-              accessibilityRole="button" accessibilityLabel="Parent folder">
-              <Feather name="arrow-left" size={17} color={color.text} />
-            </MotionPressable> : null}
-            <Text style={styles.path} numberOfLines={2}>~{path ? `/${path}` : ""}</Text>
-          </View>
-          <View style={styles.folderList}>
-            {loadingDirectories ? <ActivityIndicator style={styles.spinner} color={color.working} /> : null}
-            {!loadingDirectories && directories.length === 0 ? (
-              <Text style={styles.empty}>No folders here</Text>
-            ) : null}
-            {!loadingDirectories && directories.map((name) => (
-              <MotionPressable key={name} onPress={() => setPath(path ? `${path}/${name}` : name)}
-                style={styles.folder} accessibilityRole="button" accessibilityLabel={`Open ${name}`}>
-                <Feather name="folder" size={18} color={color.muted} />
-                <Text style={styles.folderName} numberOfLines={1}>{name}</Text>
-                <Feather name="chevron-right" size={17} color={color.faint} />
-              </MotionPressable>
-            ))}
-            {naming ? (
-              <View style={styles.folder}>
-                <Feather name="folder-plus" size={18} color={color.working} />
-                <TextInput value={newName} onChangeText={setNewName} autoFocus
-                  style={styles.newFolderInput} placeholder="Folder name"
-                  placeholderTextColor={color.faint} autoCapitalize="none"
-                  autoCorrect={false} returnKeyType="done"
-                  onSubmitEditing={() => void createFolder()}
-                  accessibilityLabel="New folder name" />
-                {creating ? <ActivityIndicator size="small" color={color.working} /> : (
-                  <MotionPressable onPress={() => void createFolder()} hitSlop={10}
-                    disabled={!newName.trim()}
-                    accessibilityRole="button" accessibilityLabel="Create folder">
-                    <Feather name="check" size={18}
-                      color={newName.trim() ? color.working : color.faint} />
-                  </MotionPressable>
-                )}
-                <MotionPressable onPress={() => { setNaming(false); setNewName(""); }} hitSlop={10}
-                  accessibilityRole="button" accessibilityLabel="Cancel">
-                  <Feather name="x" size={17} color={color.muted} />
+          <Text style={styles.heading} accessibilityRole="header">New task</Text>
+          <MotionPressable
+            onPress={() => void start()}
+            disabled={!canStart}
+            pressedScale={0.95}
+            style={[styles.start, !canStart && styles.dim]}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canStart, busy: starting }}
+          >
+            {starting ? <ActivityIndicator size="small" color={color.onPrimary} /> : <Text style={styles.startText}>Start</Text>}
+          </MotionPressable>
+        </View>
+        <TextInput
+          value={text}
+          onChangeText={(next) => {
+            setText(next);
+            setSelection(undefined);
+          }}
+          selection={selection}
+          onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
+          autoFocus
+          multiline
+          placeholder={path ? "What should it do? Type @ to name a file." : "What should it do?"}
+          placeholderTextColor={color.hint}
+          style={styles.input}
+          editable={!starting}
+          accessibilityLabel="What the agent should do"
+        />
+        {mention && files.length > 0 ? (
+          <View style={styles.files}>
+            <Text style={styles.filesTitle}>Files in {name}</Text>
+            {files.map((file, index) => {
+              const { name: fileName, folder } = splitPath(file);
+              return (
+                <MotionPressable
+                  key={file}
+                  onPress={() => pick(file)}
+                  pressedScale={0.98}
+                  style={[styles.file, index === 0 && styles.fileFirst]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Name ${file}`}
+                >
+                  <FileBadge name={fileName} directory={false} />
+                  <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
+                  {folder ? <Text style={styles.fileDir} numberOfLines={1}>{folder}/</Text> : null}
                 </MotionPressable>
-              </View>
-            ) : (
-              <MotionPressable onPress={() => setNaming(true)} style={styles.folder}
-                disabled={!store.daemonOnline}
-                accessibilityRole="button" accessibilityLabel="New folder">
-                <Feather name="folder-plus" size={18} color={color.muted} />
-                <Text style={[styles.folderName, styles.newFolder]}>New folder</Text>
-              </MotionPressable>
-            )}
+              );
+            })}
           </View>
-
-          {trees.length > 0 && <View>
-            <Text style={styles.label}>Worktree</Text>
-            <View style={styles.folderList}>
-              {[{ value: "", label: "Selected folder" },
-                ...trees.filter(t => t.launchPath && t.launchPath !== path).map(t => ({
-                  value: t.launchPath!, label: t.branch || t.name,
-                })),
-                ...(trees.some(t => t.launchPath) ? [{ value: ":new", label: "New worktree…" }] : [])
-              ].map(option => <MotionPressable key={option.value} style={styles.folder}
-                disabled={starting} accessibilityRole="radio" accessibilityState={{ checked: destination === option.value }}
-                onPress={() => setDestination(option.value)}>
-                <Text style={styles.folderName}>{option.label}</Text>
-                {destination === option.value && <Feather name="check" size={18} color={color.working} />}
-              </MotionPressable>)}
-              {destination === ":new" && <View style={styles.folder}><TextInput style={styles.newFolderInput}
-                accessibilityLabel="New worktree branch name" placeholder="Branch name" placeholderTextColor={color.faint}
-                value={branchName} onChangeText={setBranchName} autoCapitalize="none" autoCorrect={false} /></View>}
-              {!trees.some(t => t.launchPath) && <Text style={styles.hint}>Update Agentman on this computer to choose worktrees.</Text>}
-            </View>
-          </View>}
-          <Text style={styles.label}>First message</Text>
-          <TextInput value={prompt} onChangeText={setPrompt} multiline
-            style={styles.prompt} placeholder="What should the agent do?"
-            placeholderTextColor={color.faint} textAlignVertical="top"
-            accessibilityLabel="First message" />
-          <Text style={styles.hint}>This message starts the agent’s conversation.</Text>
-
-          {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
-          <MotionPressable onPress={() => void start()}
-            style={[styles.start, (!path || !prompt.trim() || (destination === ":new" && !branchName.trim()) || starting || !store.daemonOnline) && styles.disabled]}
-            disabled={!path || !prompt.trim() || (destination === ":new" && !branchName.trim()) || starting || !store.daemonOnline}
-            accessibilityRole="button" accessibilityLabel="Start session">
-            {starting ? <ActivityIndicator color={color.onInverse} /> :
-              <Text style={styles.startText}>Start session</Text>}
-          </MotionPressable>
-        </ContentColumn></View>
+        ) : null}
+        {problem ? <Text style={styles.problem}>{problem}</Text> : null}
+        {!store.daemonOnline ? (
+          <Text style={styles.note}>
+            {fleet.hosts.length > 1 ? `${hostName(host, hostIndex)} is offline.` : "Your Mac is offline."} A task
+            can start once it's back.
+          </Text>
+        ) : null}
       </ScrollView>
+
+      <Animated.View style={[styles.chips, chipsStyle]} onLayout={(event) => setChipsHeight(event.nativeEvent.layout.height)}>
+        {/* One row, as the board has it: a long name scrolls it sideways
+            rather than wrapping it. */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chipRow}>
+        <MotionPressable
+          onPress={() => setMenu("project")}
+          pressedScale={0.96}
+          style={styles.chip}
+          accessibilityRole="button"
+          accessibilityLabel={name ? `Project: ${name}. Change` : "Choose where it works"}
+        >
+          {name ? (
+            <ProjectMark name={name} colour={colourIndex(path)} size={22} />
+          ) : (
+            <Feather name="folder" size={15} color={color.text} />
+          )}
+          <Text style={styles.chipText} numberOfLines={1}>{name || "Choose a folder"}</Text>
+          <Feather name="chevron-down" size={14} color={color.quiet} />
+        </MotionPressable>
+        <MotionPressable
+          onPress={() => setMenu("agent")}
+          pressedScale={0.96}
+          style={styles.chip}
+          accessibilityRole="button"
+          accessibilityLabel={`Agent: ${agentLabel}. Change`}
+        >
+          <AgentIcon kind={kind} size={16} />
+          <Text style={styles.chipText} numberOfLines={1}>{agentLabel}</Text>
+          <Feather name="chevron-down" size={14} color={color.quiet} />
+        </MotionPressable>
+        {inRepo ? (
+          <MotionPressable
+            onPress={() => {
+              setOnACopy(!onACopy);
+              remember({ onACopy: !onACopy });
+            }}
+            pressedScale={0.96}
+            style={[styles.chip, onACopy && styles.chipOn]}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: onACopy }}
+            accessibilityLabel="New worktree: work on a copy of the project"
+          >
+            <Feather name="git-branch" size={14} color={onACopy ? color.onPrimary : color.text} />
+            <Text style={[styles.chipText, onACopy && styles.chipTextOn]} numberOfLines={1}>New worktree</Text>
+          </MotionPressable>
+        ) : null}
+        </ScrollView>
+      </Animated.View>
+
+      <Popover
+        visible={menu !== null}
+        onDismiss={() => setMenu(null)}
+        bottom={chipsHeight + insets.bottom + 8}
+        align="left"
+        title={menu === "project" ? "Where it works" : "Which agent"}
+        items={menu === "project" ? projectItems : agentItems}
+      />
     </View>
   );
 }
 
-const makeSiteStyles = (c: Palette) => StyleSheet.create({
-  page: { flex: 1, backgroundColor: c.paper },
-  content: { paddingHorizontal: space.lg },
-  back: { marginTop: space.md, width: 40, height: 40, borderRadius: radius.pill,
-    backgroundColor: c.surface, ...edged(c, 2),
-    alignItems: "center", justifyContent: "center" },
-  title: { marginTop: space.lg, ...screenTitle(c) },
-  subtitle: { marginTop: space.xs, color: c.muted, ...font.sans,
-    fontSize: size.body },
-  label: { marginTop: space.xl, marginBottom: space.sm, ...eyebrow(c) },
-  agentGrid: { gap: space.sm },
-  agentOption: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: space.md,
-    paddingHorizontal: space.md, borderRadius: radius.lg, backgroundColor: c.surface,
-    ...edged(c) },
-  // The chosen agent: the site's cream, lifted on its hard shadow.
-  selected: { backgroundColor: c.cream, ...edged(c, 3) },
-  hostOffline: { opacity: 0.6 },
-  hostCopy: { flex: 1, minWidth: 0, gap: 2 },
-  hostStatus: { ...font.sans, fontSize: size.label, color: c.muted },
-  agentName: { flex: 1, ...font.sansMedium, fontSize: size.body, color: c.text },
-  pathBar: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm,
-    paddingHorizontal: space.md, borderRadius: radius.lg, backgroundColor: c.fill },
-  up: { padding: 6 },
-  path: { flex: 1, ...font.mono, fontSize: size.label, color: c.text },
-  folderList: { marginTop: space.sm, borderRadius: radius.lg, backgroundColor: c.surface,
-    ...edged(c), overflow: "hidden" },
-  folder: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm,
-    paddingHorizontal: space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line },
-  folderName: { flex: 1, ...font.sans, fontSize: size.body, color: c.text },
-  empty: { padding: space.md, ...font.sans, color: c.muted },
-  newFolder: { color: c.muted },
-  newFolderInput: { flex: 1, paddingVertical: space.sm, ...font.mono,
-    fontSize: size.body, color: c.text },
-  spinner: { margin: space.lg },
-  prompt: { minHeight: 110, padding: space.md, borderRadius: radius.lg,
-    ...edged(c), backgroundColor: c.surface,
-    ...font.sans, fontSize: size.body, color: c.text },
-  hint: { marginTop: space.xs, ...font.sans, fontSize: size.caption, color: c.muted },
-  error: { marginTop: space.md, ...font.sans, fontSize: size.label, color: c.errorText },
-  start: { marginTop: space.xl, minHeight: 52, borderRadius: 14,
-    backgroundColor: c.inverse,
-    ...hardShadow(c.inverseShadow), alignItems: "center", justifyContent: "center" },
-  disabled: { opacity: 0.45 },
-  startText: { color: c.onInverse, ...font.sansBold, fontSize: size.body },
-});
-
-const makeClassicStyles = (c: Palette) => StyleSheet.create({
-  page: { flex: 1, backgroundColor: c.paper },
-  content: { paddingHorizontal: space.lg },
-  back: { marginTop: space.md, width: 40, height: 40, borderRadius: radius.pill,
-    backgroundColor: c.surface, borderWidth: 1, borderColor: c.line,
-    alignItems: "center", justifyContent: "center" },
-  title: { marginTop: space.lg, color: c.text, ...font.sansBold,
-    fontSize: size.display, letterSpacing: -1.2 },
-  subtitle: { marginTop: space.xs, color: c.muted, ...font.sans,
-    fontSize: size.body },
-  label: { marginTop: space.xl, marginBottom: space.sm, color: c.text,
-    ...font.sansBold, fontSize: size.label },
-  agentGrid: { gap: space.sm },
-  agentOption: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: space.md,
-    paddingHorizontal: space.md, borderRadius: radius.lg, backgroundColor: c.surface,
-    borderWidth: 1, borderColor: c.line },
-  selected: { borderColor: c.working },
-  hostOffline: { opacity: 0.6 },
-  hostCopy: { flex: 1, minWidth: 0, gap: 2 },
-  hostStatus: { ...font.sans, fontSize: size.label, color: c.muted },
-  agentName: { flex: 1, ...font.sansMedium, fontSize: size.body, color: c.text },
-  pathBar: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm,
-    paddingHorizontal: space.md, borderRadius: radius.lg, backgroundColor: c.fill },
-  up: { padding: 6 },
-  path: { flex: 1, ...font.mono, fontSize: size.label, color: c.text },
-  folderList: { marginTop: space.sm, borderRadius: radius.lg, backgroundColor: c.surface,
-    borderWidth: 1, borderColor: c.line, overflow: "hidden" },
-  folder: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm,
-    paddingHorizontal: space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.line },
-  folderName: { flex: 1, ...font.sans, fontSize: size.body, color: c.text },
-  empty: { padding: space.md, ...font.sans, color: c.muted },
-  newFolder: { color: c.muted },
-  newFolderInput: { flex: 1, paddingVertical: space.sm, ...font.mono,
-    fontSize: size.body, color: c.text },
-  spinner: { margin: space.lg },
-  prompt: { minHeight: 110, padding: space.md, borderRadius: radius.lg,
-    borderWidth: 1, borderColor: c.line, backgroundColor: c.surface,
-    ...font.sans, fontSize: size.body, color: c.text },
-  hint: { marginTop: space.xs, ...font.sans, fontSize: size.caption, color: c.muted },
-  error: { marginTop: space.md, ...font.sans, fontSize: size.label, color: c.errorText },
-  start: { marginTop: space.xl, minHeight: 52, borderRadius: radius.pill,
-    backgroundColor: c.inverse, alignItems: "center", justifyContent: "center" },
-  disabled: { opacity: 0.45 },
-  startText: { color: c.onInverse, ...font.sansBold, fontSize: size.body },
-});
-
-// Today's styles for the Classic theme, the website's look's above them
-// (see lib/theme: a palette's look). Keys only the new look has keep its
-// values, for what only the new look shows.
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
-const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;
-
+const makeStyles = (c: Palette) =>
+  StyleSheet.create({
+    page: { flex: 1, backgroundColor: c.sheet },
+    // Swiping the sheet down puts it away, as the grabber says.
+    grabber: { alignSelf: "center", width: 36, height: 5, borderRadius: 3, backgroundColor: c.outline, marginTop: 8 },
+    bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10 },
+    cancel: { height: 36, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1, borderColor: c.cardEdge, backgroundColor: c.card, justifyContent: "center" },
+    cancelText: { ...font.sansMedium, fontSize: scaled(14.5), color: c.text },
+    heading: { ...font.sansBold, fontSize: scaled(16), color: c.text },
+    start: { height: 36, minWidth: 66, paddingHorizontal: 18, borderRadius: 18, backgroundColor: c.primary, alignItems: "center", justifyContent: "center" },
+    startText: { ...font.sansBold, fontSize: scaled(14.5), color: c.onPrimary },
+    dim: { opacity: 0.45 },
+    input: {
+      ...font.sans,
+      fontSize: scaled(17),
+      lineHeight: scaled(24),
+      color: c.text,
+      paddingHorizontal: 20,
+      paddingTop: 12,
+      minHeight: 120,
+      textAlignVertical: "top",
+    },
+    files: {
+      marginHorizontal: 16,
+      marginTop: 8,
+      padding: 6,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    filesTitle: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, paddingHorizontal: 10, paddingTop: 6, paddingBottom: 4 },
+    file: { flexDirection: "row", alignItems: "center", gap: 10, height: 44, paddingHorizontal: 10, borderRadius: 14 },
+    fileFirst: { backgroundColor: c.tile },
+    fileName: { ...font.sansMedium, fontSize: scaled(14.5), color: c.text, flexShrink: 1 },
+    fileDir: { ...font.mono, fontSize: scaled(12), color: c.quiet, marginLeft: "auto", flexShrink: 1 },
+    problem: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(19), color: c.errorText, paddingHorizontal: 20, paddingTop: 12 },
+    note: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(19), color: c.quiet, paddingHorizontal: 20, paddingTop: 12 },
+    chips: { position: "absolute", left: 0, right: 0, paddingVertical: 10, backgroundColor: c.sheet },
+    chipRow: { flexDirection: "row", gap: 6, paddingHorizontal: 12 },
+    chip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      height: 40,
+      maxWidth: 200,
+      paddingLeft: 8,
+      paddingRight: 10,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    chipOn: { backgroundColor: c.primary, borderColor: c.primary },
+    chipText: { ...font.sansMedium, fontSize: scaled(13), color: c.text, flexShrink: 1 },
+    chipTextOn: { color: c.onPrimary },
+  });

@@ -1,5 +1,5 @@
 import Feather from "@expo/vector-icons/Feather";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,6 +14,7 @@ import { agentCount, folderLabel } from "../lib/folders";
 import { hostName, useFleet } from "../lib/fleet";
 import type { Folder } from "../lib/protocol";
 import { useStore } from "../lib/store";
+import { pickFolder } from "../lib/picked-folder";
 import { useDirectoryBrowser } from "../lib/use-directory-browser";
 import { font, type Palette, scaled } from "../lib/theme";
 
@@ -71,8 +72,16 @@ export default function Folders() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [daemonOnline, targetId]);
 
-  // In place of this screen, so back from the folder comes to Projects.
+  // Chosen for New task: handed back to it. From Projects: the folder
+  // opens in this screen's place, so back from it comes to Projects.
+  const { for: purpose } = useLocalSearchParams<{ for?: string }>();
+  const forTask = purpose === "task";
   const open = (path: string) => {
+    if (forTask) {
+      pickFolder(targetId, path);
+      router.back();
+      return;
+    }
     router.replace({ pathname: "/project", params: { device: targetId, folder: path } });
   };
 
@@ -89,7 +98,9 @@ export default function Folders() {
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + (atHome ? 32 : 112) }}>
         <View style={styles.head}>
           <Text style={styles.title} accessibilityRole="header">Choose a folder</Text>
-          <Text style={styles.subtitle}>See what agents did in it, even when none is there now.</Text>
+          <Text style={styles.subtitle}>
+            {forTask ? "Where the agent works." : "See what agents did in it, even when none is there now."}
+          </Text>
         </View>
 
         {fleet.hosts.length > 1 ? (
@@ -193,7 +204,7 @@ export default function Folders() {
                   <Text style={styles.empty}>No folders in here.</Text>
                 ) : null}
               </CardList>
-              {atHome ? <Text style={styles.hint}>Go into a folder to open it.</Text> : null}
+              {atHome ? <Text style={styles.hint}>{forTask ? "Go into a folder to work in it." : "Go into a folder to open it."}</Text> : null}
             </>
           )}
         </View>
@@ -209,7 +220,7 @@ export default function Folders() {
             accessibilityRole="button"
             accessibilityLabel={`Open ~/${browser.path}`}
           >
-            <Text style={styles.openText} numberOfLines={1}>Open {here}</Text>
+            <Text style={styles.openText} numberOfLines={1}>{forTask ? "Work in" : "Open"} {here}</Text>
           </MotionPressable>
         </View>
       ) : null}

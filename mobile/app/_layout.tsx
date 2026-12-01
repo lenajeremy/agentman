@@ -183,6 +183,10 @@ function ThemedApp({ fontsLoaded }: { fontsLoaded: boolean }) {
                   animation: "default",
                 }}
               />
+              {/* The board's New task: a sheet over what you were doing.
+                  iOS's page sheet, not a form sheet: its box and the chips
+                  pinned over the keyboard lay out as on any screen. */}
+              <Stack.Screen name="new-session" options={{ presentation: "modal", animation: "default" }} />
               {/* One step, full height, over its run's sheet. */}
               <Stack.Screen
                 name="step"
