@@ -18,7 +18,7 @@ import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { useStore } from "../../lib/store";
 import { ago, font, type Palette, scaled } from "../../lib/theme";
-import { projectFolder, projectName, todayParts, when } from "../../lib/today";
+import { projectFolder, projectTitle, todayParts, when } from "../../lib/today";
 import { useUpdates } from "../../lib/updates-context";
 import { folderName } from "../../lib/session-view";
 
@@ -79,7 +79,7 @@ export default function Today() {
   if (fleet.hosts.length === 0 && !activeStore.credentials) return <Redirect href="/pair" />;
 
   const where = (row: FleetRow) => {
-    const project = projectName(projectFolder(row.session));
+    const project = projectTitle(row.host.store.prefs, projectFolder(row.session));
     return multiDevice ? `${project} · ${row.deviceName}` : project;
   };
   const nothing = parts.needsYou.length + parts.ready.length + parts.working.length === 0;

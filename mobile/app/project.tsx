@@ -1,7 +1,7 @@
 import Feather from "@expo/vector-icons/Feather";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Loader } from "../components/Loader";
@@ -9,15 +9,17 @@ import { MotionPressable } from "../components/MotionPressable";
 import { AgentLine } from "../components/home/AgentLine";
 import { AgentTile } from "../components/home/AgentTile";
 import { useChangeTotals } from "../components/home/changeTotals";
-import { GlassButton } from "../components/home/Glass";
-import { ProjectMark } from "../components/home/ProjectTile";
+import { FolderPicture } from "../components/FolderBadge";
+import { GlassButton, GlassMenu, type MenuChoice } from "../components/home/Glass";
+import { keepProjectPicture, ProjectMark } from "../components/home/ProjectTile";
 import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../components/home/Rows";
 import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
+import { pickProjectPicture } from "../lib/imagesource";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
-import { agentOrder, colourIndex, projectFolder, projectName, when } from "../lib/today";
+import { agentOrder, colourIndex, projectFolder, projectName, projectTitle, when } from "../lib/today";
 
 /**
  * A project: its agents at work now, and those that worked in it before,
@@ -79,6 +81,8 @@ export default function Project() {
   }, [host, index, folder]);
 
   const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
+  // A picture chosen here, shown while it goes to the Mac.
+  const [sending, setSending] = useState<string | null>(null);
   if (!host || !folder) return <Redirect href="/projects" />;
 
   const now = rows
@@ -91,18 +95,98 @@ export default function Project() {
   // A folder chosen while browsing comes relative to the Mac's home; the
   // Mac says where that is once it has read it.
   const root = folder.startsWith("/") ? folder : host.store.folderFilter === folder ? host.store.folderRoot : null;
-  const name = projectName(root ?? folder);
+  const name = projectTitle(host.store.prefs, root ?? folder);
   const home = root ? root.replace(/^\/Users\/[^/]+/, "~") : `~/${folder}`;
+
+  // Its name and picture, kept by the Mac for every app: changed here, they
+  // change there. Known by its folder, so not before the Mac has said where
+  // a folder chosen while browsing is.
+  const own = root ? host.store.prefs?.projects?.[root] : undefined;
+  const failed = (title: string, error: unknown) =>
+    Alert.alert(title, error instanceof Error ? error.message : "Try again in a moment.");
+  const rename = (project: string) =>
+    Alert.prompt(
+      "Rename Project",
+      "Its name on your Mac and phone. Empty gives back the folder's name.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Rename",
+          isPreferred: true,
+          onPress: (typed?: string) => {
+            const next = (typed ?? "").trim();
+            // The folder's own name is no name of the user's.
+            const kept = next === projectName(project) ? "" : next;
+            if (kept === (own?.name ?? "")) return;
+            host.store.changePrefs({ project, name: kept }).catch((error) => failed(`Couldn't rename ${name}`, error));
+          },
+        },
+      ],
+      "plain-text",
+      name,
+    );
+  const choosePicture = async (project: string) => {
+    let picked: Awaited<ReturnType<typeof pickProjectPicture>> = null;
+    try {
+      picked = await pickProjectPicture();
+      if (!picked) return;
+      setSending(picked.uri);
+      const next = await host.store.changePrefs({ project, picture: { data: picked.data, type: picked.type } });
+      const kept = next.projects?.[project]?.picture;
+      if (kept) keepProjectPicture(host.store, project, kept, picked.uri);
+    } catch (error) {
+      failed("Couldn't change the picture", error);
+    } finally {
+      setSending(null);
+    }
+  };
+  const menu: MenuChoice[][] = root
+    ? [[
+        { key: "rename", label: "Rename…", symbol: "pencil", icon: "edit-2", onPress: () => rename(root) },
+        {
+          key: "picture",
+          label: "Choose Picture…",
+          symbol: "photo",
+          icon: "image",
+          onPress: () => void choosePicture(root),
+        },
+        ...(own?.picture
+          ? [{
+              key: "no-picture",
+              label: "Remove Picture",
+              symbol: "trash",
+              icon: "x-circle" as const,
+              onPress: () => {
+                host.store.changePrefs({ project: root, clearPicture: true }).catch((error) => failed("Couldn't remove the picture", error));
+              },
+            }]
+          : []),
+      ]]
+    : [];
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
       <View style={styles.bar}>
         <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={() => router.back()} />
+        {menu.length > 0 ? (
+          <GlassMenu icon="more-horizontal" label={`${name} options`} groups={menu} top={insets.top + BAR} />
+        ) : null}
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}>
         <View style={styles.head}>
           <View style={styles.titleRow}>
-            <ProjectMark name={name} colour={colour !== undefined ? Number(colour) || 0 : colourIndex(root ?? folder)} size={30} session={rows.find((row) => row.session.folderIcon)?.session} />
+            {sending ? (
+              <FolderPicture uri={sending} size={30} />
+            ) : (
+              <ProjectMark
+                name={name}
+                colour={colour !== undefined ? Number(colour) || 0 : colourIndex(root ?? folder)}
+                size={30}
+                session={rows.find((row) => row.session.folderIcon)?.session}
+                store={host.store}
+                project={root ?? folder}
+              />
+            )}
             <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
               {name}
             </Text>
@@ -193,7 +277,7 @@ const BAR = 6 + 44 + 4;
 const makeStyles = (c: Palette) =>
   StyleSheet.create({
     page: { flex: 1, backgroundColor: c.page },
-    bar: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4, flexDirection: "row" },
+    bar: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4, flexDirection: "row", justifyContent: "space-between" },
     head: { paddingHorizontal: 20, paddingTop: 12, gap: 6 },
     titleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
     title: { ...font.display, fontSize: scaled(30), lineHeight: scaled(36), letterSpacing: -0.6, color: c.text, flexShrink: 1 },

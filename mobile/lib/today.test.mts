@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { colourIndex, hasNews, projectGroups, projectName, todayParts, when, type Seen } from "./today.ts";
+import { colourIndex, hasNews, projectGroups, projectName, projectTitle, todayParts, when, type Seen } from "./today.ts";
 import type { Session } from "./protocol.ts";
 
 const now = new Date(2026, 11, 1, 15, 0).getTime();
@@ -78,4 +78,22 @@ test("when says how long ago in a row's words", () => {
   assert.equal(when(now - 20 * hour, now), "Yesterday");
   assert.equal(when(now - 3 * 24 * hour, now), "3 days ago");
   assert.equal(when(now - 9 * 24 * hour, now), "Last week");
+});
+
+test("a project goes by the name the user gave it on any app, else its folder's", () => {
+  const prefs = { projects: { "/Users/me/code/agentman": { name: "Agentman app" } } };
+  assert.equal(projectTitle(prefs, "/Users/me/code/agentman"), "Agentman app");
+  assert.equal(projectTitle(prefs, "/Users/me/code/site"), "site");
+  assert.equal(projectTitle(null, "/Users/me/code/agentman"), "agentman");
+  assert.equal(projectTitle({ projects: { "/Users/me/code/site": {} } }, "/Users/me/code/site"), "site");
+});
+
+test("projects are grouped, ordered and named by the user's names", () => {
+  const rows = [
+    { session: session({ id: "a", cwd: "/Users/me/code/zeta" }) },
+    { session: session({ id: "b", cwd: "/Users/me/code/beta" }) },
+  ];
+  const names: Record<string, string> = { "/Users/me/code/zeta": "Alpha" };
+  const groups = projectGroups(rows, () => "", (_row, folder) => names[folder] ?? projectName(folder));
+  assert.deepEqual(groups.map((group) => group.name), ["Alpha", "beta"]);
 });

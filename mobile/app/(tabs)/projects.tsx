@@ -16,7 +16,7 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { hostName, useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { font, type Palette, scaled } from "../../lib/theme";
-import { projectGroups } from "../../lib/today";
+import { projectGroups, projectTitle } from "../../lib/today";
 
 /**
  * Projects: every project with agents in it, and its agents under it. A
@@ -42,7 +42,12 @@ export default function Projects() {
 
   // Ended agents belong to a project's Earlier, not here.
   const groups = useMemo(
-    () => projectGroups(rows.filter((row) => row.session.state !== "ended"), (row) => row.host.id),
+    () =>
+      projectGroups(
+        rows.filter((row) => row.session.state !== "ended"),
+        (row) => row.host.id,
+        (row, folder) => projectTitle(row.host.store.prefs, folder),
+      ),
     [rows],
   );
   const filterIndex = fleet.hosts.findIndex((host) => host.id === fleet.filter);
@@ -123,6 +128,8 @@ export default function Projects() {
                       name={group.name}
                       colour={group.colour}
                       session={group.rows.find((row) => row.session.folderIcon)?.session}
+                      store={group.rows[0].host.store}
+                      project={group.folder}
                     />
                   }
                   onPress={() => openProject(group)}

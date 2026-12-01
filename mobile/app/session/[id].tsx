@@ -80,7 +80,7 @@ import { sessionNeedsAnswer } from "../../lib/question-alerts";
 import { Handoff, handoffError, handoffItem } from "../../lib/handoff";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { PendingSend, useStore } from "../../lib/store";
-import { projectFolder, projectName, when } from "../../lib/today";
+import { projectFolder, projectTitle, when } from "../../lib/today";
 import { AskBody } from "../../components/home/AskBody";
 import { askHeadline } from "../../lib/ask-words";
 import { takeCompose } from "../../lib/compose";
@@ -1123,7 +1123,7 @@ function SessionScreen() {
               // out of usage.
               <View style={styles.subtitleRow}>
                 <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
-                  {[projectName(projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
+                  {[projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
                   {changes && (changes.added > 0 || changes.removed > 0) ? " ·" : ""}
                   {changes && changes.added > 0 ? <Text style={{ color: color.added }}>{` +${changes.added}`}</Text> : null}
                   {changes && changes.removed > 0 ? <Text style={{ color: color.removed }}>{` −${changes.removed}`}</Text> : null}

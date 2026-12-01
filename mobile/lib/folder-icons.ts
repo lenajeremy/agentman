@@ -20,6 +20,13 @@ export function folderIconKey(device: string, cwd: string, path: string): string
 const memory = new Map<string, string>();
 const loading = new Map<string, Promise<string | null>>();
 
+/** Keep a picture the phone already has under its key, so it isn't fetched
+ *  back from the Mac: one just chosen here. */
+export function keepFolderIcon(key: string, uri: string): void {
+  memory.set(key, uri);
+  void AsyncStorage.setItem(key, uri).catch(() => {});
+}
+
 /** A logo already in memory, so a badge can draw it on its first frame. */
 export function folderIconNow(key: string): string | null {
   return memory.get(key) ?? null;

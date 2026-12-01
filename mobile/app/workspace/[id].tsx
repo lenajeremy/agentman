@@ -28,7 +28,7 @@ import { askToCompose } from "../../lib/compose";
 import { useFleet } from "../../lib/fleet";
 import { markSeen } from "../../lib/seen";
 import { useManager } from "../../lib/manager";
-import { projectFolder, projectName } from "../../lib/today";
+import { projectFolder, projectTitle } from "../../lib/today";
 import {
   WorkspaceBranch,
   WorkspaceCommit,
@@ -356,7 +356,7 @@ export default function WorkspaceScreen() {
               </Text>
               <Text style={styles.subtitle} numberOfLines={1}>
                 {session
-                  ? [projectName(projectFolder(session)), git?.branch].filter(Boolean).join(" · ")
+                  ? [projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")
                   : sessionId}
               </Text>
             </View>

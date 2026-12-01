@@ -1,4 +1,4 @@
-import type { Session } from "./protocol";
+import type { Prefs, Session } from "./protocol";
 
 /**
  * How Today and Projects sort the agents, kept free of React so it is
@@ -84,6 +84,12 @@ export function projectFolder(session: Session): string {
   return (session.project || session.cwd || "/").replace(/\/+$/, "") || "/";
 }
 
+/** What a project is called: the name the user gave it on any of their
+ *  apps, or its folder's. */
+export function projectTitle(prefs: Prefs | null | undefined, folder: string): string {
+  return prefs?.projects?.[folder]?.name || projectName(folder);
+}
+
 /** A folder's name, as the project is called. */
 export function projectName(folder: string): string {
   const parts = folder.split("/").filter(Boolean);
@@ -114,6 +120,7 @@ export function agentOrder(a: Session, b: Session): number {
 export function projectGroups<T extends WithSession>(
   rows: T[],
   scope: (row: T) => string = () => "",
+  title: (row: T, folder: string) => string = (_row, folder) => projectName(folder),
 ): ProjectGroup<T>[] {
   const groups = new Map<string, ProjectGroup<T>>();
   for (const row of rows) {
@@ -121,7 +128,7 @@ export function projectGroups<T extends WithSession>(
     const key = `${scope(row)}\u0000${folder}`;
     let group = groups.get(key);
     if (!group) {
-      group = { key, name: projectName(folder), folder, rows: [], needsYou: 0, colour: 0 };
+      group = { key, name: title(row, folder), folder, rows: [], needsYou: 0, colour: 0 };
       groups.set(key, group);
     }
     group.rows.push(row);

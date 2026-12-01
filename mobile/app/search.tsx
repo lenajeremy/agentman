@@ -18,7 +18,7 @@ import type { SearchHit } from "../lib/protocol";
 import { markedSegments, markWords, searchable } from "../lib/search";
 import { useSeen } from "../lib/seen";
 import { font, scaled, type Palette } from "../lib/theme";
-import { projectFolder, projectName, when } from "../lib/today";
+import { projectFolder, projectTitle, when } from "../lib/today";
 
 type Found = { row: FleetRow; hit: SearchHit };
 
@@ -100,8 +100,8 @@ export default function Search() {
     () =>
       needle
         ? rows
-            .filter(({ session }) =>
-              session.name.toLowerCase().includes(needle) || projectName(projectFolder(session)).toLowerCase().includes(needle))
+            .filter(({ session, host }) =>
+              session.name.toLowerCase().includes(needle) || projectTitle(host.store.prefs, projectFolder(session)).toLowerCase().includes(needle))
             .sort((a, b) => b.session.lastActivityAt - a.session.lastActivityAt)
         : [],
     [rows, needle],
@@ -202,7 +202,7 @@ export default function Search() {
                   detail={
                     <>
                       {multiDevice ? `${row.deviceName} · ` : ""}
-                      {projectName(projectFolder(row.session))} · <AgentLine session={row.session} news={isNews(row.host.id, row.session)} />
+                      {projectTitle(row.host.store.prefs, projectFolder(row.session))} · <AgentLine session={row.session} news={isNews(row.host.id, row.session)} />
                     </>
                   }
                   trailing={<Feather name="chevron-right" size={18} color={color.quiet} />}

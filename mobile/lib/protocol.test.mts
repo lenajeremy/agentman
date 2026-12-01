@@ -589,3 +589,35 @@ test("an error is said without the part of the Mac that refused", () => {
   assert.equal(decodeDaemonEvent({ type: "error", error: "unsupported request: git_status" })?.error,
     "unsupported request: git_status", "the rest is left as the Mac said it");
 });
+
+test("the Mac's project prefs are read, with anything malformed left out", () => {
+  const event = decodeDaemonEvent({
+    type: "prefs",
+    prefs: {
+      projects: {
+        "/Users/me/code/agentman": { name: "  Agentman app ", picture: "6c7e4e4d4e9a33cf.png", hidden: true },
+        "/Users/me/code/site": { name: 42, picture: "../../etc/passwd" },
+        "/Users/me/code/x": "not a pref",
+      },
+      pinned: ["claude:x", 7],
+      seeded: true,
+    },
+  });
+  assert.deepEqual(event?.prefs, {
+    projects: {
+      "/Users/me/code/agentman": { name: "Agentman app", picture: "6c7e4e4d4e9a33cf.png", hidden: true },
+      "/Users/me/code/site": {},
+    },
+    pinned: ["claude:x"],
+  });
+  assert.equal(decodeDaemonEvent({ type: "prefs" }), null);
+  // An older Mac's empty prefs are no prefs set.
+  assert.deepEqual(decodeDaemonEvent({ type: "prefs", prefs: {} })?.prefs, { projects: {}, pinned: [] });
+});
+
+test("a project's picture is only taken whole and of a known type", () => {
+  const picture = { project: "/Users/me/code/agentman", picture: "a1.png", data: "iVBORw0KGgo=", type: "png" };
+  assert.deepEqual(decodeDaemonEvent({ type: "project_picture", projectPicture: picture })?.projectPicture, picture);
+  assert.equal(decodeDaemonEvent({ type: "project_picture", projectPicture: { ...picture, type: "svg" } }), null);
+  assert.equal(decodeDaemonEvent({ type: "project_picture", projectPicture: { ...picture, data: "" } }), null);
+});

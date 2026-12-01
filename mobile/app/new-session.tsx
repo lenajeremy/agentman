@@ -18,7 +18,7 @@ import { takePickedFolder } from "../lib/picked-folder";
 import type { Worktree } from "../lib/protocol";
 import { useStore } from "../lib/store";
 import { font, type Palette, scaled } from "../lib/theme";
-import { colourIndex, projectFolder, projectName } from "../lib/today";
+import { colourIndex, projectFolder, projectTitle } from "../lib/today";
 
 type LaunchKind = "claude" | "codex" | "cursor-cli" | "opencode" | "kiro" | "antigravity" | "muse";
 const agents: { kind: LaunchKind; label: string }[] = [
@@ -151,7 +151,10 @@ export default function NewTask() {
     }
     return [...seen.values()].sort((a, b) => b.at - a.at).slice(0, 8);
   }, [store.sessions]);
-  const name = path ? (path.split("/").pop() ?? path) : "";
+  // A recent project's own name and picture, when it is one; else the
+  // folder's name.
+  const chosen = projects.find((project) => launchPath(project.folder) === path);
+  const name = chosen ? projectTitle(store.prefs, chosen.folder) : path ? (path.split("/").pop() ?? path) : "";
 
   // `@` and part of a name: the folder's files that match.
   const mention: MentionAt | null = useMemo(() => mentionAt(text, caret), [text, caret]);
@@ -237,7 +240,7 @@ export default function NewTask() {
       : []),
     ...projects.map((project) => ({
       key: project.folder,
-      label: projectName(project.folder),
+      label: projectTitle(store.prefs, project.folder),
       checked: launchPath(project.folder) === path,
       onPress: () => {
         const next = launchPath(project.folder);
@@ -342,7 +345,7 @@ export default function NewTask() {
           accessibilityLabel={name ? `Project: ${name}. Change` : "Choose where it works"}
         >
           {name ? (
-            <ProjectMark name={name} colour={colourIndex(path)} size={22} />
+            <ProjectMark name={name} colour={colourIndex(path)} size={22} store={store} project={chosen?.folder} />
           ) : (
             <Feather name="folder" size={15} color={color.text} />
           )}

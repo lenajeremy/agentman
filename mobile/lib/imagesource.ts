@@ -47,6 +47,47 @@ async function prepare(uri: string, size: Size): Promise<PickedImage> {
   };
 }
 
+/** A project's picture as it is sent: a tile's size. */
+const PROJECT_PICTURE_SIZE = 256;
+/** The most of it, as base64, a phone sends: sealed for the relay it grows
+ *  by a third, and the relay takes no more than 128 KB from a phone. */
+const PROJECT_PICTURE_BUDGET = 60_000;
+
+/**
+ * A picture for a project, chosen and cropped square in the photo library
+ * and shrunk to a tile's size; null when none was chosen. iOS's picker runs
+ * apart from the app and hands over only the one chosen, so the library
+ * itself isn't asked for.
+ */
+export async function pickProjectPicture(): Promise<{ data: string; type: "png" | "jpeg"; uri: string } | null> {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsEditing: true,
+    aspect: [1, 1],
+    quality: 1,
+  });
+  const asset = result.canceled ? undefined : result.assets?.[0];
+  if (!asset) return null;
+  const context = ImageManipulator.ImageManipulator.manipulate(asset.uri);
+  context.resize(asset.width >= asset.height ? { height: PROJECT_PICTURE_SIZE } : { width: PROJECT_PICTURE_SIZE });
+  const rendered = await context.renderAsync();
+  // PNG keeps a logo's see-through corners; a photo too big for it goes as
+  // JPEG, less finely if it must.
+  const tries = [
+    { type: "png", format: ImageManipulator.SaveFormat.PNG, compress: 1 },
+    { type: "jpeg", format: ImageManipulator.SaveFormat.JPEG, compress: 0.85 },
+    { type: "jpeg", format: ImageManipulator.SaveFormat.JPEG, compress: 0.6 },
+  ] as const;
+  for (const each of tries) {
+    const saved = await rendered.saveAsync({ format: each.format, compress: each.compress, base64: true });
+    if (!saved.base64) throw new Error("That picture couldn't be read.");
+    if (saved.base64.length <= PROJECT_PICTURE_BUDGET) {
+      return { data: saved.base64, type: each.type, uri: `data:image/${each.type};base64,${saved.base64}` };
+    }
+  }
+  throw new Error("That picture has too much detail to send from your phone. Try a simpler one.");
+}
+
 /**
  * Open the photo library.
  *

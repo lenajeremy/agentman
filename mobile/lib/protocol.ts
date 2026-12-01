@@ -334,7 +334,10 @@ export type RequestType =
   | "attach_file"
   | "usage"
   | "limits"
-  | "search";
+  | "search"
+  | "prefs"
+  | "change_prefs"
+  | "project_picture";
 
 export interface Request {
   type: RequestType;
@@ -344,6 +347,8 @@ export interface Request {
   /** The change an undo_change puts back: where its lines start now, the
    *  lines it made (with those around them), and those it replaced. */
   undo?: { newStart: number; newLines: string[]; oldLines: string[] };
+  /** A change_prefs's change; a project_picture's project. */
+  change?: PrefsChange;
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
@@ -488,6 +493,8 @@ export interface CommandPanel {
 
 export type EventType =
   | "git"
+  | "prefs"
+  | "project_picture"
   | "sessions"
   | "session_update"
   | "session_gone"
@@ -764,9 +771,51 @@ export interface Limits {
   agents: AgentLimits[];
 }
 
+/**
+ * What the user set for their projects on any of their apps, kept by the
+ * Mac so all of them show the same: a project's own name, its picture,
+ * whether it is hidden. Keyed by project: its main checkout's folder, the
+ * session's `project`.
+ */
+export interface Prefs {
+  projects?: Record<string, ProjectPref>;
+  pinned?: string[];
+}
+
+export interface ProjectPref {
+  /** The user's own name for it; none is its folder's. */
+  name?: string;
+  /** Its picture's name, which changes when it is replaced. */
+  picture?: string;
+  hidden?: boolean;
+}
+
+/** One change to the prefs: a project's name ("" for its folder's), its
+ *  picture (or clearPicture), or whether it is hidden. */
+export interface PrefsChange {
+  project?: string;
+  name?: string;
+  hidden?: boolean;
+  picture?: { data: string; type: string };
+  clearPicture?: boolean;
+}
+
+/** A project's picture, on project_picture: base64 and its type. */
+export interface ProjectPicture {
+  project: string;
+  picture: string;
+  data: string;
+  type: string;
+}
+
 export interface DaemonEvent {
   type: EventType;
   sessionId?: string;
+  /** What the user set for their projects, on prefs: in answer, and to
+   *  every app whenever one changes them. */
+  prefs?: Prefs;
+  /** A project's picture, on project_picture. */
+  projectPicture?: ProjectPicture;
   /** A task's branch as it stands, after a git action, on git. */
   git?: GitState;
   /** A sentence over each change in a file, on change_titles ("" for one
@@ -1234,6 +1283,28 @@ export function decodeControl(value: unknown): Control | null {
   return value as unknown as Control;
 }
 
+/** The prefs as the Mac sent them, with anything malformed left out: a
+ *  name or picture that isn't one is the folder's own. Null when they
+ *  aren't prefs at all. */
+export function decodePrefs(value: unknown): Prefs | null {
+  if (!isRecord(value)) return null;
+  const projects: Record<string, ProjectPref> = {};
+  if (isRecord(value.projects)) {
+    for (const [project, raw] of Object.entries(value.projects).slice(0, 5000)) {
+      if (!project || project.length > 4096 || !isRecord(raw)) continue;
+      const pref: ProjectPref = {};
+      if (typeof raw.name === "string" && raw.name.trim()) pref.name = raw.name.trim().slice(0, 60);
+      if (typeof raw.picture === "string" && /^[\w.-]{1,128}$/.test(raw.picture)) pref.picture = raw.picture;
+      if (raw.hidden === true) pref.hidden = true;
+      projects[project] = pref;
+    }
+  }
+  const pinned = Array.isArray(value.pinned)
+    ? value.pinned.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 512).slice(-400)
+    : [];
+  return { projects, pinned };
+}
+
 /** Validate a daemon event, including its nested session/message data. */
 export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
   if (!isRecord(value) || !isOneOf(value.type, [
@@ -1246,10 +1317,27 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
     "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
-    "limits", "search", "git", "change_undone", "change_titles",
+    "limits", "search", "git", "change_undone", "change_titles", "prefs", "project_picture",
   ] as const)) return null;
 
   switch (value.type) {
+    case "prefs": {
+      const prefs = decodePrefs(value.prefs);
+      if (!prefs) return null;
+      value.prefs = prefs;
+      break;
+    }
+    case "project_picture": {
+      const picture = value.projectPicture;
+      if (
+        !isRecord(picture) ||
+        !boundedString(picture.project, 4096, true) ||
+        !boundedString(picture.picture, 128, true) ||
+        !boundedString(picture.data, 1_000_000, true) ||
+        !isOneOf(picture.type, ["png", "jpeg", "gif", "webp", "heic"] as const)
+      ) return null;
+      break;
+    }
     case "git":
       if (!isRecord(value.git)) return null;
       break;

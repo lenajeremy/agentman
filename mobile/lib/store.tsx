@@ -81,8 +81,12 @@ import {
   Message,
   Tool,
   Page,
+  Prefs,
+  PrefsChange,
+  ProjectPicture,
   QuestionAnswer,
   Request as DaemonRequest,
+  decodePrefs,
   SendStatus,
   Session,
   WorkspaceResult,
@@ -286,10 +290,24 @@ export interface Store {
   /** Ask the Mac something and resolve with its answer, or reject with why
    *  it could not: offline, an error, or no answer in time. */
   ask(request: DaemonRequest, timeoutMs?: number): Promise<DaemonEvent>;
+  /** What the user set for their projects (their own names, pictures), as
+   *  the Mac keeps them for all their apps; the last known while it is
+   *  away. Null until the Mac has said. */
+  prefs: Prefs | null;
+  /** The Mac is too old to keep them. */
+  prefsOutdated: boolean;
+  /** Change a project's name or picture, for every app; resolves with the
+   *  prefs as they now are. */
+  changePrefs(change: PrefsChange): Promise<Prefs>;
+  /** A project's picture, from the Mac. */
+  projectPicture(project: string): Promise<ProjectPicture>;
   /** Hear every event from the Mac, for state kept outside the store, such
    *  as the conversation with Agentman. Returns the way to stop. */
   listen(listener: (event: DaemonEvent) => void): () => void;
 }
+
+/** Where the project prefs are kept on the phone, per Mac. */
+const PROJECT_PREFS_KEY = "agentman.projectPrefs.v1.";
 
 /** How long a tap on a server waits for the Mac to open its link. The daemon
  *  gives up at 20 seconds; this leaves room for the round trip. */
@@ -557,6 +575,34 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       .catch(() => {});
   }, [scope]);
 
+  // What the user set for their projects, as the Mac keeps them for every
+  // app. Kept on the phone too, so a project keeps its own name while the
+  // Mac is away.
+  const [prefs, setPrefs] = useState<Prefs | null>(null);
+  const [prefsOutdated, setPrefsOutdated] = useState(false);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  useEffect(() => {
+    setPrefs(null);
+    setPrefsOutdated(false);
+    let live = true;
+    void AsyncStorage.getItem(PROJECT_PREFS_KEY + scope)
+      .then((raw) => {
+        const kept = raw ? decodePrefs(JSON.parse(raw)) : null;
+        // What the Mac said since wins over what was kept.
+        if (live && kept) setPrefs((current) => current ?? kept);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [scope]);
+  const keepPrefs = useCallback((next: Prefs) => {
+    setPrefs(next);
+    setPrefsOutdated(false);
+    void AsyncStorage.setItem(PROJECT_PREFS_KEY + scopeRef.current, JSON.stringify(next)).catch(() => {});
+  }, []);
+
   const registerPushToken = useCallback((client: Client) => {
     if (!pushToken.current) return;
     const id = client.registerPush(pushToken.current, notifyPrefsRef.current);
@@ -607,6 +653,9 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 
   const handleEvent = useCallback((event: DaemonEvent, replyTo?: string) => {
     for (const listener of listeners.current) listener(event);
+    // In answer to this phone or another app's change: either way, the
+    // prefs as they now are.
+    if (event.type === "prefs" && event.prefs) keepPrefs(event.prefs);
     if (replyTo && settleAskRequest(replyTo, event)) return;
     switch (event.type) {
       case "sessions": {
@@ -950,7 +999,24 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 		break;
 	  }
     }
-  }, [mergeSessionMessages, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, settleAskRequest, followReachable, rejectPushRegistration]);
+  }, [mergeSessionMessages, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, settleAskRequest, followReachable, rejectPushRegistration, keepPrefs]);
+
+  // The prefs, asked for each time the Mac is back: another app may have
+  // changed them meanwhile. A Mac too old to keep them says so.
+  const askPrefs = useCallback(() => {
+    const id = clientRef.current?.send({ type: "prefs" });
+    if (!id) return;
+    const timer = setTimeout(() => settleAskRequest(id), 20_000);
+    askRequests.current.set(id, {
+      resolve: () => {},
+      reject: (error) => {
+        if (/unsupported request/i.test(error.message)) setPrefsOutdated(true);
+      },
+      timer,
+    });
+  }, [settleAskRequest]);
+  const askPrefsRef = useRef(askPrefs);
+  askPrefsRef.current = askPrefs;
 
   const attach = useCallback(
     (creds: Credentials) => {
@@ -1050,6 +1116,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           // A Mac that was offline never saw the token, and one that restarted
           // may have lost it, so it is offered again each time the Mac is back.
           if (online && clientRef.current) registerPushToken(clientRef.current);
+          if (online) askPrefsRef.current();
           // What the open threads missed while the Mac or the connection was
           // away.
           if (online) catchUpOpenThreadsRef.current();
@@ -1951,8 +2018,50 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           listeners.current.delete(listener);
         };
       },
+
+      prefs,
+      prefsOutdated,
+
+      changePrefs(change) {
+        return new Promise<Prefs>((resolve, reject) => {
+          const id = clientRef.current?.send({ type: "change_prefs", change });
+          if (!id) {
+            reject(new Error("Not connected to your Mac right now."));
+            return;
+          }
+          const timer = setTimeout(() => settleAskRequest(id), 30_000);
+          askRequests.current.set(id, {
+            resolve: (event) => event.prefs ? resolve(event.prefs) : reject(new Error("The Mac didn't say what changed.")),
+            reject: (error) => {
+              if (/unsupported request/i.test(error.message)) {
+                setPrefsOutdated(true);
+                reject(new Error("Update Agentman on your Mac to change projects from here."));
+              } else {
+                reject(error);
+              }
+            },
+            timer,
+          });
+        });
+      },
+
+      projectPicture(project) {
+        return new Promise<ProjectPicture>((resolve, reject) => {
+          const id = clientRef.current?.send({ type: "project_picture", change: { project } });
+          if (!id) {
+            reject(new Error("Not connected to your Mac right now."));
+            return;
+          }
+          const timer = setTimeout(() => settleAskRequest(id), 30_000);
+          askRequests.current.set(id, {
+            resolve: (event) => event.projectPicture ? resolve(event.projectPicture) : reject(new Error("The Mac sent no picture.")),
+            reject,
+            timer,
+          });
+        });
+      },
     }),
-    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest],
+    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
   );
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;

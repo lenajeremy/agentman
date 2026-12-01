@@ -40,7 +40,7 @@ import { useAttachments } from "../../lib/use-attachments";
 import { chooseImageSource } from "../../lib/image-source-sheet";
 import { addSpoken } from "../../lib/voice";
 import { ScreenHeader } from "../../components/home/Rows";
-import { projectFolder, projectName } from "../../lib/today";
+import { projectFolder, projectTitle } from "../../lib/today";
 import { useKeyboardShown, useTabBarSpace } from "../../components/home/tabSpace";
 import { addPastedImagesListener, pasteTakesImages } from "../../modules/image-paste";
 import { StickerOnDots, edged, heading } from "../../components/Brand";
@@ -526,7 +526,7 @@ function BriefCard({ entry }: { entry: ManagerEntry }) {
             <AgentIcon kind={session?.kind ?? ""} size={13} />
           </View>
           <Text style={styles.briefName} numberOfLines={1}>{name}</Text>
-          {session ? <Text style={styles.briefProject} numberOfLines={1}>{projectName(projectFolder(session))}</Text> : null}
+          {session ? <Text style={styles.briefProject} numberOfLines={1}>{projectTitle(store.prefs, projectFolder(session))}</Text> : null}
         </View>
         {headline ? <Text style={styles.briefHeadline} selectable>{headline}</Text> : null}
         {rest ? <Text style={styles.briefText} selectable>{rest}</Text> : null}
