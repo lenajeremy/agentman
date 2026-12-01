@@ -314,6 +314,25 @@ var clauseVerbs = map[string]bool{
 	"push": true, "remove": true, "rename": true, "restart": true, "save": true, "search": true,
 	"start": true, "stop": true, "test": true, "update": true, "upgrade": true, "verify": true,
 	"wait": true, "watch": true,
+	// What agents do on a screen and around a build.
+	"reopen": true, "close": true, "launch": true, "relaunch": true, "reload": true, "refresh": true,
+	"screenshot": true, "tap": true, "click": true, "scroll": true, "swipe": true, "type": true,
+	"press": true, "select": true, "pick": true, "drag": true, "paste": true, "dismiss": true,
+	"compare": true, "measure": true, "record": true, "capture": true, "inspect": true,
+	"review": true, "view": true, "confirm": true, "retry": true, "kill": true, "pause": true,
+	"resume": true, "enable": true, "disable": true, "toggle": true, "switch": true, "try": true,
+	"edit": true, "change": true, "replace": true, "convert": true, "resize": true, "crop": true,
+	"render": true, "publish": true, "deploy": true, "release": true, "tag": true, "sign": true,
+	"upload": true, "sync": true, "pair": true, "attach": true, "detach": true, "import": true,
+	"export": true, "bump": true, "revert": true, "restore": true, "seed": true, "debug": true,
+	"trace": true, "diff": true, "patch": true, "parse": true, "migrate": true, "prune": true,
+	"archive": true, "query": true, "poll": true, "ping": true, "count": true, "sort": true,
+	"filter": true, "mark": true, "tick": true, "answer": true, "ask": true, "approve": true,
+	"reject": true, "accept": true, "wire": true, "hook": true, "link": true, "unlink": true,
+	"tidy": true, "trim": true, "strip": true, "split": true, "join": true, "align": true,
+	"style": true, "show": true, "hide": true, "send": true, "make": true, "write": true,
+	"run": true, "rerun": true, "rebuild": true, "find": true, "get": true, "take": true,
+	"stage": true, "unstage": true, "drop": true, "skip": true, "keep": true, "wrap": true,
 }
 
 func pastTense(text string) string {
@@ -380,6 +399,7 @@ var doubled = map[string]bool{
 	"strip": true, "flag": true, "submit": true, "rerun": true, "admit": true, "omit": true,
 	"emit": true, "permit": true, "drag": true, "snap": true, "tap": true, "nap": true,
 	"jam": true, "clip": true, "flip": true, "slim": true, "stub": true, "tab": true,
+	"screenshot": true,
 }
 
 // notVerbs are first words that are not instructions: a description that
