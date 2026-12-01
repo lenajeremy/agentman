@@ -11,6 +11,7 @@ import { GlassMenu, type MenuChoice } from "../../components/home/Glass";
 import { ProjectMark } from "../../components/home/ProjectTile";
 import { CardList, Row, ScreenHeader, SectionHeading, useFleetRows, useOpenAgent } from "../../components/home/Rows";
 import { useTabBarSpace } from "../../components/home/tabSpace";
+import { TopFade } from "../../components/home/TopFade";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { hostName, useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
@@ -162,6 +163,7 @@ export default function Projects() {
           ) : null}
         </View>
       </ScrollView>
+      <TopFade top={insets.top} />
     </View>
   );
 }

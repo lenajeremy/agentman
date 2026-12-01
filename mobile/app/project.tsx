@@ -12,6 +12,7 @@ import { useChangeTotals } from "../components/home/changeTotals";
 import { GlassButton } from "../components/home/Glass";
 import { ProjectMark } from "../components/home/ProjectTile";
 import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../components/home/Rows";
+import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
@@ -144,6 +145,7 @@ export default function Project() {
           )}
         </View>
       </ScrollView>
+      <TopFade top={insets.top + BAR} />
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom - 4, 14) }]} pointerEvents="box-none">
         <MotionPressable
           onPress={() => {
@@ -162,6 +164,9 @@ export default function Project() {
     </View>
   );
 }
+
+/** The back button's bar: its padding and the button. */
+const BAR = 6 + 44 + 4;
 
 const makeStyles = (c: Palette) =>
   StyleSheet.create({

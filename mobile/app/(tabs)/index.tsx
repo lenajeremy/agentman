@@ -12,6 +12,7 @@ import {
 } from "../../components/home/Rows";
 import { useChangeTotals, type ChangeTotals } from "../../components/home/changeTotals";
 import { useTabBarSpace } from "../../components/home/tabSpace";
+import { TopFade } from "../../components/home/TopFade";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
@@ -215,6 +216,7 @@ export default function Today() {
           ) : null}
         </View>
       </ScrollView>
+      <TopFade top={insets.top} />
     </View>
   );
 }

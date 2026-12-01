@@ -8,6 +8,7 @@ import { Loader } from "../components/Loader";
 import { MotionPressable } from "../components/MotionPressable";
 import { GlassButton } from "../components/home/Glass";
 import { CardList, Row, SectionHeading } from "../components/home/Rows";
+import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { agentCount, folderLabel } from "../lib/folders";
 import { hostName, useFleet } from "../lib/fleet";
@@ -197,6 +198,7 @@ export default function Folders() {
           )}
         </View>
       </ScrollView>
+      <TopFade top={insets.top + BAR} />
 
       {!atHome && daemonOnline ? (
         <View style={[styles.foot, { paddingBottom: Math.max(insets.bottom, 16) }]}>
@@ -233,10 +235,13 @@ function counts(agents?: number, running?: number): string {
   return running ? `${agentCount(agents)} · ${running} running` : agentCount(agents);
 }
 
+/** The back button's bar: its padding and the button. */
+const BAR = 6 + 44 + 4;
+
 const makeStyles = (c: Palette) =>
   StyleSheet.create({
     page: { flex: 1, backgroundColor: c.page },
-    bar: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4, flexDirection: "row" },
+    bar: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4, flexDirection: "row" },
     head: { paddingHorizontal: 20, paddingTop: 10, gap: 4 },
     title: { ...font.sansBold, fontSize: scaled(28), letterSpacing: -0.6, color: c.text },
     subtitle: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.quiet },
