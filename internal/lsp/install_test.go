@@ -278,8 +278,7 @@ func TestNoDownloadsMeansTheMacsOwnOnly(t *testing.T) {
 	h := newHarness(t, Options{Servers: []*Server{server}, Find: func(*Server) string { return "" }, Dir: t.TempDir(), NoDownloads: true})
 	root := project(t)
 	w := h.window()
-	w.resolve(1, filepath.Join(root, "a.fake"), root)
-	f := w.until("failed", func(f frame) bool { return f.T == "status" && f.Status.State == StateFailed })
+	f := w.resolveFailing(1, filepath.Join(root, "a.fake"), root)
 	if f.Status.Detail != "Fake isn't installed" {
 		t.Errorf("detail = %q", f.Status.Detail)
 	}
