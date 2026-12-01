@@ -78,7 +78,17 @@ func TestConnectingADeviceEndToEnd(t *testing.T) {
 	client.OnDeviceSeen = devices.Seen
 	client.OnDeviceDisconnected = devices.Left
 	next := func(context.Context, string, protocol.Request) protocol.Event { return protocol.Event{} }
-	go func() { _ = client.Run(ctx, namingDevices(next, devices)) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = client.Run(ctx, namingDevices(next, devices))
+	}()
+	// The client saves devices.json as phones come and go: it stops before
+	// the test's folder is removed, or a save can land while it is.
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 	select {
 	case <-online:
 	case <-ctx.Done():

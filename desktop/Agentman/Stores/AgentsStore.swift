@@ -223,6 +223,7 @@ final class AgentsStore {
                 showAway(since: Date().addingTimeInterval(-minutes * 60))
             }
         }
+        ProjectPrefs.shared.attach(client)
         client.start()
         Task { for await status in client.statuses { statusChanged(status) } }
         Task { for await event in client.events { apply(event) } }
@@ -294,10 +295,12 @@ final class AgentsStore {
         // A pinned agent is live work again.
         sidebarChoices.archived[id] = nil
         sidebarChoices.unarchived[id] = Date()
+        ProjectPrefs.shared.tell("pin", agent: id)
     }
 
     func unpin(_ id: String) {
         sidebarChoices.pinned.removeAll { $0 == id }
+        ProjectPrefs.shared.tell("unpin", agent: id)
     }
 
     /// Done with: out of the active list, its pin with it. The conversation
@@ -306,15 +309,25 @@ final class AgentsStore {
         sidebarChoices.pinned.removeAll { $0 == id }
         sidebarChoices.unarchived[id] = nil
         sidebarChoices.archived[id] = Date()
+        ProjectPrefs.shared.tell("archive", agent: id)
     }
 
     /// Back to active work, and kept there until it next does something.
     func unarchive(_ id: String) {
         sidebarChoices.archived[id] = nil
         sidebarChoices.unarchived[id] = Date()
+        ProjectPrefs.shared.tell("unarchive", agent: id)
     }
 
     func isPinned(_ id: String) -> Bool { sidebarChoices.pinned.contains(id) }
+
+    /// The agents pinned and archived as the daemon keeps them for every
+    /// app: what was chosen on a phone shows here too.
+    func adoptChoices(_ prefs: Prefs) {
+        let dates = { (times: [String: Int64]?) in (times ?? [:]).mapValues { Date(timeIntervalSince1970: Double($0) / 1000) } }
+        let next = SidebarSections.Choices(pinned: prefs.pinned ?? [], archived: dates(prefs.archived), unarchived: dates(prefs.unarchived))
+        if next != sidebarChoices { sidebarChoices = next }
+    }
 
     // MARK: - The Board
 
@@ -1047,6 +1060,9 @@ final class AgentsStore {
             if let event = try? await client.request(DaemonRequest(.listSessions)) {
                 apply(event)
             }
+            // Projects' names and pictures, as the daemon keeps them for
+            // the phones too.
+            if let prefs = await ProjectPrefs.shared.connected(choices: sidebarChoices) { adoptChoices(prefs) }
             await manager.reload()
             seeManagerIfShown()
             refreshBadge()
@@ -1116,6 +1132,13 @@ final class AgentsStore {
             keepEndedPage(before: before)
         case "devices":
             devices = event.devices ?? []
+        case "prefs":
+            // Changed here or on a phone.
+            // Pins and archives too: chosen on a phone, they show here.
+            if let prefs = event.prefs {
+                ProjectPrefs.shared.apply(prefs)
+                adoptChoices(prefs)
+            }
         case "device_paired":
             if let device = event.device { notifier.devicePaired(DeviceLabel.name(device)) }
         case "messages":

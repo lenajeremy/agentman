@@ -53,7 +53,17 @@ func TestRemovingADeviceEndToEnd(t *testing.T) {
 	next := func(_ context.Context, _ string, req protocol.Request) protocol.Event {
 		return protocol.Event{Type: "sessions"}
 	}
-	go func() { _ = client.Run(ctx, namingDevices(next, devices)) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = client.Run(ctx, namingDevices(next, devices))
+	}()
+	// The client saves devices.json as phones come and go: it stops before
+	// the test's folder is removed, or a save can land while it is.
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 	select {
 	case <-online:
 	case <-ctx.Done():
@@ -224,7 +234,17 @@ func TestResettingPairingsEndToEnd(t *testing.T) {
 	next := func(context.Context, string, protocol.Request) protocol.Event {
 		return protocol.Event{Type: "sessions"}
 	}
-	go func() { _ = client.Run(ctx, namingDevices(next, devices)) }()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		_ = client.Run(ctx, namingDevices(next, devices))
+	}()
+	// The client saves devices.json as phones come and go: it stops before
+	// the test's folder is removed, or a save can land while it is.
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 	<-online
 	var switched []string
 	allPushGone := false

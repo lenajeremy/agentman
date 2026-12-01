@@ -1,0 +1,362 @@
+package daemon
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lenajeremy/agentman/internal/protocol"
+)
+
+// MaxPictureBytes bounds a project's picture: the apps send it shrunk to a
+// tile's size, and it crosses the relay to every phone.
+const MaxPictureBytes = 512 << 10
+
+// maxAgentChoices bounds the pins and archives kept: choices for agents
+// long gone are let go, oldest first.
+const maxAgentChoices = 400
+
+// PrefsStore keeps the user's prefs for projects and agents in the config
+// folder: prefs.json, and each project's picture in project-pictures.
+type PrefsStore struct {
+	mu       sync.Mutex
+	path     string
+	pictures string
+	prefs    protocol.Prefs
+	onChange func(protocol.Prefs)
+}
+
+// NewPrefsStore reads dir/prefs.json; a missing or unreadable one starts
+// empty, as prefs are only ever conveniences.
+func NewPrefsStore(dir string) *PrefsStore {
+	store := &PrefsStore{path: filepath.Join(dir, "prefs.json"), pictures: filepath.Join(dir, "project-pictures")}
+	if raw, err := os.ReadFile(store.path); err == nil {
+		_ = json.Unmarshal(raw, &store.prefs)
+	}
+	return store
+}
+
+// OnChange is told the prefs after every change.
+func (s *PrefsStore) OnChange(fn func(protocol.Prefs)) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// Prefs is a copy of the prefs.
+func (s *PrefsStore) Prefs() protocol.Prefs {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return clonePrefs(s.prefs)
+}
+
+// Change makes one change and keeps it.
+func (s *PrefsStore) Change(change protocol.PrefsChange, now time.Time) (protocol.Prefs, error) {
+	s.mu.Lock()
+	next := clonePrefs(s.prefs)
+	var oldPicture string
+	switch {
+	case change.SessionID != "":
+		if err := applyChoice(&next, change.SessionID, change.Choice, now); err != nil {
+			s.mu.Unlock()
+			return protocol.Prefs{}, err
+		}
+	case change.Project != "":
+		pref := next.Projects[change.Project]
+		if change.Name != nil {
+			pref.Name = cleanName(*change.Name)
+		}
+		if change.Hidden != nil {
+			pref.Hidden = *change.Hidden
+		}
+		if change.ClearPicture {
+			oldPicture, pref.Picture = pref.Picture, ""
+		}
+		if change.Picture != nil {
+			name, err := s.writePicture(*change.Picture)
+			if err != nil {
+				s.mu.Unlock()
+				return protocol.Prefs{}, err
+			}
+			oldPicture, pref.Picture = pref.Picture, name
+		}
+		setProject(&next, change.Project, pref)
+	default:
+		s.mu.Unlock()
+		return protocol.Prefs{}, errors.New("say which project or agent to change")
+	}
+	result, err := s.commitLocked(next)
+	if err == nil && oldPicture != "" {
+		_ = os.Remove(filepath.Join(s.pictures, oldPicture))
+	}
+	return result, err
+}
+
+// Seed brings the Mac app's own prefs over, once: what is here already
+// wins, and a second seed changes nothing.
+func (s *PrefsStore) Seed(seed protocol.PrefsSeed) (protocol.Prefs, error) {
+	s.mu.Lock()
+	if s.prefs.Seeded {
+		defer s.mu.Unlock()
+		return clonePrefs(s.prefs), nil
+	}
+	next := clonePrefs(s.prefs)
+	for project, pref := range seed.Prefs.Projects {
+		mine := next.Projects[project]
+		if mine.Name == "" {
+			mine.Name = cleanName(pref.Name)
+		}
+		if !mine.Hidden {
+			mine.Hidden = pref.Hidden
+		}
+		if mine.Picture == "" {
+			if picture, ok := seed.Pictures[project]; ok {
+				if name, err := s.writePicture(picture); err == nil {
+					mine.Picture = name
+				}
+			}
+		}
+		setProject(&next, project, mine)
+	}
+	for _, id := range seed.Prefs.Pinned {
+		if !contains(next.Pinned, id) {
+			next.Pinned = append(next.Pinned, id)
+		}
+	}
+	next.Archived = mergeTimes(next.Archived, seed.Prefs.Archived)
+	next.Unarchived = mergeTimes(next.Unarchived, seed.Prefs.Unarchived)
+	next.Seeded = true
+	return s.commitLocked(next)
+}
+
+// Picture is a project's picture's content.
+func (s *PrefsStore) Picture(project string) (protocol.ProjectPicture, error) {
+	s.mu.Lock()
+	name := s.prefs.Projects[project].Picture
+	s.mu.Unlock()
+	if name == "" {
+		return protocol.ProjectPicture{}, fmt.Errorf("%s has no picture", filepath.Base(project))
+	}
+	data, err := os.ReadFile(filepath.Join(s.pictures, name))
+	if err != nil {
+		return protocol.ProjectPicture{}, fmt.Errorf("its picture can't be read: %w", err)
+	}
+	return protocol.ProjectPicture{
+		Project: project, Picture: name,
+		PictureContent: protocol.PictureContent{Data: base64.StdEncoding.EncodeToString(data), Type: strings.TrimPrefix(filepath.Ext(name), ".")},
+	}, nil
+}
+
+// commitLocked keeps next, unlocks, and tells OnChange.
+func (s *PrefsStore) commitLocked(next protocol.Prefs) (protocol.Prefs, error) {
+	trimChoices(&next)
+	raw, err := json.MarshalIndent(next, "", "  ")
+	if err == nil {
+		err = writeFileAtomic(s.path, raw)
+	}
+	if err != nil {
+		s.mu.Unlock()
+		return protocol.Prefs{}, fmt.Errorf("couldn't keep the change: %w", err)
+	}
+	s.prefs = next
+	notify := s.onChange
+	result := clonePrefs(next)
+	s.mu.Unlock()
+	if notify != nil {
+		notify(clonePrefs(next))
+	}
+	return result, nil
+}
+
+// writePicture checks a picture is one, of a size a tile needs, and keeps
+// it under a new name.
+func (s *PrefsStore) writePicture(picture protocol.PictureContent) (string, error) {
+	data, err := base64.StdEncoding.DecodeString(picture.Data)
+	if err != nil {
+		return "", errors.New("the picture didn't arrive whole")
+	}
+	if len(data) > MaxPictureBytes {
+		return "", fmt.Errorf("the picture is too large (%d KB; up to %d KB)", len(data)>>10, MaxPictureBytes>>10)
+	}
+	kind := pictureType(data)
+	if kind == "" {
+		return "", errors.New("that isn't a picture Agentman can show (PNG, JPEG, GIF, WebP or HEIC)")
+	}
+	if err := os.MkdirAll(s.pictures, 0o700); err != nil {
+		return "", err
+	}
+	var id [8]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	name := hex.EncodeToString(id[:]) + "." + kind
+	if err := os.WriteFile(filepath.Join(s.pictures, name), data, 0o600); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// pictureType is a picture's type, by its first bytes, or "".
+func pictureType(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return "png"
+	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
+		return "jpeg"
+	case bytes.HasPrefix(data, []byte("GIF87a")), bytes.HasPrefix(data, []byte("GIF89a")):
+		return "gif"
+	case len(data) > 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "webp"
+	case len(data) > 12 && string(data[4:8]) == "ftyp" && strings.HasPrefix(string(data[8:12]), "hei"):
+		return "heic"
+	}
+	return ""
+}
+
+// applyChoice pins, unpins, archives or brings back an agent, as the Mac's
+// sidebar always has.
+func applyChoice(prefs *protocol.Prefs, id, choice string, now time.Time) error {
+	at := now.UnixMilli()
+	switch choice {
+	case "pin":
+		prefs.Pinned = append(remove(prefs.Pinned, id), id)
+		// A pinned agent is live work again.
+		delete(prefs.Archived, id)
+		prefs.Unarchived = setTime(prefs.Unarchived, id, at)
+	case "unpin":
+		prefs.Pinned = remove(prefs.Pinned, id)
+	case "archive":
+		prefs.Pinned = remove(prefs.Pinned, id)
+		delete(prefs.Unarchived, id)
+		prefs.Archived = setTime(prefs.Archived, id, at)
+	case "unarchive":
+		delete(prefs.Archived, id)
+		prefs.Unarchived = setTime(prefs.Unarchived, id, at)
+	default:
+		return fmt.Errorf("%q isn't something to do to an agent", choice)
+	}
+	return nil
+}
+
+// trimChoices lets the oldest choices go past maxAgentChoices.
+func trimChoices(prefs *protocol.Prefs) {
+	if len(prefs.Pinned) > maxAgentChoices {
+		prefs.Pinned = prefs.Pinned[len(prefs.Pinned)-maxAgentChoices:]
+	}
+	prefs.Archived = newest(prefs.Archived, maxAgentChoices)
+	prefs.Unarchived = newest(prefs.Unarchived, maxAgentChoices)
+}
+
+func newest(times map[string]int64, keep int) map[string]int64 {
+	if len(times) <= keep {
+		return times
+	}
+	ids := make([]string, 0, len(times))
+	for id := range times {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return times[ids[i]] > times[ids[j]] })
+	kept := make(map[string]int64, keep)
+	for _, id := range ids[:keep] {
+		kept[id] = times[id]
+	}
+	return kept
+}
+
+func setProject(prefs *protocol.Prefs, project string, pref protocol.ProjectPref) {
+	if pref == (protocol.ProjectPref{}) {
+		delete(prefs.Projects, project)
+		return
+	}
+	if prefs.Projects == nil {
+		prefs.Projects = map[string]protocol.ProjectPref{}
+	}
+	prefs.Projects[project] = pref
+}
+
+func cleanName(name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	if runes := []rune(name); len(runes) > 60 {
+		name = string(runes[:60])
+	}
+	return name
+}
+
+func clonePrefs(prefs protocol.Prefs) protocol.Prefs {
+	out := protocol.Prefs{Seeded: prefs.Seeded, Pinned: append([]string(nil), prefs.Pinned...)}
+	if prefs.Projects != nil {
+		out.Projects = make(map[string]protocol.ProjectPref, len(prefs.Projects))
+		for key, value := range prefs.Projects {
+			out.Projects[key] = value
+		}
+	}
+	out.Archived = mergeTimes(nil, prefs.Archived)
+	out.Unarchived = mergeTimes(nil, prefs.Unarchived)
+	return out
+}
+
+// mergeTimes adds extra's times to times, keeping times' own.
+func mergeTimes(times, extra map[string]int64) map[string]int64 {
+	if len(extra) == 0 {
+		return times
+	}
+	if times == nil {
+		times = make(map[string]int64, len(extra))
+	}
+	for id, at := range extra {
+		if _, ok := times[id]; !ok {
+			times[id] = at
+		}
+	}
+	return times
+}
+
+func setTime(times map[string]int64, id string, at int64) map[string]int64 {
+	if times == nil {
+		times = map[string]int64{}
+	}
+	times[id] = at
+	return times
+}
+
+func remove(list []string, id string) []string {
+	out := list[:0:0]
+	for _, item := range list {
+		if item != id {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func contains(list []string, id string) bool {
+	for _, item := range list {
+		if item == id {
+			return true
+		}
+	}
+	return false
+}
+
+// writeFileAtomic writes through a temporary file, so a crash mid-write
+// never leaves half a prefs file.
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

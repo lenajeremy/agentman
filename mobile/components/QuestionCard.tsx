@@ -501,6 +501,7 @@ export function QuestionCard({
         })}
         {question.custom ? (
           <TextInput
+            selectionColor={color.needsYou}
             style={styles.customInput}
             value={custom}
             editable={!interactionDisabled}
@@ -588,6 +589,7 @@ function NoteField({
   return (
     <View style={styles.note}>
       <TextInput
+        selectionColor={color.needsYou}
         style={styles.noteInput}
         value={value}
         onChangeText={onChange}

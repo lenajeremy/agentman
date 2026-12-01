@@ -161,3 +161,50 @@ func TestAFolderListSaysWhereTheFolderIs(t *testing.T) {
 		t.Fatalf("path = %q, want %q", event.Path, want)
 	}
 }
+
+// A project is named by its real path, but its agents by the path each was
+// started in. Its past is found under both: a project reached through a
+// link (or macOS's /var, which is /private/var) had an empty Earlier.
+func TestAProjectsPastIsFoundUnderTheNameItsAgentsUse(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "real")
+	project := filepath.Join(real, "code", "app")
+	for _, dir := range []string{project, filepath.Join(real, "wt")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for cwd, want := range map[string]string{
+		filepath.Join(link, "code", "app"):        filepath.Join(link, "code", "app"),
+		filepath.Join(link, "code", "app", "lib"): filepath.Join(link, "code", "app"),
+		filepath.Join(link, "wt"):                 filepath.Join(link, "code", "app"),
+		project:                                   project,
+		"/nowhere/at/all":                         "",
+	} {
+		if got := spelledAs(project, cwd); got != want {
+			t.Errorf("spelledAs(%s) = %q, want %q", cwd, got, want)
+		}
+	}
+
+	d := New(source.NewRegistry(), nil)
+	d.sessions = map[string]protocol.Session{
+		"a": {ID: "a", Cwd: filepath.Join(link, "wt"), Project: project, State: protocol.StateBusy},
+		"b": {ID: "b", Cwd: filepath.Join(link, "code", "app"), Project: project, State: protocol.StateIdle},
+		"c": {ID: "c", Cwd: "/elsewhere", Project: "/elsewhere", State: protocol.StateIdle},
+	}
+	got := d.otherSpellings(project)
+	if len(got) != 1 || got[0] != filepath.Join(link, "code", "app") {
+		t.Fatalf("otherSpellings = %v", got)
+	}
+	if others := d.otherSpellings(filepath.Join(base, "unknown")); len(others) != 0 {
+		t.Fatalf("a folder no agent is in was looked up: %v", others)
+	}
+}

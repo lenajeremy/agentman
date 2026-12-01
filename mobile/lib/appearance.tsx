@@ -75,7 +75,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (Platform.OS === "web") return;
     try {
-      Appearance.setColorScheme(nativeScheme(preference));
+      // A simulator started in one appearance for pictures tells the OS
+      // too, so the status bar and the system's glass match the page.
+      Appearance.setColorScheme(simulatorAppearance() ?? nativeScheme(preference));
     } catch {
       // Older runtimes without an override simply keep the phone's scheme.
     }

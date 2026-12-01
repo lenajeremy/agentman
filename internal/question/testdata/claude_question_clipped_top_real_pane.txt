@@ -1,0 +1,24 @@
+│ everything itself. Much of the skills' teaching points at screenshots of real
+│ sites: the 17 style sample sheets (from Mobbin), about 470 scroll frames, and
+│ the product-illustration screens (Stripe, Linear, Raycast…). Shipping those to
+│ every Glassine user means handing out other companies' screenshots, and
+│ Mobbin's terms forbid redistributing theirs. What should go in?
+
+❯ 1. Text only (Recommended)
+     Ship our written studies, measurements and rules, plus the illustration
+     examples we built ourselves. When the agent wants to see a reference, it
+     opens the live site itself (it can import the page onto a scratch board).
+     No third-party pictures go out, and the app stays small.
+  2. Ship the screenshots
+     Bundle the sample sheets, frames and screens the skills cite (roughly
+     100–200 MB more in the app), so agents can see exactly what each rule
+     points at. You'd be taking on the licensing risk with Mobbin and the sites.
+  3. Download on demand
+     Keep the pictures on our own server and fetch them only when an agent asks.
+     It's smaller than bundling them, but it's still redistribution, and it
+     needs hosting.
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+ ↑ 3 more lines
+Enter to select · ↑/↓ to navigate · Esc to cancel

@@ -128,7 +128,7 @@ export default function Scan() {
             )}
             <Text style={styles.title}>Allow the camera</Text>
             <Text style={styles.body}>
-              Agentman uses it to read the one-time code from your terminal. Frames are
+              Agentman uses it to read the code your Mac shows. Frames are
               never recorded or saved.
             </Text>
             <MotionPressable
@@ -139,7 +139,7 @@ export default function Scan() {
               <Text style={styles.buttonText}>Allow camera</Text>
             </MotionPressable>
             <MotionPressable
-              onPress={() => router.back()}
+              onPress={() => router.replace("/pair-code")}
               style={styles.secondaryButton}
               accessibilityRole="button"
             >
@@ -202,7 +202,7 @@ export default function Scan() {
         </View>
 
         <MotionPressable
-          onPress={() => router.back()}
+          onPress={() => router.replace("/pair-code")}
           style={styles.dismiss}
           accessibilityRole="button"
         >

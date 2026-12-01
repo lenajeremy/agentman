@@ -1,4 +1,5 @@
 import Feather from "@expo/vector-icons/Feather";
+import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -10,8 +11,8 @@ import { font, Palette, radius, size, space, scaled } from "../lib/theme";
 import { runCounts, runFinished, toolRunKey } from "../lib/toolgroups";
 import { MotionPressable } from "./MotionPressable";
 import { Loader } from "./Loader";
+import { toolIcon } from "../lib/tool-icon";
 import { SeenImage } from "./SeenImage";
-import { ToolRow } from "./ToolRow";
 
 /** Titles already written, so scrolling back does not ask again. */
 const titles = new Map<string, string>();
@@ -38,7 +39,7 @@ export function ToolGroup({
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const store = useStore();
-  const [open, setOpen] = useState(false);
+  const router = useRouter();
   const key = toolRunKey(calls);
   const finished = runFinished(calls);
   const [title, setTitle] = useState(titles.get(key) ?? "");
@@ -76,33 +77,31 @@ export function ToolGroup({
     ? `${running.tool?.title || "Working"}…`
     : title || runCounts(calls);
 
+  // The steps open in a sheet over the conversation rather than unfolding
+  // in it, which moved everything under them.
   const group = (
-    <View style={[styles.group, open && styles.groupOpen]}>
+    <View style={styles.group}>
       <MotionPressable
-        onPress={() => setOpen((value) => !value)}
+        onPress={() =>
+          router.push({
+            pathname: "/steps",
+            params: { session: calls[0].sessionId, ids: calls.map((call) => call.id).join(","), title: line },
+          })
+        }
         style={styles.header}
-        pressedScale={0.995}
+        pressedScale={0.97}
         accessibilityRole="button"
-        accessibilityLabel={`${line}. ${calls.length} steps`}
-        accessibilityState={{ expanded: open }}
+        accessibilityLabel={`${line}. ${calls.length} steps. Open`}
       >
         <View style={[styles.tile, running && styles.tileRunning]}>
-          {running ? <Loader size={11} /> : <Feather name="layers" size={12} color={color.muted} />}
+          {running ? <Loader size={11} /> : <Feather name={toolIcon(calls[0].tool?.name ?? "")} size={13} color={color.quiet} />}
         </View>
-        {/* One line while it is a pill; all of it once opened. */}
-        <Text style={styles.line} numberOfLines={open ? undefined : 1}>
+        <Text style={styles.line} numberOfLines={1}>
           {line}
           {failures > 0 ? <Text style={styles.failed}>{` · ${failures} failed`}</Text> : null}
         </Text>
-        <Feather name={open ? "chevron-down" : "chevron-right"} size={14} color={color.faint} style={styles.chevron} />
+        <Feather name="chevron-right" size={14} color={color.faint} style={styles.chevron} />
       </MotionPressable>
-      {open ? (
-        <View style={styles.steps}>
-          {calls.map((call) => (
-            <ToolRow key={call.id} message={call} cwd={cwd} />
-          ))}
-        </View>
-      ) : null}
     </View>
   );
   if (!pictures) return group;
@@ -124,19 +123,21 @@ export function ToolGroup({
 
 const makeStyles = (c: Palette) =>
   StyleSheet.create({
-    // The same soft grey pill as a single step: it holds its words, and
-    // widens to the column when opened to show the steps.
+    // An outlined pill, as the board draws it, the same as a single step's
+    // (ToolRow's): what the run did, and a chevron that opens its steps in a
+    // sheet.
     group: {
       alignSelf: "flex-start",
       maxWidth: "100%",
-      marginVertical: -4,
-      paddingLeft: 4,
-      paddingRight: 10,
-      paddingVertical: 1,
-      borderRadius: 16,
-      backgroundColor: c.toolCard,
+      marginVertical: -2,
+      paddingLeft: 6,
+      paddingRight: 12,
+      paddingVertical: 2,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.outline,
+      backgroundColor: c.card,
     },
-    groupOpen: { alignSelf: "stretch", paddingBottom: space.sm },
     // As a single picture sits under its step: a little in from the pill's
     // edge, and the row scrolls sideways when the pictures run past it.
     withPictures: { gap: space.sm },
@@ -163,15 +164,4 @@ const makeStyles = (c: Palette) =>
     tileRunning: { backgroundColor: c.workingWash },
     line: { flexShrink: 1, ...font.sans, fontSize: size.caption, color: c.textSecondary, lineHeight: scaled(20) },
     failed: { color: c.errorText },
-    // Opened, the steps hang from a thin rule under the run's icon, as a
-    // list of what it was made of.
-    steps: {
-      marginLeft: space.xs + 10,
-      paddingLeft: space.sm,
-      paddingTop: 2,
-      paddingBottom: 2,
-      gap: 2,
-      borderLeftWidth: 1,
-      borderLeftColor: c.line,
-    },
   });

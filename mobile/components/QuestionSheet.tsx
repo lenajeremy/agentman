@@ -12,7 +12,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useStyles } from "../lib/appearance";
+import { useStyles, useTheme } from "../lib/appearance";
 import { type Palette, radius, space } from "../lib/theme";
 
 /**
@@ -33,8 +33,13 @@ export function QuestionSheet({
   resetKey,
   scrollRef,
   onDockHeight,
+  card = false,
   children,
 }: {
+  /** A floating card, as the board docks a single question: inset from
+   *  the edges, rounded all round and outlined, with no grabber; it stays
+   *  docked, its question scrolling inside when it runs long. */
+  card?: boolean;
   /** The tallest the sheet is when docked. */
   dockedHeight: number;
   bottomPadding: number;
@@ -46,6 +51,7 @@ export function QuestionSheet({
   children: ReactNode;
 }) {
   const styles = useStyles(makeStyles);
+  const { scheme, color } = useTheme();
   const insets = useSafeAreaInsets();
   const { height: viewport } = useWindowDimensions();
   const keyboard = useAnimatedKeyboard();
@@ -53,8 +59,12 @@ export function QuestionSheet({
   const [contentHeight, setContentHeight] = useState<number | null>(null);
 
   // Docked, the sheet is as tall as the question, up to dockedHeight.
+  const top = card ? CARD_TOP : GRABBER_AREA;
+  // Floating, it sits a little off the screen's foot, and the conversation
+  // keeps the gap under it too.
+  const lift = card ? Math.max(insets.bottom - 6, 12) : 0;
   const dock =
-    contentHeight === null ? null : Math.min(contentHeight + GRABBER_AREA + bottomPadding, dockedHeight);
+    contentHeight === null ? null : Math.min(contentHeight + top + bottomPadding, dockedHeight);
   const height = useSharedValue(0);
   const start = useSharedValue(0);
   const docked = useSharedValue(dockedHeight);
@@ -63,8 +73,8 @@ export function QuestionSheet({
   const full = useSharedValue(viewport - insets.top);
 
   useEffect(() => {
-    if (dock !== null) onDockHeight?.(dock);
-  }, [dock, onDockHeight]);
+    if (dock !== null) onDockHeight?.(dock + lift);
+  }, [dock, lift, onDockHeight]);
 
   useEffect(() => {
     full.value = viewport - insets.top;
@@ -133,20 +143,26 @@ export function QuestionSheet({
     // It sits on the keyboard when one is up, and never reaches past the
     // status bar however far it is pulled.
     const room = full.value - keyboard.height.value;
+    const bottom = card ? (keyboard.height.value > 0 ? keyboard.height.value + 8 : lift) : keyboard.height.value;
     return measured.value
-      ? { bottom: keyboard.height.value, height: Math.min(height.value, room + space.md) }
-      : { bottom: keyboard.height.value };
+      ? { bottom, height: Math.min(height.value, room + space.md) }
+      : { bottom };
   });
 
   return (
     <Animated.View
       style={[
         styles.sheet,
+        // Raised off the page either way: lighter than black, white on grey.
+        card && [styles.card, { backgroundColor: scheme === "dark" ? color.sheet : color.card }],
         { paddingBottom: bottomPadding },
         contentHeight === null ? { maxHeight: dockedHeight } : null,
         sheetStyle,
       ]}
     >
+      {card ? (
+        <View style={{ height: CARD_TOP }} />
+      ) : (
       <GestureDetector gesture={Gesture.Race(pan, tap)}>
         <View
           style={styles.grabberArea}
@@ -160,10 +176,11 @@ export function QuestionSheet({
           <View style={styles.grabber} />
         </View>
       </GestureDetector>
+      )}
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, card && styles.cardContent]}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
@@ -179,6 +196,9 @@ export function QuestionSheet({
 
 /** The grabber's strip: a full-width target, tall enough for a thumb. */
 const GRABBER_AREA = 28;
+
+/** Room above a card's words, where a sheet has its grabber. */
+const CARD_TOP = 12;
 
 /** The content's own top and bottom padding (styles.content). */
 const CONTENT_PADDING = space.xs * 2;
@@ -260,7 +280,27 @@ const makeClassicStyles = (c: Palette) =>
 // Today's styles for the Classic theme, the website's look's above them
 // (see lib/theme: a palette's look). Keys only the new look has keep its
 // values, for what only the new look shows.
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
+type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles> & ReturnType<typeof makeCardStyles>;
 const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;
+  ({
+    ...(c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }),
+    ...makeCardStyles(c),
+  }) as Styles;
+
+/** The floating card, as the board draws it: outlined, not shadowed. */
+const makeCardStyles = (c: Palette) =>
+  StyleSheet.create({
+    card: {
+      left: 12,
+      right: 12,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderBottomWidth: 1,
+      borderColor: c.cardEdge,
+      shadowOpacity: 0,
+      elevation: 0,
+      overflow: "hidden",
+    },
+    cardContent: { paddingHorizontal: 14 },
+  });
 

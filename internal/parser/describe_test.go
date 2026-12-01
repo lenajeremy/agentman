@@ -7,7 +7,12 @@ func TestDescribeToolSaysWhatAStepDid(t *testing.T) {
 		// The agent's own words, turned into what happened.
 		{"Bash", "git commit -qam x", "Commit the rename lookup fix", "Committed the rename lookup fix"},
 		{"Bash", "lsof -nP -iTCP:8099", "Check the relay is listening on 8099", "Checked the relay is listening on 8099"},
-		{"Bash", "go build ./...", "Rebuild the daemon and start the sandbox", "Rebuilt the daemon and start the sandbox"},
+		{"Bash", "go build ./...", "Rebuild the daemon and start the sandbox", "Rebuilt the daemon and started the sandbox"},
+		{"Bash", "pkill x", "Restart the test daemon and reopen the project", "Restarted the test daemon and reopened the project"},
+		{"Bash", "axe tap", "Open Review from the task and tap Commit", "Opened Review from the task and tapped Commit"},
+		{"Bash", "axe screenshot", "Stop the test daemon and screenshot Today offline", "Stopped the test daemon and screenshotted Today offline"},
+		{"Bash", "axe screenshot", "Screenshot the board", "Screenshotted the board"},
+		{"Bash", "ls", "Compare Today and Projects", "Compared Today and Projects"},
 		{"Bash", "rm -rf build", "Remove the old build", "Removed the old build"},
 		{"Bash", "x", "Copy the app aside", "Copied the app aside"},
 		{"Bash", "x", "Stop the sandbox", "Stopped the sandbox"},
@@ -49,5 +54,20 @@ func TestABackgroundTaskNoteIsANotice(t *testing.T) {
 	msgs := p.Parse(line, 0)
 	if len(msgs) != 1 || msgs[0].Role != "system" || msgs[0].Text != `Background command "Rebuild the app" completed (exit code 0)` {
 		t.Fatalf("got %+v", msgs)
+	}
+}
+
+func TestEveryClauseOfAnInstructionIsPut(t *testing.T) {
+	for own, want := range map[string]string{
+		"Install pdf-lib and run the tests":      "Installed pdf-lib and ran the tests",
+		"Build the app, then push it":            "Built the app, then pushed it",
+		"Read a.go and b.go":                     "Read a.go and b.go",
+		"Check the logs and fix the failing one": "Checked the logs and fixed the failing one",
+		"Run the tests":                          "Ran the tests",
+		"Compare old and new":                    "Compared old and new",
+	} {
+		if got := DescribeTool("Bash", "x", own); got != want {
+			t.Errorf("DescribeTool(%q) = %q, want %q", own, got, want)
+		}
 	}
 }

@@ -25,13 +25,6 @@ import { font, Palette, radius, size, space, scaled } from "../lib/theme";
 type Styles = ReturnType<typeof makeStyles>;
 
 /**
- * Longest span rendered as a rounded chip. An inline View is a single
- * unbreakable box, so beyond roughly this it would push past the column
- * instead of wrapping; those fall back to a flat highlight that still wraps.
- */
-const MAX_CODE_CHIP = 40;
-
-/**
  * Lines of a code block shown before it asks to be opened.
  *
  * A reply that explains a change often carries the whole file after it, and a
@@ -573,23 +566,12 @@ function renderInline(content: Inline[], styles: Styles, setting = PLAIN): React
           </Text>
         );
       case "code":
-        // A View, not a styled Text: a nested Text is an attributed-string
-        // span, and both platforms draw its background as a plain rectangle —
-        // the radius and padding set on it are silently dropped. A View
-        // nested in Text is laid out as an inline block, which does honour
-        // them. It cannot wrap internally though, so a long span stays flat
-        // text rather than becoming a chip that overflows the column. Inside
-        // a link it stays text too, so a tap on it reaches the link.
-        return !setting.inLink && node.text.length <= MAX_CODE_CHIP ? (
-          <View key={key} style={styles.inlineCodeChip}>
-            <Text style={styles.inlineCode}>{node.text}</Text>
-          </View>
-        ) : (
-          <Text
-            key={key}
-            // Its own colour would otherwise hide that it is part of a link.
-            style={[styles.inlineCode, styles.inlineCodeFlat, setting.inLink && styles.link]}
-          >
+        // Set in code type in the line's own colour, with no ground behind
+        // it, as the board has it: it reads as code without a chip sitting
+        // off the baseline, and it wraps as the words around it do. In a
+        // link it takes the link's colour, so it still reads as part of it.
+        return (
+          <Text key={key} style={[styles.inlineCode, setting.inLink && styles.link]}>
             {node.text}
           </Text>
         );
@@ -677,32 +659,11 @@ function makeStyles(c: Palette) {
     },
     bold: { ...font.sansBold },
     link: { color: c.workingText, textDecorationLine: "underline" },
-    // A chip rather than a raw highlight: without the inset the background sits
-    // flush against the glyphs and reads as a sharp block mid-sentence.
-    //
-    // Only horizontal inset and a radius. Vertical padding on a nested Text is
-    // measured into the line box, so it pushes wrapped lines apart unevenly
-    // rather than growing the chip. Android ignores a radius on an inline span
-    // altogether — there it degrades to the flat highlight this replaces.
-    // The chip carries the ground and the shape; the text inside carries none,
-    // or the background would be drawn twice with only the outer one rounded.
-    inlineCodeChip: {
-      backgroundColor: c.fill,
-      borderRadius: 6,
-      paddingHorizontal: 6,
-      paddingVertical: 1,
-      // Nudges the box down so its text sits on the surrounding baseline
-      // rather than riding above it.
-      transform: [{ translateY: 3 }],
-    },
     inlineCode: {
       ...font.mono,
       fontSize: size.caption,
-      color: c.textSecondary,
-      lineHeight: scaled(18),
+      color: c.text,
     },
-    // The fallback keeps the old flat highlight, which wraps.
-    inlineCodeFlat: { backgroundColor: c.fill },
     italic: { ...font.sansItalic },
     boldItalic: { ...font.sansBoldItalic },
     strike: { textDecorationLine: "line-through" },

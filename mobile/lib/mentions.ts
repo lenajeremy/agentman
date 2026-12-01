@@ -40,6 +40,22 @@ export function withMention(text: string, at: MentionAt, path: string): { text: 
   return { text: text.slice(0, at.start) + inserted + rest, caret: at.start + inserted.length };
 }
 
+/** The box's words, with each `@mention` (an `@` at the start or after a
+ *  space, and what follows to the next space) apart, to draw as a chip. */
+export function mentionSpans(text: string): { text: string; mention: boolean }[] {
+  const spans: { text: string; mention: boolean }[] = [];
+  const pattern = /(^|\s)(@[^\s@]*)/g;
+  let last = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const start = match.index + match[1].length;
+    if (start > last) spans.push({ text: text.slice(last, start), mention: false });
+    spans.push({ text: match[2], mention: true });
+    last = start + match[2].length;
+  }
+  if (last < text.length) spans.push({ text: text.slice(last), mention: false });
+  return spans;
+}
+
 /** The session's files matching what follows the `@`; with nothing typed,
  *  the files changed since the last commit. */
 export async function findFiles(ask: Ask, sessionId: string, query: string): Promise<string[]> {

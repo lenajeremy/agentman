@@ -18,6 +18,17 @@ export function rangeTitle(days: number): string {
   }
 }
 
+/** A range as the menu that picks it says it: "Last 7 days". */
+export function rangeName(days: number): string {
+  switch (days) {
+    case 0: return "All time";
+    case 1: return "Last 24 hours";
+    case 180: return "Last 6 months";
+    case 365: return "Last year";
+    default: return `Last ${days} days`;
+  }
+}
+
 export type Metric = "cost" | "tokens";
 export type Unit = "hour" | "day" | "week" | "month";
 
@@ -40,16 +51,16 @@ export function unitNoun(unit: Unit): string {
 export function axisLabel(unit: Unit, date: Date, spanMs: number, locale?: string): string {
   if (unit === "hour") return date.toLocaleTimeString(locale, { hour: "numeric" });
   if (unit === "month" || spanMs > 300 * 86_400_000) {
-    return date.toLocaleDateString(locale, { month: "short", year: "numeric" }).toUpperCase();
+    return date.toLocaleDateString(locale, { month: "short", year: "numeric" });
   }
-  return date.toLocaleDateString(locale, { month: "short", day: "numeric" }).toUpperCase();
+  return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
 }
 
 /** A bucket the finger is on. */
 export function momentLabel(unit: Unit, date: Date, locale?: string): string {
   switch (unit) {
     case "hour": return date.toLocaleString(locale, { weekday: "short", hour: "numeric" });
-    case "day": return date.toLocaleDateString(locale, { weekday: "short", month: "short", day: "numeric" });
+    case "day": return date.toLocaleDateString(locale, { weekday: "long", month: "long", day: "numeric" });
     case "week": return `Week of ${date.toLocaleDateString(locale, { month: "short", day: "numeric" })}`;
     case "month": return date.toLocaleDateString(locale, { month: "long", year: "numeric" });
   }
@@ -135,9 +146,10 @@ export function fraction(part: number, whole: number): number {
 
 /** An agent's colour in the chart and beside its name, as on the Mac. */
 export function agentColor(kind: string, dark: boolean): string {
+  // Claude's orange and Codex's blue, as the board draws them side by side.
   const colors: Record<string, [string, string]> = {
-    claude: ["#D97757", "#E8896A"],
-    codex: ["#1A1A1A", "#E4E4E4"],
+    claude: ["#D97757", "#E07A5F"],
+    codex: ["#3268F5", "#5B86FF"],
     opencode: ["#3E8EBF", "#6BB3E0"],
     antigravity: ["#7C5CE6", "#A48BF5"],
     kiro: ["#9A4FE0", "#BE8BF2"],
@@ -151,9 +163,16 @@ export function agentColor(kind: string, dark: boolean): string {
 
 /** The kinds of tokens, output the strongest, as on the Mac. */
 export function kindColors(dark: boolean): { input: string; cacheRead: string; cacheWrite: string; output: string } {
+  // The cache in orange, reading it the stronger; the rest in blue.
   return dark
-    ? { input: "#8E8A8D", cacheRead: "#4F4C4E", cacheWrite: "#B4B0B3", output: "#ECE8EB" }
-    : { input: "#7D787C", cacheRead: "#B9B5B8", cacheWrite: "#585256", output: "#1E1A1D" };
+    ? { cacheRead: "#E07A5F", cacheWrite: "#F0B596", output: "#5B86FF", input: "#A9BEFF" }
+    : { cacheRead: "#D97757", cacheWrite: "#EDAE8C", output: "#3268F5", input: "#93AEFA" };
+}
+
+/** A day's mark on a week's chart: its weekday, and today's "Today". */
+export function dayMark(date: Date, now: Date = new Date(), locale?: string): string {
+  const same = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  return same ? "Today" : date.toLocaleDateString(locale, { weekday: "short" });
 }
 
 /** One agent's value in a bucket. */

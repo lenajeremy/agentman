@@ -47,6 +47,43 @@ async function prepare(uri: string, size: Size): Promise<PickedImage> {
   };
 }
 
+/** A project's picture as it is sent: a tile's size. */
+const PROJECT_PICTURE_SIZE = 256;
+/** The most of it, as base64, a phone sends: sealed for the relay it grows
+ *  by a third, and the relay takes no more than 128 KB from a phone. */
+const PROJECT_PICTURE_BUDGET = 60_000;
+
+/**
+ * A picture for a project, from the Mac's files, as it is sent back: a
+ * tile's size at most, and small enough for the relay. The Mac sends it a
+ * tile's size already, so one small enough goes back as it came.
+ */
+export async function fitProjectPicture(picture: { data: string; type: string }): Promise<{ data: string; type: string; uri: string }> {
+  const uri = `data:image/${picture.type};base64,${picture.data}`;
+  if (picture.data.length <= PROJECT_PICTURE_BUDGET) return { ...picture, uri };
+  const context = ImageManipulator.ImageManipulator.manipulate(uri);
+  const first = await context.renderAsync();
+  if (Math.max(first.width, first.height) > PROJECT_PICTURE_SIZE) {
+    context.resize(first.width >= first.height ? { width: PROJECT_PICTURE_SIZE } : { height: PROJECT_PICTURE_SIZE });
+  }
+  const rendered = await context.renderAsync();
+  // PNG keeps a logo's see-through corners; a photo too big for it goes as
+  // JPEG, less finely if it must.
+  const tries = [
+    { type: "png", format: ImageManipulator.SaveFormat.PNG, compress: 1 },
+    { type: "jpeg", format: ImageManipulator.SaveFormat.JPEG, compress: 0.85 },
+    { type: "jpeg", format: ImageManipulator.SaveFormat.JPEG, compress: 0.6 },
+  ] as const;
+  for (const each of tries) {
+    const saved = await rendered.saveAsync({ format: each.format, compress: each.compress, base64: true });
+    if (!saved.base64) throw new Error("That picture couldn't be read.");
+    if (saved.base64.length <= PROJECT_PICTURE_BUDGET) {
+      return { data: saved.base64, type: each.type, uri: `data:image/${each.type};base64,${saved.base64}` };
+    }
+  }
+  throw new Error("That picture has too much detail to use. Try a simpler one.");
+}
+
 /**
  * Open the photo library.
  *

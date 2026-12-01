@@ -102,6 +102,36 @@ const light = {
   stickerSpot: "transparent",
   /** Your own messages' bubble: the site's cream. */
   bubble: "#FFF3E3",
+
+  /* The 2026-12 redesign's screens (Today, Projects, a project), in the
+     app's neutral greys with outlined cards: the page, cards on it and their edges and
+     dividers, the tile behind an agent's mark, the well a command sits in,
+     the light pill a primary button is, an outlined button's edge, the two
+     greys under a title, and the glass the tab bar and round buttons float
+     in where Liquid Glass isn't. */
+  page: "#FAFAFA",
+  /** A sheet over the page, with cards on it. */
+  sheet: "#F4F4F4",
+  card: "#FFFFFF",
+  cardEdge: "#E5E5E5",
+  divider: "#EFEFEF",
+  tile: "#F2F2F2",
+  well: "#F7F7F7",
+  wellEdge: "#E8E8E8",
+  wellText: "#262626",
+  wellPrompt: "#A3A3A3",
+  primary: "#101010",
+  onPrimary: "#FFFFFF",
+  outline: "#D9D9D9",
+  subtle: "#4A4A4A",
+  quiet: "#808080",
+  hint: "#ADADAD",
+  glass: "rgba(255, 255, 255, 0.72)",
+  glassEdge: "rgba(0, 0, 0, 0.08)",
+  glassSelected: "rgba(0, 0, 0, 0.07)",
+  /** A change's added and removed counts. */
+  added: "#12A66A",
+  removed: "#E5484D",
 };
 
 export type Palette = { [K in keyof typeof light]: string };
@@ -156,6 +186,27 @@ const dark: Palette = {
   inverseShadow: "rgba(255, 255, 255, 0.22)",
   stickerSpot: "#F3E6D8",
   bubble: "#2A1F18",
+  page: "#000000",
+  sheet: "#141414",
+  card: "#0D0D0D",
+  cardEdge: "#242424",
+  divider: "#1C1C1C",
+  tile: "#1F1F1F",
+  well: "#050505",
+  wellEdge: "#242424",
+  wellText: "#E6E6E6",
+  wellPrompt: "#6B6B6B",
+  primary: "#F2F2F2",
+  onPrimary: "#000000",
+  outline: "#333333",
+  subtle: "#C8C8C8",
+  quiet: "#8C8C8C",
+  hint: "#6B6B6B",
+  glass: "rgba(28, 28, 28, 0.62)",
+  glassEdge: "rgba(255, 255, 255, 0.10)",
+  glassSelected: "rgba(255, 255, 255, 0.10)",
+  added: "#2BC784",
+  removed: "#FF6B6B",
   look: "site",
 };
 

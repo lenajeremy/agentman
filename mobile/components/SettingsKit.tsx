@@ -175,6 +175,7 @@ export function Field(props: TextInputProps & { mono?: boolean }) {
   const { mono, style, ...rest } = props;
   return (
     <TextInput
+      selectionColor={color.needsYou}
       placeholderTextColor={color.faint}
       {...rest}
       style={[styles.field, props.multiline && styles.fieldMultiline, mono && styles.fieldMono, style]}

@@ -64,6 +64,11 @@ enum RequestType: String, Codable, Sendable {
     case devices
     case removeDevice = "remove_device"
     case resetPairings = "reset_pairings"
+    /// The prefs for projects and agents the daemon keeps for every app.
+    case prefs
+    case changePrefs = "change_prefs"
+    case projectPicture = "project_picture"
+    case seedPrefs = "seed_prefs"
     case search
     case startSession = "start_session"
     case listFolders = "list_folders"
@@ -189,6 +194,10 @@ struct DaemonRequest: Codable, Sendable {
     var voiceSignIn: VoiceSignIn?
     /// The device to remove, on "remove_device".
     var deviceId: String?
+    /// The change on "change_prefs", and the project on "project_picture".
+    var change: PrefsChange?
+    /// The Mac's own prefs, brought over once, on "seed_prefs".
+    var seed: PrefsSeed?
 
     init(_ type: RequestType, sessionId: String? = nil) {
         self.type = type
@@ -240,6 +249,9 @@ struct DaemonEvent: Codable, Sendable {
     var limits: Limits?
     var pairCode: PairCode?
     var devices: [Device]?
+    /// The prefs, on "prefs", whenever they change.
+    var prefs: Prefs?
+    var projectPicture: ProjectPicture?
     /// The device that has just paired, on "device_paired".
     var device: Device?
     var search: MessageSearchResults?
@@ -465,6 +477,53 @@ struct Key: Codable, Sendable, Hashable, Identifiable {
 /// What the agents on the Mac spent over a stretch of time, from their own
 /// records: tokens by kind, and what the API would have charged for them.
 /// A code a new phone or tablet connects with, good until `expires`.
+/// What the user set for projects and agents, kept by the daemon for the
+/// Mac and every phone alike.
+struct Prefs: Codable, Sendable, Equatable {
+    var projects: [String: ProjectPref]?
+    var pinned: [String]?
+    /// Milliseconds, by session id.
+    var archived: [String: Int64]?
+    var unarchived: [String: Int64]?
+    var seeded: Bool?
+}
+
+struct ProjectPref: Codable, Sendable, Equatable {
+    var name: String?
+    /// Names the picture; a new one each time it is replaced.
+    var picture: String?
+    var hidden: Bool?
+}
+
+struct PrefsChange: Codable, Sendable, Equatable {
+    var project: String?
+    var name: String?
+    var hidden: Bool?
+    var picture: PictureContent?
+    var clearPicture: Bool?
+    var sessionId: String?
+    /// "pin", "unpin", "archive" or "unarchive".
+    var choice: String?
+}
+
+/// A picture's bytes, base64, and its type ("png", "jpeg"…).
+struct PictureContent: Codable, Sendable, Equatable {
+    var data: String
+    var type: String
+}
+
+struct ProjectPicture: Codable, Sendable, Equatable {
+    var project: String
+    var picture: String
+    var data: String
+    var type: String
+}
+
+struct PrefsSeed: Codable, Sendable, Equatable {
+    var prefs: Prefs
+    var pictures: [String: PictureContent]?
+}
+
 struct PairCode: Codable, Sendable, Equatable {
     /// The ten digits to type on the device.
     var code: String

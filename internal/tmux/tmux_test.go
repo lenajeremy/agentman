@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/creack/pty"
 	"github.com/lenajeremy/agentman/internal/question"
 )
 
@@ -573,5 +576,153 @@ func TestProcessTreeKeepsCommandsWithSpaces(t *testing.T) {
 	}
 	if !processes.OwnsPID(59547, 59753) {
 		t.Error("ancestry broke once rows carried commands")
+	}
+}
+
+// A window nobody is showing is the only screen Agentman reads, so it is
+// kept big enough for an agent's question: a session starts that big, and a
+// window a terminal left small grows back once the terminal has gone. On
+// 2026-12-01 a Claude question in a never-opened 80×24 pane lost its top
+// lines and never reached the phone.
+func TestUnwatchedWindowsAreKeptRoomy(t *testing.T) {
+	requireTmux(t)
+	ctx := context.Background()
+
+	fresh := launchIdle(t, "room")
+	if width, height, _, err := Size(ctx, fresh); err != nil || width != RoomColumns || height != RoomRows {
+		t.Fatalf("a new session is %dx%d (%v), want %dx%d", width, height, err, RoomColumns, RoomRows)
+	}
+
+	// As terminals leave windows: sized by window-size again, at their size.
+	small := launchIdle(t, "room")
+	if err := Unresize(ctx, small, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	wide := launchIdle(t, "room")
+	if err := Unresize(ctx, wide, 200, 30); err != nil {
+		t.Fatal(err)
+	}
+	// As a command's panel holds one taller for a moment.
+	held := launchIdle(t, "room")
+	if err := Resize(ctx, held, 110, 72); err != nil {
+		t.Fatal(err)
+	}
+
+	sessions, err := List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range sessions {
+		if session.Name == held && (!session.SizeHeld || session.Width != 110 || session.Height != 72 || session.Clients != 0) {
+			t.Errorf("the listing has the held window as %+v", session)
+		}
+		if session.Name == small && (session.SizeHeld || session.Width != 80 || session.Height != 24) {
+			t.Errorf("the listing has the small window as %+v", session)
+		}
+	}
+
+	MakeRoom(ctx)
+
+	for _, want := range []struct {
+		name          string
+		width, height int
+	}{
+		{fresh, RoomColumns, RoomRows},
+		{small, RoomColumns, RoomRows},
+		{wide, 200, RoomRows}, // only ever grown, never cut narrower
+		{held, 110, 72},
+	} {
+		width, height, _, err := Size(ctx, want.name)
+		if err != nil || width != want.width || height != want.height {
+			t.Errorf("%s is %dx%d (%v), want %dx%d", want.name, width, height, err, want.width, want.height)
+		}
+	}
+
+	// Grown, the window is sized by window-size again, so the next terminal
+	// to open it sizes it.
+	sessions, err = List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range sessions {
+		if session.Name == small && session.SizeHeld {
+			t.Error("growing a window left it held at that size")
+		}
+	}
+}
+
+// tmux looks again when the resize runs: a panel that held a window after
+// the sweep listed it keeps its size.
+func TestMakeRoomLeavesAWindowHeldSinceTheListing(t *testing.T) {
+	requireTmux(t)
+	ctx := context.Background()
+	name := launchIdle(t, "room")
+	if err := Unresize(ctx, name, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	sweep, done := WithSweep(ctx)
+	defer done()
+	if !listed(t, sweep, name) {
+		t.Fatal("the sweep did not list the session")
+	}
+	if err := Resize(ctx, name, 110, 72); err != nil {
+		t.Fatal(err)
+	}
+	MakeRoom(sweep)
+	if width, height, _, err := Size(ctx, name); err != nil || width != 110 || height != 72 {
+		t.Errorf("the held window is %dx%d (%v), want 110x72", width, height, err)
+	}
+}
+
+// A window a terminal is showing is that terminal's size, and stays so.
+// Once the terminal has gone, it grows back.
+func TestMakeRoomLeavesAWatchedWindowAlone(t *testing.T) {
+	requireTmux(t)
+	ctx := context.Background()
+	name := launchIdle(t, "room")
+
+	attach := AttachArgs(ctx, name)
+	cmd := exec.Command(attach[0], attach[1:]...)
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	terminal, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, terminal) }()
+	gone := false
+	leave := func() {
+		if !gone {
+			gone = true
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			_ = terminal.Close()
+		}
+	}
+	defer leave()
+
+	waitFor := func(what string, ok func(width, height, clients int) bool) {
+		t.Helper()
+		var width, height, clients int
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			width, height, clients, err = Size(ctx, name)
+			if err == nil && ok(width, height, clients) {
+				return
+			}
+		}
+		t.Fatalf("%s: the window is %dx%d with %d terminals (%v)", what, width, height, clients, err)
+	}
+	waitFor("attached", func(width, height, clients int) bool { return clients == 1 && width == 100 })
+	_, shown, _, _ := Size(ctx, name)
+
+	MakeRoom(ctx)
+	if width, height, _, err := Size(ctx, name); err != nil || width != 100 || height != shown {
+		t.Errorf("with a terminal showing it, the window is %dx%d (%v), want 100x%d", width, height, err, shown)
+	}
+
+	leave()
+	waitFor("detached", func(_, _, clients int) bool { return clients == 0 })
+	MakeRoom(ctx)
+	if width, height, _, err := Size(ctx, name); err != nil || width != RoomColumns || height != RoomRows {
+		t.Errorf("once the terminal left, the window is %dx%d (%v), want %dx%d", width, height, err, RoomColumns, RoomRows)
 	}
 }

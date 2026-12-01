@@ -1,36 +1,35 @@
 import Feather from "@expo/vector-icons/Feather";
-import { useRouter } from "expo-router";
-import { ComponentRef, useEffect, useRef, useState } from "react";
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as Notifications from "expo-notifications";
+import { useFocusEffect, useRouter } from "expo-router";
+import { ComponentRef, ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path, Rect } from "react-native-svg";
 
-import { Appear } from "../components/Appear";
+import { useAppLock } from "../components/AppLock";
 import { BrandMark } from "../components/BrandMark";
-import { ContentColumn } from "../components/ContentColumn";
 import { DevicePicker } from "../components/DevicePicker";
 import { MotionPressable } from "../components/MotionPressable";
-import { LinkRow, SwitchRow } from "../components/SettingsKit";
-import { useAppLock } from "../components/AppLock";
+import { GlassButton } from "../components/home/Glass";
+import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { AppearancePreference } from "../lib/appearance-policy";
-import type { Look } from "../lib/theme";
+import { hostName, useFleet } from "../lib/fleet";
 import { useManager } from "../lib/manager";
 import { modelName } from "../lib/manager-models";
-import { NotifyPrefs } from "../lib/notification-prefs";
+import type { NotifyChoice } from "../lib/notification-prefs";
 import { PRIVACY_POLICY_URL } from "../lib/privacy";
-import { simulatorScroll } from "../lib/simulator";
 import { pushFailureReason } from "../lib/push";
-import { hostName, useFleet } from "../lib/fleet";
+import { simulatorScroll } from "../lib/simulator";
 import { useStore } from "../lib/store";
+import { ago, font, type Look, type Palette, scaled } from "../lib/theme";
 import { appSummary, macSummary } from "../lib/updates";
 import { useUpdates } from "../lib/updates-context";
-import { ago, font, Palette, radius, size, space, scaled } from "../lib/theme";
-import { edged, eyebrow, screenTitle } from "../components/Brand";
 
 const APPEARANCES: { value: AppearancePreference; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
-  { value: "system", label: "Match phone" },
+  { value: "system", label: "Like my phone" },
 ];
 
 /** Today's look, or the website's while it is being refined. */
@@ -39,6 +38,11 @@ const LOOKS: { value: Look; label: string }[] = [
   { value: "site", label: "New" },
 ];
 
+/**
+ * Settings, as the board draws them: your Mac, when to be told, Agentman,
+ * how it looks. Below what the board shows, the rest the app has always
+ * had a place for here: privacy and Face ID, and which versions run.
+ */
 export default function Settings() {
   const store = useStore();
   const activeManager = useManager();
@@ -53,15 +57,13 @@ export default function Settings() {
 
   const multiDevice = fleet.hosts.length > 1;
   const managerHosts = fleet.hosts.filter((host) => host.manager.supported);
-  const managerHost =
-    managerHosts.find((host) => host.id === fleet.active) ??
-    managerHosts[0];
+  const managerHost = managerHosts.find((host) => host.id === fleet.active) ?? managerHosts[0];
   const manager = managerHost?.manager ?? activeManager;
   const managerHostIndex = managerHost ? fleet.hosts.findIndex((host) => host.id === managerHost.id) : -1;
   const managerDeviceName =
     multiDevice && managerHost && managerHostIndex >= 0 ? hostName(managerHost, managerHostIndex) : null;
 
-  // The counts beside Notes and Keys for whichever device's Agentman is shown.
+  // The counts beside Notes and Keys for whichever Mac's Agentman is shown.
   const { loadNotes, loadKeys, supported: managerSupported } = manager;
   useEffect(() => {
     if (!managerSupported) return;
@@ -74,653 +76,412 @@ export default function Settings() {
     router.push(path as never);
   };
 
+  // Alerts are chosen for every Mac at once here; a Mac of its own is the
+  // Alerts page's. A choice shows on only when every Mac has it on.
+  const hosts = fleet.hosts.length > 0 ? fleet.hosts.map((host) => host.store) : [store];
+  const alertOn = (choice: NotifyChoice) => hosts.every((each) => each.notifyPrefs[choice]);
+  const setAlert = (choice: NotifyChoice, value: boolean) => {
+    for (const each of hosts) each.setNotifyPrefs({ ...each.notifyPrefs, [choice]: value });
+  };
+
+  // iOS can switch every alert off for the app, which nothing here
+  // overrides: said beside the alerts, read again whenever the app is back.
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  const readPermission = useCallback(() => {
+    if (Platform.OS === "web") return;
+    void Notifications.getPermissionsAsync()
+      .then((permission) => setAllowed(permission.granted || permission.canAskAgain))
+      .catch(() => setAllowed(null));
+  }, []);
+  useFocusEffect(readPermission);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") readPermission();
+    });
+    return () => subscription.remove();
+  }, [readPermission]);
+
   const pushActiveCount = fleet.hosts.filter((host) => host.store.pushActive).length;
   const pushSummary = multiDevice
     ? pushActiveCount === fleet.hosts.length
-      ? "On — your paired computers can reach you when the app is closed"
+      ? "On: your Macs reach you while the app is closed"
       : pushActiveCount > 0
-        ? `On for ${pushActiveCount} of ${fleet.hosts.length} devices`
+        ? `On for ${pushActiveCount} of ${fleet.hosts.length} Macs`
         : pushFailureReason() || "Unavailable in this build"
     : store.pushActive
-      ? "On — your Mac can reach you when the app is closed"
+      ? "On: your Mac reaches you while the app is closed"
       : pushFailureReason() || "Unavailable in this build";
 
-  const alertSummary = multiDevice ? fleetNotifySummary(fleet.hosts.map((host) => host.store.notifyPrefs)) : notifySummary(store.notifyPrefs);
+  const settings = manager.settings;
+  const macs = fleet.hosts.length > 0
+    ? fleet.hosts.map((host, index) => ({ id: host.id, name: hostName(host, index), store: host.store }))
+    : [{ id: "this", name: store.daemonInfo?.deviceName || "Your Mac", store }];
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
+      <View style={styles.bar}>
+        <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={() => router.back()} />
+      </View>
       <ScrollView
         ref={scroller}
         // A simulator started for screenshots opens partway down.
         onContentSizeChange={scroll ? () => scroller.current?.scrollTo({ y: scroll, animated: false }) : undefined}
-        contentContainerStyle={{ paddingBottom: insets.bottom + space.xl }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
       >
-        <ContentColumn style={styles.content}>
-          <View style={styles.topBar}>
-            <MotionPressable
-              onPress={() => router.back()}
-              hitSlop={12}
-              pressedScale={0.92}
-              style={styles.iconButton}
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-            >
-              <Feather name="chevron-left" size={20} color={color.text} />
-            </MotionPressable>
-          </View>
-          <Text style={styles.title} accessibilityRole="header">
-            Settings
-          </Text>
+        <Text style={styles.title} accessibilityRole="header">
+          Settings
+        </Text>
 
-          <Appear>
-            <Text style={styles.sectionLabel}>Connection</Text>
-            <View style={styles.card}>
-              <LinkRow icon="monitor" label="Devices" value={String(fleet.hosts.length)} onPress={() => router.push("/devices")} />
-              {multiDevice ? (
-                fleet.hosts.map((host, index) => (
-                  <View key={host.id}>
-                    <View style={styles.divider} />
-                    <Row
-                      label={hostName(host, index)}
-                      value={
-                        host.store.daemonOnline
-                          ? "Online"
-                          : host.store.lastSeenAt
-                            ? `Offline · last seen ${ago(host.store.lastSeenAt)} ago`
-                            : "Offline"
-                      }
-                      status={host.store.daemonOnline ? "online" : "offline"}
-                    />
+        <View style={styles.feed}>
+          <Label first>{multiDevice ? "Your Macs" : "Your Mac"}</Label>
+          <Card>
+            {macs.map((mac) => {
+              const agents = mac.store.liveSessions.filter((session) => session.state !== "ended").length;
+              const status = mac.store.daemonOnline
+                ? `Connected · ${agents === 1 ? "1 agent" : `${agents} agents`}`
+                : mac.store.lastSeenAt
+                  ? `Offline · last seen ${ago(mac.store.lastSeenAt)} ago`
+                  : "Offline";
+              return (
+                <View key={mac.id} style={[styles.mac, styles.divided]} accessible accessibilityLabel={`${mac.name}: ${status}`}>
+                  <View style={styles.macTile}>
+                    <Laptop color={color.text} />
                   </View>
-                ))
-              ) : (
-                <>
-                  <View style={styles.divider} />
-                  <Row label="Relay" value={store.credentials?.relayUrl ?? "—"} mono />
-                  <View style={styles.divider} />
-                  <Row
-                    label="Your Mac"
-                    value={
-                      store.daemonOnline
-                        ? "Online"
-                        : store.lastSeenAt
-                          ? `Offline · last seen ${ago(store.lastSeenAt)} ago`
-                          : "Offline"
-                    }
-                    status={store.daemonOnline ? "online" : "offline"}
-                  />
-                </>
-              )}
-              <View style={styles.divider} />
-              {/* Push either works or it does not, and when it does not the
-                  app has the reason. Withholding it turns a one-line fix into
-                  a round of guessing against a ten-minute build. */}
-              {/* Untinted on purpose: `ok` is for dots, icons and counts
-                  beside a label, never for two lines of prose. The dot on
-                  "Your Mac" above is what green is for on this screen. */}
-              <Row
-                label="Background alerts"
-                value={pushSummary}
-              />
-            </View>
-          </Appear>
+                  <View style={styles.macBody}>
+                    <Text style={styles.macName} numberOfLines={1}>{mac.name}</Text>
+                    <View style={styles.macStatus}>
+                      <View style={[styles.dot, { backgroundColor: mac.store.daemonOnline ? color.ok : color.faint }]} />
+                      <Text style={styles.detail} numberOfLines={1}>{status}</Text>
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
+            <Line label="Devices" value={String(fleet.hosts.length)} onPress={() => router.push("/devices")} last />
+          </Card>
 
-          <Appear delay={15}>
-            <Text style={styles.sectionLabel}>Notifications</Text>
-            <MotionPressable
+          <Label>Tell me when</Label>
+          <Card>
+            <Toggle label="An agent needs me" value={alertOn("needsYou")} onChange={(value) => setAlert("needsYou", value)} />
+            <Toggle label="An agent finishes" value={alertOn("finished")} onChange={(value) => setAlert("finished", value)} />
+            <Toggle label="Agentman has news" value={alertOn("agentman")} onChange={(value) => setAlert("agentman", value)} />
+            <Line
+              label="More alerts"
+              value={allowed === false ? "Off in iOS Settings" : undefined}
+              tint={allowed === false ? color.needsYouText : undefined}
               onPress={() => router.push("/notifications")}
-              style={[styles.card, styles.linkRow]}
-              pressedScale={0.99}
-              accessibilityRole="button"
-              accessibilityLabel={`Notifications: ${alertSummary}`}
-            >
-              <Text style={styles.rowLabel}>Alerts</Text>
-              <View style={styles.valueWrap}>
-                <Text style={styles.rowValue} numberOfLines={1}>
-                  {alertSummary}
-                </Text>
-                <Feather name="chevron-right" size={16} color={color.faint} />
-              </View>
-            </MotionPressable>
-          </Appear>
-
-          <Appear delay={16}>
-            <Text style={styles.sectionLabel}>Usage</Text>
-            <View style={styles.card}>
-              <LinkRow icon="bar-chart-2" label="What the agents spent" onPress={() => router.push("/usage")} />
-            </View>
-          </Appear>
+              last
+            />
+          </Card>
 
           {managerSupported ? (
-            <Appear delay={18}>
-              <Text style={styles.sectionLabel}>
-                {managerHosts.length === 1 && managerDeviceName ? `Agentman · ${managerDeviceName}` : "Agentman"}
-              </Text>
+            <>
+              <Label>{managerHosts.length === 1 && managerDeviceName ? `Agentman · ${managerDeviceName}` : "Agentman"}</Label>
               {managerHosts.length > 1 && managerHost ? (
-                <DevicePicker
-                  hosts={managerHosts}
-                  value={managerHost.id}
-                  onChange={(id) => fleet.select(id)}
-                  compact
-                />
+                <View style={styles.picker}>
+                  <DevicePicker hosts={managerHosts} value={managerHost.id} onChange={(id) => fleet.select(id)} compact />
+                </View>
               ) : null}
-              <View style={styles.card}>
-                <LinkRow icon="cpu" label="Models" value={manager.settings ? modelName(manager.settings.chatModel) : undefined}
-                  onPress={() => openAgentmanSetting("/agentman-settings/models")} />
-                <View style={styles.divider} />
-                <LinkRow icon="message-circle" label="Personality" onPress={() => openAgentmanSetting("/agentman-settings/personality")} />
-                <View style={styles.divider} />
-                <LinkRow icon="shield" label="Permissions"
-                  value={manager.settings ? (manager.settings.autoApprove ? "Approves low-risk" : "Asks every time") : undefined}
-                  onPress={() => openAgentmanSetting("/agentman-settings/permissions")} />
-                <View style={styles.divider} />
-                <LinkRow icon="book-open" label="Notes" value={manager.notes.length ? String(manager.notes.length) : undefined}
-                  onPress={() => openAgentmanSetting("/agentman-settings/notes")} />
-                <View style={styles.divider} />
-                <LinkRow icon="key" label="Keys" value={manager.keys.length ? String(manager.keys.length) : undefined}
-                  onPress={() => openAgentmanSetting("/agentman-settings/keys")} />
-              </View>
-            </Appear>
-          ) : null}
+              <Card>
+                <Line
+                  label="Model"
+                  value={settings ? modelName(settings.chatModel) : undefined}
+                  onPress={() => openAgentmanSetting("/agentman-settings/models")}
+                />
+                <Toggle
+                  label="Approves low-risk requests"
+                  value={settings?.autoApprove ?? false}
+                  disabled={!settings}
+                  onChange={(autoApprove) => {
+                    if (settings) void manager.saveSettings({ ...settings, autoApprove });
+                  }}
+                />
+                <Line label="What it may approve" onPress={() => openAgentmanSetting("/agentman-settings/permissions")} />
+                <Line label="Personality" onPress={() => openAgentmanSetting("/agentman-settings/personality")} />
+                <Line
+                  label="Notes"
+                  value={manager.notes.length ? String(manager.notes.length) : undefined}
+                  onPress={() => openAgentmanSetting("/agentman-settings/notes")}
+                />
+                <Line
+                  label="Keys"
+                  value={manager.keys.length ? String(manager.keys.length) : undefined}
+                  onPress={() => openAgentmanSetting("/agentman-settings/keys")}
+                />
+                <Line label="Usage and limits" onPress={() => router.push("/usage")} last />
+              </Card>
+            </>
+          ) : (
+            <>
+              <Label>Usage</Label>
+              <Card>
+                <Line label="Usage and limits" onPress={() => router.push("/usage")} last />
+              </Card>
+            </>
+          )}
 
-          <Appear delay={22}>
-            <Text style={styles.sectionLabel}>Versions</Text>
-            <View style={styles.card}>
-              <VersionRow
-                label="This app"
-                value={appSummary(updates.appVersion, updates.appBuild, updates.app)}
-                behind={Boolean(updates.app)}
-                onPress={() => router.push("/update?kind=app")}
+          <Label>Appearance</Label>
+          <Segmented options={APPEARANCES} value={preference} onChange={setPreference} />
+          <Label>Theme</Label>
+          <Segmented options={LOOKS} value={look} onChange={setLook} />
+          <Text style={styles.note}>New is the website's look, still being designed.</Text>
+
+          <Label>Privacy</Label>
+          <Card>
+            <LockToggle />
+            <Line label="Privacy policy" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)} last />
+          </Card>
+          <Text style={styles.note}>
+            {store.sealed
+              ? "Your Mac keeps your history. What crosses the relay is sealed between this phone and your Mac, so the relay can't read it."
+              : "Your Mac keeps your history. The relay can read live traffic, but doesn't store transcripts."}
+          </Text>
+
+          <Label>About</Label>
+          <Card>
+            <Version
+              label="This app"
+              value={appSummary(updates.appVersion, updates.appBuild, updates.app)}
+              behind={Boolean(updates.app)}
+              onPress={() => router.push("/update?kind=app")}
+            />
+            {multiDevice ? (
+              fleet.hosts.map((host, index) => (
+                <Version
+                  key={host.id}
+                  label={hostName(host, index)}
+                  value={macSummary(host.store.daemonInfo)}
+                  behind={Boolean(updates.macFor(host.id))}
+                  onPress={() => router.push(`/update?kind=mac&device=${encodeURIComponent(host.id)}`)}
+                />
+              ))
+            ) : (
+              <Version
+                label="Your Mac"
+                value={macSummary(updates.daemonInfo)}
+                behind={Boolean(updates.mac)}
+                onPress={() => router.push("/update?kind=mac")}
               />
-              {multiDevice ? (
-                fleet.hosts.map((host, index) => (
-                  <View key={host.id}>
-                    <View style={styles.divider} />
-                    <VersionRow
-                      label={hostName(host, index)}
-                      value={macSummary(host.store.daemonInfo)}
-                      behind={Boolean(updates.macFor(host.id))}
-                      onPress={() => router.push(`/update?kind=mac&device=${encodeURIComponent(host.id)}`)}
-                    />
-                  </View>
-                ))
-              ) : (
-                <>
-                  <View style={styles.divider} />
-                  <VersionRow
-                    label="Your Mac"
-                    value={macSummary(updates.daemonInfo)}
-                    behind={Boolean(updates.mac)}
-                    onPress={() => router.push("/update?kind=mac")}
-                  />
-                </>
-              )}
-            </View>
-          </Appear>
-
-          <Appear delay={30}>
-            <Text style={styles.sectionLabel}>Appearance</Text>
-            <View style={styles.segmented} accessibilityRole="radiogroup">
-              {APPEARANCES.map((option) => {
-                const active = option.value === preference;
-                return (
-                  <MotionPressable
-                    key={option.value}
-                    onPress={() => setPreference(option.value)}
-                    style={[styles.segment, active && styles.segmentActive]}
-                    pressedScale={0.97}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                  >
-                    <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
-                      {option.label}
-                    </Text>
-                  </MotionPressable>
-                );
-              })}
-            </View>
-            <Text style={styles.sectionLabel}>Theme</Text>
-            <View style={styles.segmented} accessibilityRole="radiogroup">
-              {LOOKS.map((option) => {
-                const active = option.value === look;
-                return (
-                  <MotionPressable
-                    key={option.value}
-                    onPress={() => setLook(option.value)}
-                    style={[styles.segment, active && styles.segmentActive]}
-                    pressedScale={0.97}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                  >
-                    <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
-                      {option.label}
-                    </Text>
-                  </MotionPressable>
-                );
-              })}
-            </View>
-            <Text style={styles.themeNote}>New is the website's look, still being designed.</Text>
-          </Appear>
-
-          <Appear delay={60}>
-            <Text style={styles.sectionLabel}>Privacy</Text>
-            <LockSetting />
-            <View style={[styles.card, styles.privacyCard]}>
-              <View style={styles.privacyIcon}>
-                <Feather name="lock" size={16} color={color.muted} />
-              </View>
-              <View style={styles.privacyCopy}>
-                <Text style={styles.privacyTitle}>Your Mac keeps your history</Text>
-                <Text style={styles.body}>
-                  The relay can read live traffic, but does not store transcripts.
-                </Text>
-                <MotionPressable
-                  onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}
-                  style={styles.privacyLink}
-                  hitSlop={10}
-                  accessibilityRole="link"
-                  accessibilityLabel="Read Agentman privacy policy"
-                >
-                  <Text style={styles.privacyLinkText}>Privacy policy</Text>
-                </MotionPressable>
-              </View>
-            </View>
-          </Appear>
+            )}
+            {multiDevice ? null : <Line label="Relay" value={store.credentials?.relayUrl ?? "—"} mono />}
+            {/* Push either works or it doesn't, and when it doesn't the app
+                has the reason: said, not left to guess. */}
+            <Line label="Background alerts" value={pushSummary} last />
+          </Card>
 
           <View style={styles.signature}>
             <BrandMark size={18} />
             <Text style={styles.signatureText}>agentman</Text>
           </View>
-        </ContentColumn>
+        </View>
       </ScrollView>
+      <TopFade top={insets.top + BAR} />
     </View>
   );
 }
 
-/** Face ID for Agentman: whoever holds this phone, unlocked, otherwise
- *  has its Macs' agents. */
-function LockSetting() {
-  const styles = useStyles(makeStyles);
-  const lock = useAppLock();
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  if (Platform.OS === "web") return null;
+/** The board's laptop: a screen over its base. */
+function Laptop({ color }: { color: string }) {
   return (
-    <View style={[styles.card, styles.lockCard]}>
-      <SwitchRow
-        label={`Require ${lock.method}`}
-        detail={problem ?? `Ask for ${lock.method} when Agentman opens, and after a while away.`}
-        value={lock.enabled}
-        disabled={busy}
-        onChange={(next) => {
-          setBusy(true);
-          setProblem(null);
-          void lock.setEnabled(next).then((why) => {
-            setProblem(why);
-            setBusy(false);
-          });
-        }}
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <Rect x={3} y={4} width={18} height={12} rx={2} />
+      <Path d="M2 20h20" />
+    </Svg>
+  );
+}
+
+/** A section's name, small and grey, over its card. */
+function Label({ children, first }: { children: ReactNode; first?: boolean }) {
+  const styles = useStyles(makeStyles);
+  return <Text style={[styles.label, first && styles.labelFirst]} accessibilityRole="header">{children}</Text>;
+}
+
+function Card({ children }: { children: ReactNode }) {
+  const styles = useStyles(makeStyles);
+  return <View style={styles.card}>{children}</View>;
+}
+
+/** A row: what it is, what is chosen, and a chevron when it opens more. */
+function Line({ label, value, onPress, last, mono, tint }: {
+  label: string;
+  value?: string;
+  onPress?(): void;
+  last?: boolean;
+  mono?: boolean;
+  tint?: string;
+}) {
+  const styles = useStyles(makeStyles);
+  const { color } = useTheme();
+  const body = (
+    <>
+      <Text style={styles.lineLabel}>{label}</Text>
+      {value ? (
+        <Text style={[styles.lineValue, mono && styles.mono, tint ? { color: tint } : null]} numberOfLines={2}>
+          {value}
+        </Text>
+      ) : (
+        <View style={styles.spacer} />
+      )}
+      {onPress ? <Feather name="chevron-right" size={16} color={color.quiet} /> : null}
+    </>
+  );
+  if (!onPress) {
+    return (
+      <View style={[styles.line, !last && styles.divided]} accessible accessibilityLabel={value ? `${label}: ${value}` : label}>
+        {body}
+      </View>
+    );
+  }
+  return (
+    <MotionPressable
+      onPress={onPress}
+      pressedScale={0.99}
+      style={[styles.line, !last && styles.divided]}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${label}: ${value}` : label}
+    >
+      {body}
+    </MotionPressable>
+  );
+}
+
+function Toggle({ label, value, onChange, disabled, detail }: {
+  label: string;
+  value: boolean;
+  onChange(value: boolean): void;
+  disabled?: boolean;
+  detail?: string | null;
+}) {
+  const styles = useStyles(makeStyles);
+  const { color } = useTheme();
+  return (
+    <View style={[styles.line, styles.divided]}>
+      <View style={styles.toggleBody}>
+        <Text style={styles.lineLabel}>{label}</Text>
+        {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        disabled={disabled}
+        trackColor={{ true: color.working, false: color.fillStrong }}
+        accessibilityLabel={label}
       />
     </View>
   );
 }
 
-/** The current choice in a few words, for the row that opens it. */
-function notifySummary(prefs: NotifyPrefs): string {
-  if (prefs.needsYou && prefs.finished) return "Needs you and finished";
-  if (prefs.needsYou) return "Only when needed";
-  if (prefs.finished) return "Only when finished";
-  return "Off";
-}
-
-function fleetNotifySummary(list: readonly NotifyPrefs[]): string {
-  if (list.length === 0) return "Off";
-  const first = notifySummary(list[0]);
-  return list.every((item) => notifySummary(item) === first) ? first : "Custom by device";
-}
-
-/** A version, which opens what is new when there is something newer. */
-function VersionRow({
-  label,
-  value,
-  behind,
-  onPress,
-}: {
-  label: string;
-  value: string;
-  behind: boolean;
-  onPress(): void;
-}) {
-  const styles = useStyles(makeStyles);
-  const { color } = useTheme();
-  if (!behind) return <Row label={label} value={value} />;
+/** Face ID for Agentman: whoever holds this phone, unlocked, otherwise has
+ *  its Macs' agents. */
+function LockToggle() {
+  const lock = useAppLock();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (Platform.OS === "web") return null;
   return (
-    <MotionPressable
-      onPress={onPress}
-      style={styles.row}
-      pressedScale={0.99}
-      accessibilityRole="button"
-      accessibilityLabel={`${label}: ${value}`}
-    >
-      <Text style={styles.rowLabel}>{label}</Text>
-      <View style={styles.valueWrap}>
-        <Text style={[styles.rowValue, { color: color.workingText }]} numberOfLines={2}>
-          {value}
-        </Text>
-        <Feather name="chevron-right" size={16} color={color.faint} />
-      </View>
-    </MotionPressable>
+    <Toggle
+      label={`Require ${lock.method}`}
+      detail={problem ?? `When Agentman opens, and after a while away.`}
+      value={lock.enabled}
+      disabled={busy}
+      onChange={(next) => {
+        setBusy(true);
+        setProblem(null);
+        void lock.setEnabled(next).then((why) => {
+          setProblem(why);
+          setBusy(false);
+        });
+      }}
+    />
   );
 }
 
-function Row({
-  label,
-  value,
-  mono,
-  status,
-  tint,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  status?: "online" | "offline";
-  tint?: string;
+/** A version, which opens what is new when there is something newer. */
+function Version({ label, value, behind, onPress }: { label: string; value: string; behind: boolean; onPress(): void }) {
+  const { color } = useTheme();
+  return behind ? (
+    <Line label={label} value={value} tint={color.workingText} onPress={onPress} />
+  ) : (
+    <Line label={label} value={value} />
+  );
+}
+
+function Segmented<T extends string>({ options, value, onChange }: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange(value: T): void;
 }) {
   const styles = useStyles(makeStyles);
-  const { color } = useTheme();
   return (
-    <View style={styles.row}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <View style={styles.valueWrap}>
-        {status ? (
-          <View
-            style={[
-              styles.statusDot,
-              { backgroundColor: status === "online" ? color.ok : color.faint },
-            ]}
-          />
-        ) : null}
-        <Text
-          style={[
-            styles.rowValue,
-            mono && { ...font.mono },
-            tint ? { color: tint } : null,
-          ]}
-          numberOfLines={2}
-        >
-          {value}
-        </Text>
-      </View>
+    <View style={styles.segmented} accessibilityRole="radiogroup">
+      {options.map((option) => {
+        const on = option.value === value;
+        return (
+          <MotionPressable
+            key={option.value}
+            onPress={() => onChange(option.value)}
+            pressedScale={0.97}
+            style={[styles.segment, on && styles.segmentOn]}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: on }}
+          >
+            <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{option.label}</Text>
+          </MotionPressable>
+        );
+      })}
     </View>
   );
 }
 
-const makeSiteStyles = (c: Palette) =>
+/** The back button's bar: its padding and the button. */
+const BAR = 6 + 44 + 4;
+
+const makeStyles = (c: Palette) =>
   StyleSheet.create({
-    themeNote: { ...font.sans, fontSize: size.label, color: c.faint, marginTop: space.sm, marginLeft: space.xxs },
-    page: { flex: 1, backgroundColor: c.paper },
-    content: { paddingHorizontal: space.lg },
-    topBar: { flexDirection: "row", paddingTop: space.sm },
-    iconButton: {
-      width: 40,
-      height: 40,
-      borderRadius: radius.pill,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: c.surface,
-      ...edged(c, 2),
-    },
+    page: { flex: 1, backgroundColor: c.page },
+    bar: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4, flexDirection: "row" },
     title: {
-      ...screenTitle(c),
-      marginTop: space.lg,
-      marginBottom: space.xs,
-    },
-
-    sectionLabel: {
-      ...eyebrow(c),
-      marginLeft: space.xxs,
-      marginTop: space.xl,
-      marginBottom: space.sm,
-    },
-    card: {
-      backgroundColor: c.surface,
-      borderRadius: radius.xl,
-      paddingHorizontal: space.lg,
-      ...edged(c, 3),
-    },
-    body: { ...font.sans, fontSize: size.caption, color: c.muted, lineHeight: scaled(19) },
-
-    row: {
-      minHeight: 56,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: space.md,
-      paddingVertical: space.md,
-    },
-    rowLabel: { ...font.sansMedium, fontSize: size.body, color: c.text },
-    valueWrap: {
-      flex: 1,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "flex-end",
-      gap: space.sm,
-    },
-    statusDot: { width: 7, height: 7, borderRadius: 4 },
-    rowValue: {
-      flexShrink: 1,
-      textAlign: "right",
-      ...font.sans,
-      fontSize: size.caption,
-      color: c.muted,
-    },
-    divider: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
-    linkRow: {
-      minHeight: 56,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: space.md,
-    },
-
-    segmented: {
-      flexDirection: "row",
-      padding: 4,
-      gap: 4,
-      borderRadius: radius.pill,
-      backgroundColor: c.fill,
-    },
-    segment: {
-      flex: 1,
-      minHeight: 40,
-      borderRadius: radius.pill,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    segmentActive: {
-      backgroundColor: c.surface,
-      shadowColor: c.shadow,
-      shadowOpacity: 0.08,
-      shadowRadius: 6,
-      shadowOffset: { width: 0, height: 2 },
-      elevation: 1,
-    },
-    segmentLabel: { ...font.sansMedium, fontSize: size.caption, color: c.muted },
-    segmentLabelActive: { ...font.sansBold, color: c.text },
-
-    lockCard: { marginBottom: space.sm },
-    privacyCard: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: space.md,
-      paddingVertical: space.md,
-    },
-    privacyIcon: {
-      width: 36,
-      height: 36,
-      borderRadius: radius.md,
-      alignItems: "center",
-      justifyContent: "center",
-      // Neutral: `ok` means connected, delivered, added. A lock is none of
-      // those, and the system keeps that colour small and literal.
-      backgroundColor: c.fill,
-    },
-    privacyCopy: { flex: 1, gap: space.xs },
-    privacyTitle: { ...font.sansBold, fontSize: size.body, color: c.text },
-    privacyLink: { alignSelf: "flex-start", justifyContent: "center", minHeight: 24, marginTop: space.xs },
-    // Cobalt, the brand and the colour of anything tappable. Green said
-    // "connected", which is not what a policy link means.
-    privacyLinkText: { ...font.sansMedium, fontSize: size.label, color: c.workingText },
-
-    signature: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: space.sm,
-      marginTop: space.xxl,
-      opacity: 0.55,
-    },
-    signatureText: { ...font.sansBold, fontSize: size.caption, color: c.text },
-  });
-
-const makeClassicStyles = (c: Palette) =>
-  StyleSheet.create({
-    themeNote: { ...font.sans, fontSize: size.label, color: c.faint, marginTop: space.sm, marginLeft: space.xxs },
-    page: { flex: 1, backgroundColor: c.paper },
-    content: { paddingHorizontal: space.lg },
-    topBar: { flexDirection: "row", paddingTop: space.sm },
-    iconButton: {
-      width: 40,
-      height: 40,
-      borderRadius: radius.pill,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.line,
-    },
-    title: {
-      ...font.sansBold,
-      fontSize: size.display,
-      letterSpacing: -1.2,
+      ...font.display,
+      fontSize: scaled(30),
+      lineHeight: scaled(36),
+      letterSpacing: -0.6,
       color: c.text,
-      marginTop: space.lg,
-      marginBottom: space.xs,
+      paddingHorizontal: 20,
+      paddingTop: 8,
     },
-
-    sectionLabel: {
-      ...font.sansBold,
-      fontSize: size.caption,
-      color: c.muted,
-      marginLeft: space.xxs,
-      marginTop: space.xl,
-      marginBottom: space.sm,
-    },
-    card: {
-      backgroundColor: c.surface,
-      borderRadius: radius.xl,
-      paddingHorizontal: space.lg,
-      borderWidth: 1,
-      borderColor: c.line,
-    },
-    body: { ...font.sans, fontSize: size.caption, color: c.muted, lineHeight: scaled(19) },
-
-    row: {
-      minHeight: 56,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: space.md,
-      paddingVertical: space.md,
-    },
-    rowLabel: { ...font.sansMedium, fontSize: size.body, color: c.text },
-    valueWrap: {
-      flex: 1,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "flex-end",
-      gap: space.sm,
-    },
-    statusDot: { width: 7, height: 7, borderRadius: 4 },
-    rowValue: {
-      flexShrink: 1,
-      textAlign: "right",
-      ...font.sans,
-      fontSize: size.caption,
-      color: c.muted,
-    },
-    divider: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
-    linkRow: {
-      minHeight: 56,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: space.md,
-    },
-
+    feed: { paddingHorizontal: 16 },
+    label: { ...font.sansMedium, fontSize: scaled(13), color: c.quiet, paddingHorizontal: 4, paddingTop: 24, paddingBottom: 8 },
+    labelFirst: { paddingTop: 20 },
+    card: { backgroundColor: c.card, borderWidth: 1, borderColor: c.cardEdge, borderRadius: 18, overflow: "hidden" },
+    divided: { borderBottomWidth: StyleSheet.hairlineWidth * 2, borderBottomColor: c.divider },
+    mac: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 12 },
+    macTile: { width: 32, height: 32, borderRadius: 9, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
+    macBody: { flex: 1, minWidth: 0, gap: 2 },
+    macName: { ...font.sansMedium, fontSize: scaled(15), color: c.text },
+    macStatus: { flexDirection: "row", alignItems: "center", gap: 5 },
+    dot: { width: 6, height: 6, borderRadius: 3 },
+    detail: { ...font.sans, fontSize: scaled(12.5), lineHeight: scaled(17), color: c.quiet, flexShrink: 1 },
+    line: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
+    lineLabel: { ...font.sans, fontSize: scaled(15), color: c.text, flexShrink: 0 },
+    lineValue: { ...font.sans, fontSize: scaled(14), color: c.quiet, flex: 1, textAlign: "right" },
+    mono: { ...font.mono, fontSize: scaled(12.5) },
+    spacer: { flex: 1 },
+    toggleBody: { flex: 1, minWidth: 0, gap: 2 },
+    picker: { marginBottom: 10 },
     segmented: {
       flexDirection: "row",
-      padding: 4,
-      gap: 4,
-      borderRadius: radius.pill,
-      backgroundColor: c.fill,
+      height: 40,
+      padding: 3,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
     },
-    segment: {
-      flex: 1,
-      minHeight: 40,
-      borderRadius: radius.pill,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    segmentActive: {
-      backgroundColor: c.surface,
-      shadowColor: c.shadow,
-      shadowOpacity: 0.08,
-      shadowRadius: 6,
-      shadowOffset: { width: 0, height: 2 },
-      elevation: 1,
-    },
-    segmentLabel: { ...font.sansMedium, fontSize: size.caption, color: c.muted },
-    segmentLabelActive: { ...font.sansBold, color: c.text },
-
-    privacyCard: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: space.md,
-      paddingVertical: space.md,
-    },
-    privacyIcon: {
-      width: 36,
-      height: 36,
-      borderRadius: radius.md,
-      alignItems: "center",
-      justifyContent: "center",
-      // Neutral: `ok` means connected, delivered, added. A lock is none of
-      // those, and the system keeps that colour small and literal.
-      backgroundColor: c.fill,
-    },
-    privacyCopy: { flex: 1, gap: space.xs },
-    privacyTitle: { ...font.sansBold, fontSize: size.body, color: c.text },
-    privacyLink: { alignSelf: "flex-start", justifyContent: "center", minHeight: 24, marginTop: space.xs },
-    // Cobalt, the brand and the colour of anything tappable. Green said
-    // "connected", which is not what a policy link means.
-    privacyLinkText: { ...font.sansMedium, fontSize: size.label, color: c.workingText },
-
-    signature: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: space.sm,
-      marginTop: space.xxl,
-      opacity: 0.55,
-    },
-    signatureText: { ...font.sansBold, fontSize: size.caption, color: c.text },
+    segment: { flex: 1, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    segmentOn: { backgroundColor: c.tile },
+    segmentText: { ...font.sansMedium, fontSize: scaled(13.5), color: c.quiet },
+    segmentTextOn: { ...font.sansBold, color: c.text },
+    note: { ...font.sans, fontSize: scaled(12.5), lineHeight: scaled(18), color: c.quiet, paddingHorizontal: 4, paddingTop: 8 },
+    signature: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 36, opacity: 0.55 },
+    signatureText: { ...font.sansBold, fontSize: scaled(13), color: c.text },
   });
-
-// Today's styles for the Classic theme, the website's look's above them
-// (see lib/theme: a palette's look). Keys only the new look has keep its
-// values, for what only the new look shows.
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
-const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;
-

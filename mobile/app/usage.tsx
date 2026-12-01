@@ -1,26 +1,25 @@
-import Feather from "@expo/vector-icons/Feather";
-import { useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
-import Svg, { G, Line, Path, Text as SvgText } from "react-native-svg";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { RefreshControl, ScrollView, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle, G, Line, Path, Text as SvgText } from "react-native-svg";
 
-import { AgentIcon } from "../components/AgentIcon";
-import { edged, eyebrow } from "../components/Brand";
 import { ALL_DEVICES, DevicePicker } from "../components/DevicePicker";
 import { LimitsPage, MultiDeviceLimitsPage } from "../components/LimitsPage";
 import { Loader } from "../components/Loader";
 import { MotionPressable } from "../components/MotionPressable";
-import { Section, Segmented, SettingsPage } from "../components/SettingsKit";
+import { GlassButton, GlassMenuPill } from "../components/home/Glass";
+import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import type { DeviceLimits } from "../lib/limits";
 import type { Limits, Usage, UsageAgent } from "../lib/protocol";
 import { useStore } from "../lib/store";
-import { agentLabel, font, Palette, radius, scaled, size, space } from "../lib/theme";
+import { agentLabel, font, type Palette, scaled } from "../lib/theme";
 import {
-  agentColor, axisLabel, axisMoney, bucketValue, credits, creditsOnly, CREDITS_NOTE, fraction, hasUsageData, kindColors,
+  agentColor, axisLabel, axisMoney, bucketValue, credits, creditsOnly, CREDITS_NOTE, dayMark, fraction, hasUsageData, kindColors,
   mergeUsage, modelNote, momentLabel, money, monotonePath,
-  niceAxis, percent, RANGES, rangeTitle, rowLabel, sessions, tokens, unitAdjective, unitNoun, unitOf,
+  niceAxis, percent, RANGES, rangeName, rowLabel, sessions, tokens, unitAdjective, unitNoun, unitOf,
   type Metric,
 } from "../lib/usage";
 
@@ -316,202 +315,281 @@ export default function UsageScreen() {
   const hasLoadedContent = onLimits ? deviceLimits.length > 0 : Boolean(usage);
   const busy = onLimits ? readingLimits : loading;
 
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    if (!busy) setRefreshing(false);
+  }, [busy]);
+  const ranges = RANGES.map((range) => ({
+    key: String(range),
+    label: rangeName(range),
+    checked: range === days,
+    onPress: () => setDays(range),
+  }));
+
   return (
-    <SettingsPage
-      title="Usage"
-      action={
-        <MotionPressable onPress={() => void (onLimits ? loadLimits(true) : load(days))} disabled={busy} hitSlop={12}
-          pressedScale={0.92} style={styles.iconButton} accessibilityRole="button"
-          accessibilityLabel={onLimits ? "Read limits again" : "Read again"}>
-          {busy && hasLoadedContent ? <Loader size={9} /> : <Feather name="rotate-cw" size={17} color={color.text} />}
-        </MotionPressable>
-      }
-    >
-      <DevicePicker
-        hosts={fleet.hosts}
-        value={effectiveDevice}
-        onChange={setDevice}
-        includeAll
-      />
-      <View style={styles.controls}>
-        {onLimits ? null : (
-          <Segmented options={RANGES.map((range) => ({ value: String(range), label: rangeTitle(range) }))}
-            value={String(days)} onChange={(value) => setDays(Number(value))} />
-        )}
-        <View style={styles.metric}>
-          <Segmented options={[{ value: "cost", label: "Cost" }, { value: "tokens", label: "Tokens" }, { value: "limits", label: "Limits" }]}
-            value={metric} onChange={(value) => setMetric(value as Tab)} />
-        </View>
+    <View style={[styles.page, { paddingTop: insets.top }]}>
+      <View style={styles.bar}>
+        <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={() => router.back()} />
+        {/* The range is the usage's: limits are as they are now. */}
+        {onLimits ? null : <GlassMenuPill text={rangeName(days)} label="Range" title="Show what was spent in" groups={[ranges]} top={insets.top + BAR} />}
       </View>
-      {onLimits ? (
-        deviceLimits.length > 0 ? (
-          <>
-            {missingLimitsNotes.length > 0 ? (
-              <Text style={[styles.note, styles.partialNote]}>
-                {missingLimitsNotes.join(" · ")}.
-              </Text>
-            ) : null}
-            {showingAll ? (
-              <MultiDeviceLimitsPage entries={deviceLimits} />
-            ) : singleLimits ? (
-              <LimitsPage limits={singleLimits} multiDevice={multiDevice} />
-            ) : null}
-          </>
-        ) : limitsProblem ? (
-          <View style={styles.problem}>
-            <Text style={styles.note}>{limitsProblem}</Text>
-            <MotionPressable onPress={() => void loadLimits(true)} accessibilityRole="button" hitSlop={8}>
-              <Text style={styles.link}>Try again</Text>
-            </MotionPressable>
-          </View>
-        ) : (
-          <View style={styles.loading}>
-            <Loader size={14} />
-            <Text style={styles.note}>Reading what is left of each plan…</Text>
-          </View>
-        )
-      ) : usage ? (
-        <>
-          {missingUsageNotes.length > 0 ? (
-            <Text style={[styles.note, styles.partialNote]}>
-              {missingUsageNotes.join(" · ")}.
-            </Text>
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={color.faint}
+            onRefresh={() => {
+              setRefreshing(true);
+              void (onLimits ? loadLimits(true) : load(days));
+            }}
+          />
+        }
+      >
+        <Text style={styles.title} accessibilityRole="header">Usage</Text>
+        <View style={styles.feed}>
+          <Tabs
+            options={[{ value: "cost", label: "Cost" }, { value: "tokens", label: "Tokens" }, { value: "limits", label: "Limits" }]}
+            value={metric}
+            onChange={(value) => setMetric(value as Tab)}
+          />
+          {multiDevice ? (
+            <View style={styles.devices}>
+              <DevicePicker hosts={fleet.hosts} value={effectiveDevice} onChange={setDevice} includeAll />
+            </View>
           ) : null}
-          {!hasUsageData(usage)
-            ? <Text style={[styles.note, styles.emptyUsage]}>{days === 0 ? "Nothing used yet." : `Nothing used in the past ${days === 1 ? "day" : `${days} days`}.`}</Text>
-            : <UsagePage usage={usage} metric={metric === "tokens" ? "tokens" : "cost"} />}
-        </>
-      ) : usageProblem ? (
-        <View style={styles.problem}>
-          <Text style={styles.note}>{usageProblem}</Text>
-          <MotionPressable onPress={() => void load(days)} accessibilityRole="button" hitSlop={8}>
-            <Text style={styles.link}>Try again</Text>
-          </MotionPressable>
+          {onLimits ? (
+            deviceLimits.length > 0 ? (
+              <View style={styles.limits}>
+                {missingLimitsNotes.length > 0 ? <Text style={styles.note}>{missingLimitsNotes.join(" · ")}.</Text> : null}
+                {showingAll ? (
+                  <MultiDeviceLimitsPage entries={deviceLimits} />
+                ) : singleLimits ? (
+                  <LimitsPage limits={singleLimits} multiDevice={multiDevice} />
+                ) : null}
+              </View>
+            ) : limitsProblem ? (
+              <Problem text={limitsProblem} onRetry={() => void loadLimits(true)} />
+            ) : (
+              <Reading text="Reading what is left of each plan…" />
+            )
+          ) : usage ? (
+            <>
+              {missingUsageNotes.length > 0 ? <Text style={[styles.note, styles.partial]}>{missingUsageNotes.join(" · ")}.</Text> : null}
+              {!hasUsageData(usage) ? (
+                <Text style={[styles.note, styles.empty]}>
+                  {days === 0 ? "Nothing used yet." : `Nothing used in the ${rangeName(days).toLowerCase()}.`}
+                </Text>
+              ) : (
+                <UsagePage usage={usage} metric={metric === "tokens" ? "tokens" : "cost"} />
+              )}
+            </>
+          ) : usageProblem ? (
+            <Problem text={usageProblem} onRetry={() => void load(days)} />
+          ) : (
+            <Reading text="Reading what the agents spent…" />
+          )}
         </View>
-      ) : (
-        <View style={styles.loading}>
-          <Loader size={14} />
-          <Text style={styles.note}>Reading what the agents spent…</Text>
-        </View>
-      )}
-    </SettingsPage>
+      </ScrollView>
+      <TopFade top={insets.top + BAR} />
+    </View>
   );
 }
+
+/** The back button's bar: its padding and the button. */
+const BAR = 6 + 44 + 4;
+
+function Problem({ text, onRetry }: { text: string; onRetry(): void }) {
+  const styles = useStyles(makeStyles);
+  return (
+    <View style={styles.problem}>
+      <Text style={styles.note}>{text}</Text>
+      <MotionPressable onPress={onRetry} accessibilityRole="button" hitSlop={8}>
+        <Text style={styles.link}>Try again</Text>
+      </MotionPressable>
+    </View>
+  );
+}
+
+function Reading({ text }: { text: string }) {
+  const styles = useStyles(makeStyles);
+  return (
+    <View style={styles.reading}>
+      <Loader size={14} />
+      <Text style={styles.note}>{text}</Text>
+    </View>
+  );
+}
+
+/** One outlined track, the chosen part filled: the board's segmented
+ *  control. Small, beside a heading. */
+function Tabs<T extends string>({ options, value, onChange, small }: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange(value: T): void;
+  small?: boolean;
+}) {
+  const styles = useStyles(makeStyles);
+  return (
+    <View style={[styles.tabs, small && styles.tabsSmall]} accessibilityRole="tablist">
+      {options.map((option) => {
+        const on = option.value === value;
+        return (
+          <MotionPressable
+            key={option.value}
+            onPress={() => onChange(option.value)}
+            pressedScale={0.97}
+            style={[styles.tab, small && styles.tabSmall, on && styles.tabOn]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+          >
+            <Text style={[styles.tabText, small && styles.tabTextSmall, on && styles.tabTextOn]}>{option.label}</Text>
+          </MotionPressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function Heading({ title, trailing }: { title: string; trailing?: ReactNode }) {
+  const styles = useStyles(makeStyles);
+  return (
+    <View style={styles.heading}>
+      <Text style={styles.headingText} accessibilityRole="header">{title}</Text>
+      {trailing}
+    </View>
+  );
+}
+
+const sum = (t: Usage["tokens"]) => t.input + t.cacheRead + t.cacheWrite + t.output;
 
 /** The page for one range, also drawn on its own for pictures of it. */
 export function UsagePage({ usage, metric, pointing }: { usage: Usage; metric: Metric; pointing?: number }) {
   const styles = useStyles(makeStyles);
-  const { color, scheme } = useTheme();
+  const { scheme } = useTheme();
   const dark = scheme === "dark";
   const cost = metric === "cost";
   const unit = unitOf(usage);
   const [breakdown, setBreakdown] = useState<"model" | "bucket">("model");
-  const total = (t: Usage["tokens"]) => t.input + t.cacheRead + t.cacheWrite + t.output;
-  const agents = [...(usage.agents ?? [])].sort((a, b) => cost ? b.cost - a.cost : total(b.tokens) - total(a.tokens));
+  const agents = [...(usage.agents ?? [])].sort((a, b) => (cost ? b.cost - a.cost : sum(b.tokens) - sum(a.tokens)));
 
   return (
     <View>
       {usage.skipped ? (
-        <Text style={[styles.note, styles.skipped]}>
+        <Text style={[styles.note, styles.partial]}>
           {usage.skipped === 1 ? "1 record couldn't be read" : `${usage.skipped.toLocaleString("en-US")} records couldn't be read`}; usage may be short.
         </Text>
       ) : null}
 
-      <View style={styles.summary}>
-        <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit>
-          {cost ? money(total(usage.cost)) : tokens(total(usage.tokens))}
+      <View style={styles.total}>
+        <Text style={styles.totalValue} numberOfLines={1} adjustsFontSizeToFit>
+          {cost ? money(sum(usage.cost)) : tokens(sum(usage.tokens))}
         </Text>
-        <Text style={styles.subtle}>{sessions(usage.sessions)}{cost ? " · API estimate" : ""}</Text>
+        <Text style={styles.detail}>
+          {sessions(usage.sessions)}{cost ? " · what it would cost on the API" : " · processed"}
+        </Text>
       </View>
 
-      <Section>
+      <View style={[styles.card, styles.agents]}>
         {agents.map((agent, index) => (
-          <View key={agent.kind}>
-            {index > 0 ? <View style={styles.divider} /> : null}
-            <AgentRow agent={agent} usage={usage} metric={metric} dark={dark} />
-          </View>
+          <AgentRow key={agent.kind} agent={agent} usage={usage} metric={metric} dark={dark} last={index === agents.length - 1} />
         ))}
-      </Section>
+      </View>
 
-      <Section label={`${unitAdjective(unit)} ${cost ? "cost" : "processed tokens"}`}>
-        <Chart usage={usage} metric={metric} kinds={agents.map((agent) => agent.kind)} dark={dark} pointing={pointing} />
-      </Section>
+      <Heading title={`${unitAdjective(unit)} ${cost ? "cost" : "tokens"}`} />
+      <Chart usage={usage} metric={metric} kinds={agents.map((agent) => agent.kind)} dark={dark} pointing={pointing} />
 
-      <Section label="Totals">
-        <View style={styles.stats}>
-          <Stat label="Processed tokens" value={tokens(total(usage.tokens))} />
-          <Stat label="Cached input" value={tokens(usage.tokens.cacheRead)} />
-          <Stat label="Uncached input" value={tokens(usage.tokens.input)} />
-          <Stat label="Output" value={tokens(usage.tokens.output)} />
-          <Stat label="Cache savings" value={money(usage.cacheSavings)} />
-        </View>
-      </Section>
-
-      <Section label={cost ? "Cost by type" : "Tokens by type"}>
-        <ByKind usage={usage} metric={metric} dark={dark} />
-      </Section>
-
-      <View style={styles.breakdownHead}>
-        <Text style={styles.sectionTitle}>Breakdown</Text>
-        <View style={styles.breakdownSwitch}>
-          <Segmented options={[{ value: "model", label: "Model" }, { value: "bucket", label: unitNoun(unit) }]}
-            value={breakdown} onChange={(value) => setBreakdown(value as "model" | "bucket")} />
+      <Heading title="Totals" />
+      <View style={styles.stats}>
+        <Stat label="Processed tokens" value={tokens(sum(usage.tokens))} />
+        <Stat label="Cached input" value={tokens(usage.tokens.cacheRead)} />
+        <Stat label="Uncached input" value={tokens(usage.tokens.input)} />
+        <Stat label="Output" value={tokens(usage.tokens.output)} />
+        <View style={[styles.stat, styles.statWide]}>
+          <View style={styles.statBody}>
+            <Text style={styles.detail}>Saved by caching</Text>
+            <Text style={styles.statValue}>{money(usage.cacheSavings)}</Text>
+          </View>
+          <Text style={[styles.detail, styles.statNote]}>vs. paying full price for every input token</Text>
         </View>
       </View>
-      <View style={styles.card}>
-        <Breakdown usage={usage} metric={metric} by={breakdown} dark={dark} />
-      </View>
+
+      <Heading title={cost ? "Cost by type" : "Tokens by type"} />
+      <ByKind usage={usage} metric={metric} dark={dark} />
+
+      <Heading
+        title="Breakdown"
+        trailing={
+          <Tabs
+            small
+            options={[{ value: "model", label: "Model" }, { value: "bucket", label: unitNoun(unit) }]}
+            value={breakdown}
+            onChange={(value) => setBreakdown(value as "model" | "bucket")}
+          />
+        }
+      />
+      <Breakdown usage={usage} metric={metric} by={breakdown} />
     </View>
   );
 }
 
-function AgentRow({ agent, usage, metric, dark }: { agent: UsageAgent; usage: Usage; metric: Metric; dark: boolean }) {
+/** An agent's share: its name, sessions and spend, and a bar as long as its
+ *  part. One that counts credits says so instead. */
+function AgentRow({ agent, usage, metric, dark, last }: { agent: UsageAgent; usage: Usage; metric: Metric; dark: boolean; last: boolean }) {
   const styles = useStyles(makeStyles);
   const cost = metric === "cost";
-  const all = (t: Usage["tokens"]) => t.input + t.cacheRead + t.cacheWrite + t.output;
-  const share = cost ? fraction(agent.cost, all(usage.cost)) : fraction(all(agent.tokens), all(usage.tokens));
-  // Kiro counts credits, not tokens: its row says those instead.
+  const share = cost ? fraction(agent.cost, sum(usage.cost)) : fraction(sum(agent.tokens), sum(usage.tokens));
   const spent = creditsOnly(agent);
+  const tint = agentColor(agent.kind, dark);
   return (
-    <View style={styles.agentRow}>
+    <View style={[styles.agent, !last && styles.divided]} accessible accessibilityLabel={`${agentLabel(agent.kind).name}, ${sessions(agent.sessions)}, ${percent(share)}`}>
       <View style={styles.agentLine}>
-        <View style={[styles.dot, { backgroundColor: agentColor(agent.kind, dark) }]} />
-        <AgentIcon kind={agent.kind} size={16} />
+        <View style={[styles.dot, { backgroundColor: tint }]} />
         <Text style={styles.agentName} numberOfLines={1}>{agentLabel(agent.kind).name}</Text>
-        <Text style={styles.agentSessions} numberOfLines={1}>{sessions(agent.sessions)}</Text>
-        <Text style={styles.agentValue}>
-          {spent !== undefined ? credits(spent) : cost ? money(agent.cost) : tokens(all(agent.tokens))}
-        </Text>
+        <Text style={[styles.detail, styles.agentSessions]} numberOfLines={1}>{sessions(agent.sessions)}</Text>
+        <Text style={styles.agentValue}>{spent !== undefined ? credits(spent) : cost ? money(agent.cost) : tokens(sum(agent.tokens))}</Text>
       </View>
-      <Text style={styles.agentShare}>
-        {spent !== undefined
-          ? CREDITS_NOTE
-          : `${percent(share)} of ${cost ? "cost" : "tokens"} · ${cost ? `${tokens(all(agent.tokens))} tokens` : money(agent.cost)}`}
-      </Text>
+      {spent !== undefined ? (
+        <Text style={styles.detail}>{CREDITS_NOTE}</Text>
+      ) : (
+        <View style={styles.shareLine}>
+          <View style={styles.shareTrack}>
+            <View style={[styles.shareFill, { width: `${Math.max(share * 100, 1)}%`, backgroundColor: tint }]} />
+          </View>
+          <Text style={styles.sharePercent}>{share > 0 && share < 0.01 ? "<1%" : `${Math.round(share * 100)}%`}</Text>
+        </View>
+      )}
     </View>
   );
 }
 
-const CHART_HEIGHT = 190;
-const CHART_LEFT = 46;
-const CHART_BOTTOM = 22;
-const CHART_TOP = 8;
-const CHART_RIGHT = 8;
+const CHART_HEIGHT = 172;
+const CHART_TOP = 10;
+const CHART_BOTTOM = 24;
+const CHART_RIGHT = 6;
 
 /** Each agent's line over its own soft area, not stacked; a finger on the
- *  chart reads out that bucket. */
+ *  chart reads out that day (hour, week, month), the latest until then. */
 function Chart({ usage, metric, kinds, dark, pointing }: {
   usage: Usage; metric: Metric; kinds: string[]; dark: boolean; pointing?: number;
 }) {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const [width, setWidth] = useState(0);
-  const [selected, setSelected] = useState<number | null>(pointing ?? null);
   const buckets = usage.buckets ?? [];
+  const [selected, setSelected] = useState<number | null>(pointing ?? null);
+  const shown = selected !== null && selected < buckets.length ? selected : buckets.length - 1;
   const unit = unitOf(usage);
   const cost = metric === "cost";
   const top = Math.max(0, ...buckets.flatMap((bucket) => kinds.map((kind) => bucketValue(bucket, kind, metric))));
   const axis = niceAxis(top, metric);
+  const steps: number[] = [];
+  for (let value = 0; value <= axis.top + axis.step / 2; value += axis.step) steps.push(value);
+  const axisText = (value: number) => (cost ? axisMoney(value, axis.step) : tokens(value));
+  // Room for the longest of the axis's labels, "$10" or "15.0M".
+  const CHART_LEFT = Math.max(28, Math.max(...steps.map((value) => axisText(value).length)) * scaled(6) + 10);
   const plotWidth = Math.max(0, width - CHART_LEFT - CHART_RIGHT);
   const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM;
   const x = (index: number) => CHART_LEFT + (buckets.length <= 1 ? plotWidth / 2 : (index * plotWidth) / (buckets.length - 1));
@@ -525,80 +603,96 @@ function Chart({ usage, metric, kinds, dark, pointing }: {
     setSelected(Math.min(buckets.length - 1, Math.max(0, at)));
   };
 
-  const steps: number[] = [];
-  for (let value = 0; value <= axis.top + axis.step / 2; value += axis.step) steps.push(value);
-  const marks = buckets.length > 0 ? [0, Math.floor((buckets.length - 1) / 2), buckets.length - 1] : [];
-  const bucket = selected !== null ? buckets[selected] : undefined;
+  // A week of days is marked day by day, as the board does; longer ranges
+  // at their ends and middle.
+  const daily = unit === "day" && buckets.length <= 8;
+  const marks = daily
+    ? buckets.map((_, index) => index)
+    : buckets.length > 0 ? [0, Math.floor((buckets.length - 1) / 2), buckets.length - 1] : [];
+  const bucket = shown >= 0 ? buckets[shown] : undefined;
 
   return (
-    <View style={styles.chartCard}>
+    <View style={[styles.card, styles.chartCard]}>
       <View
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
+        onResponderTerminationRequest={() => false}
         onResponderGrant={(event) => pick(event.nativeEvent.locationX)}
         onResponderMove={(event) => pick(event.nativeEvent.locationX)}
         accessibilityLabel={`${unitAdjective(unit)} ${cost ? "cost" : "tokens"} chart`}
       >
         {width > 0 ? (
           <Svg width={width} height={CHART_HEIGHT}>
-            {steps.map((value) => (
+            {steps.map((value, index) => (
               <Line key={`g${value}`} x1={CHART_LEFT} x2={width - CHART_RIGHT} y1={y(value)} y2={y(value)}
-                stroke={color.line} strokeWidth={1} />
+                stroke={index === 0 ? color.cardEdge : color.divider} strokeWidth={1} />
             ))}
             {steps.map((value) => (
-              <SvgText key={`l${value}`} x={CHART_LEFT - 6} y={y(value) + 3.5} fontSize={scaled(9.5)} fill={color.muted}
+              <SvgText key={`l${value}`} x={CHART_LEFT - 6} y={y(value) + 3.5} fontSize={scaled(10)} fill={color.hint}
                 textAnchor="end" fontFamily={font.sans.fontFamily}>
-                {cost ? axisMoney(value, axis.step) : tokens(value)}
+                {axisText(value)}
               </SvgText>
             ))}
             {[...kinds].reverse().map((kind) => {
-              const points = buckets.map((bucket, index) => ({ x: x(index), y: y(bucketValue(bucket, kind, metric)) }));
+              const points = buckets.map((each, index) => ({ x: x(index), y: y(bucketValue(each, kind, metric)) }));
               const line = monotonePath(points);
               if (!line) return null;
               const area = `${line}L${x(buckets.length - 1)},${y(0)}L${x(0)},${y(0)}Z`;
               const tint = agentColor(kind, dark);
               return (
                 <G key={kind}>
-                  <Path d={area} fill={tint} fillOpacity={0.09} />
-                  <Path d={line} stroke={tint} strokeWidth={1.6} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+                  <Path d={area} fill={tint} fillOpacity={0.1} />
+                  <Path d={line} stroke={tint} strokeWidth={1.8} fill="none" strokeLinejoin="round" strokeLinecap="round" />
                 </G>
               );
             })}
             {bucket ? (
-              <Line x1={x(selected!)} x2={x(selected!)} y1={CHART_TOP} y2={CHART_TOP + plotHeight}
-                stroke={color.muted} strokeOpacity={0.6} strokeWidth={1} />
+              <G>
+                <Line x1={x(shown)} x2={x(shown)} y1={CHART_TOP} y2={CHART_TOP + plotHeight}
+                  stroke={color.quiet} strokeWidth={1} strokeDasharray="3 3" />
+                {kinds.map((kind) => (
+                  <Circle key={kind} cx={x(shown)} cy={y(bucketValue(bucket, kind, metric))} r={4}
+                    fill={color.card} stroke={agentColor(kind, dark)} strokeWidth={2} />
+                ))}
+              </G>
             ) : null}
-            {marks.map((index, place) => (
-              <SvgText key={`x${index}-${place}`} x={x(index)} y={CHART_HEIGHT - 5} fontSize={scaled(9.5)} fill={color.muted}
-                textAnchor={place === 0 ? "start" : place === 2 ? "end" : "middle"} fontFamily={font.sans.fontFamily}>
-                {axisLabel(unit, new Date(buckets[index].start), span)}
-              </SvgText>
-            ))}
+            {marks.map((index, place) => {
+              const on = daily && index === shown;
+              const anchor = place === 0 ? "start" : index === buckets.length - 1 ? "end" : "middle";
+              return (
+                <SvgText key={`x${index}-${place}`} x={x(index)} y={CHART_HEIGHT - 6} fontSize={scaled(10)}
+                  fill={on ? color.text : color.hint} fontWeight={on ? "600" : "400"}
+                  textAnchor={anchor} fontFamily={on ? font.sansBold.fontFamily : font.sans.fontFamily}>
+                  {daily ? dayMark(new Date(buckets[index].start)) : axisLabel(unit, new Date(buckets[index].start), span)}
+                </SvgText>
+              );
+            })}
           </Svg>
-        ) : <View style={{ height: CHART_HEIGHT }} />}
-      </View>
-      <View style={styles.readout}>
-        {bucket ? (
-          <>
-            <Text style={styles.readoutTitle}>{momentLabel(unit, new Date(bucket.start))}</Text>
-            {kinds.map((kind) => (
-              <View key={kind} style={styles.readoutRow}>
-                <AgentIcon kind={kind} size={13} />
-                <Text style={styles.readoutName}>{agentLabel(kind).name}</Text>
-                <Text style={styles.readoutValue}>{format(bucketValue(bucket, kind, metric))}</Text>
-              </View>
-            ))}
-            <View style={styles.readoutRule} />
-            <View style={styles.readoutRow}>
-              <Text style={styles.readoutName}>Total</Text>
-              <Text style={styles.readoutValue}>{format(kinds.reduce((sum, kind) => sum + bucketValue(bucket, kind, metric), 0))}</Text>
-            </View>
-          </>
         ) : (
-          <Text style={styles.hint}>Touch the chart to read out any {unitNoun(unit).toLowerCase()}.</Text>
+          <View style={{ height: CHART_HEIGHT }} />
         )}
       </View>
+      {bucket ? (
+        <View style={styles.readout}>
+          <Text style={styles.readoutTitle}>{momentLabel(unit, new Date(bucket.start))}</Text>
+          {kinds.map((kind) => (
+            <View key={kind} style={styles.readoutRow}>
+              <View style={[styles.dot, { backgroundColor: agentColor(kind, dark) }]} />
+              <Text style={styles.readoutName}>{agentLabel(kind).name}</Text>
+              <Text style={styles.readoutValue}>{format(bucketValue(bucket, kind, metric))}</Text>
+            </View>
+          ))}
+          <View style={styles.readoutRule} />
+          <View style={styles.readoutRow}>
+            <Text style={[styles.readoutName, styles.readoutTotal]}>Total</Text>
+            <Text style={[styles.readoutValue, styles.readoutTotal]}>
+              {format(kinds.reduce((total, kind) => total + bucketValue(bucket, kind, metric), 0))}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      <Text style={styles.hint}>Touch the chart to read any {unitNoun(unit).toLowerCase()}.</Text>
     </View>
   );
 }
@@ -607,34 +701,36 @@ function Stat({ label, value }: { label: string; value: string }) {
   const styles = useStyles(makeStyles);
   return (
     <View style={styles.stat}>
-      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={styles.detail}>{label}</Text>
       <Text style={styles.statValue}>{value}</Text>
     </View>
   );
 }
 
+/** What it went on: reading the cache and writing it, output, and input
+ *  the cache didn't cover. */
 function ByKind({ usage, metric, dark }: { usage: Usage; metric: Metric; dark: boolean }) {
   const styles = useStyles(makeStyles);
   const cost = metric === "cost";
   const source = cost ? usage.cost : usage.tokens;
   const colors = kindColors(dark);
   const kinds = [
-    { name: "Input", value: source.input, color: colors.input },
-    { name: "Cache read", value: source.cacheRead, color: colors.cacheRead },
-    { name: "Cache write", value: source.cacheWrite, color: colors.cacheWrite },
+    { name: "Reading the cache", value: source.cacheRead, color: colors.cacheRead },
+    { name: "Writing the cache", value: source.cacheWrite, color: colors.cacheWrite },
     { name: "Output", value: source.output, color: colors.output },
+    { name: "Uncached input", value: source.input, color: colors.input },
   ];
-  const sum = kinds.reduce((total, kind) => total + kind.value, 0);
+  const all = kinds.reduce((total, kind) => total + kind.value, 0);
   return (
-    <View style={styles.kinds}>
+    <View style={[styles.card, styles.kinds]}>
       <View style={styles.kindBar}>
         {kinds.filter((kind) => kind.value > 0).map((kind) => (
-          <View key={kind.name} style={[styles.kindPart, { flexGrow: Math.max(kind.value / Math.max(sum, 1e-9), 0.015), backgroundColor: kind.color }]} />
+          <View key={kind.name} style={{ flexGrow: Math.max(kind.value / Math.max(all, 1e-9), 0.01), flexBasis: 0, backgroundColor: kind.color }} />
         ))}
       </View>
       <View style={styles.legend}>
         {kinds.map((kind) => (
-          <View key={kind.name} style={styles.legendItem}>
+          <View key={kind.name} style={styles.legendRow}>
             <View style={[styles.swatch, { backgroundColor: kind.color }]} />
             <Text style={styles.legendName}>{kind.name}</Text>
             <Text style={styles.legendValue}>{cost ? money(kind.value) : tokens(kind.value)}</Text>
@@ -645,144 +741,142 @@ function ByKind({ usage, metric, dark }: { usage: Usage; metric: Metric; dark: b
   );
 }
 
-/** Each model's part, or each bucket's, with a line as long as its share. */
-function Breakdown({ usage, metric, by, dark }: {
-  usage: Usage; metric: Metric; by: "model" | "bucket"; dark: boolean;
-}) {
+/** Each model's part, or each day's (hour's, week's, month's), latest first. */
+function Breakdown({ usage, metric, by }: { usage: Usage; metric: Metric; by: "model" | "bucket" }) {
   const styles = useStyles(makeStyles);
   const cost = metric === "cost";
   const unit = unitOf(usage);
-  const all = (t: Usage["tokens"]) => t.input + t.cacheRead + t.cacheWrite + t.output;
-  const grand = cost ? all(usage.cost) : all(usage.tokens);
   const kinds = (usage.agents ?? []).map((agent) => agent.kind);
+  const format = (value: number) => (cost ? money(value) : tokens(value));
   const rows = by === "model"
     ? [...(usage.models ?? [])]
-        .sort((a, b) => cost ? (b.cost - a.cost) || (all(b.tokens) - all(a.tokens)) : all(b.tokens) - all(a.tokens))
-        .map((model) => ({
-          key: `${model.kind}/${model.model}`, name: model.model || "Unknown model", kind: model.kind as string | undefined,
-          cost: model.priced ? model.cost : undefined, tokens: all(model.tokens), note: modelNote(model, metric),
-          parts: [] as { kind: string; value: number }[],
-        }))
+        .sort((a, b) => (cost ? (b.cost - a.cost) || (sum(b.tokens) - sum(a.tokens)) : sum(b.tokens) - sum(a.tokens)))
+        .map((model) => {
+          const note = modelNote(model, metric);
+          const other = cost ? `${tokens(sum(model.tokens))} tokens` : model.priced ? money(model.cost) : "";
+          return {
+            key: `${model.kind}/${model.model}`,
+            name: model.model || "Unknown model",
+            mono: true,
+            value: cost ? (model.priced ? money(model.cost) : "—") : tokens(sum(model.tokens)),
+            detail: [agentLabel(model.kind).name, other, note, cost && !model.priced ? "no known price" : ""].filter(Boolean).join(" · "),
+          };
+        })
     : [...(usage.buckets ?? [])].reverse().flatMap((bucket) => {
-        const count = Object.values(bucket.tokens ?? {}).reduce((sum, value) => sum + value, 0);
-        if (count <= 0) return [];
+        const total = kinds.reduce((all, kind) => all + bucketValue(bucket, kind, metric), 0);
+        if (total <= 0) return [];
         return [{
-          key: String(bucket.start), name: rowLabel(unit, new Date(bucket.start)), kind: undefined as string | undefined,
-          cost: Object.values(bucket.cost ?? {}).reduce((sum, value) => sum + value, 0) as number | undefined, tokens: count,
-          note: undefined as string | undefined, parts: kinds.map((kind) => ({ kind, value: bucketValue(bucket, kind, metric) })),
+          key: String(bucket.start),
+          name: rowLabel(unit, new Date(bucket.start)),
+          mono: false,
+          value: format(total),
+          detail: kinds
+            .filter((kind) => bucketValue(bucket, kind, metric) > 0)
+            .map((kind) => `${agentLabel(kind).name} ${format(bucketValue(bucket, kind, metric))}`)
+            .join(" · "),
         }];
       });
-  const shareOf = (row: (typeof rows)[number]) => fraction(cost ? row.cost ?? 0 : row.tokens, grand);
-  const most = Math.max(0, ...rows.map(shareOf));
 
   return (
-    <View>
-      {rows.map((row, index) => {
-        const share = shareOf(row);
-        const length = `${Math.max((share / Math.max(most, 1e-9)) * 100, 2)}%` as const;
-        const partsSum = row.parts.reduce((sum, part) => sum + part.value, 0);
-        return (
-          <View key={row.key}>
-            {index > 0 ? <View style={styles.divider} /> : null}
-            <View style={styles.breakdownRow}>
-              <Text style={styles.rank}>{index + 1}</Text>
-              <View style={styles.breakdownMain}>
-                <View style={styles.breakdownName}>
-                  {row.kind ? <AgentIcon kind={row.kind} size={14} /> : null}
-                  <Text style={styles.modelName} numberOfLines={1}>{row.name}</Text>
-                </View>
-                <View style={[styles.shareTrack, { width: length }]}>
-                  {row.kind ? (
-                    <View style={[styles.sharePart, { flexGrow: 1, backgroundColor: agentColor(row.kind, dark) }]} />
-                  ) : row.parts.filter((part) => part.value > 0).map((part) => (
-                    <View key={part.kind} style={[styles.sharePart, { flexGrow: part.value / Math.max(partsSum, 1e-9), backgroundColor: agentColor(part.kind, dark) }]} />
-                  ))}
-                </View>
-                {row.note ? <Text style={styles.modelNote} numberOfLines={2}>{row.note}</Text> : null}
-              </View>
-              <View style={styles.breakdownNumbers}>
-                <Text style={styles.breakdownValue}>
-                  {cost ? (row.cost === undefined ? "—" : money(row.cost)) : tokens(row.tokens)}
-                </Text>
-                <Text style={styles.breakdownDetail}>
-                  {cost && row.cost === undefined ? "No known price" : `${percent(share)} · ${cost ? tokens(row.tokens) : row.cost === undefined ? "—" : money(row.cost)}`}
-                </Text>
-              </View>
-            </View>
+    <View style={styles.card}>
+      {rows.map((row, index) => (
+        <View key={row.key} style={[styles.breakdownRow, index < rows.length - 1 && styles.divided]}>
+          <View style={styles.breakdownBody}>
+            <Text style={[styles.breakdownName, row.mono && styles.mono]} numberOfLines={1}>{row.name}</Text>
+            {row.detail ? <Text style={styles.detail} numberOfLines={2}>{row.detail}</Text> : null}
           </View>
-        );
-      })}
-      {rows.length === 0 ? <Text style={[styles.hint, { paddingVertical: space.lg }]}>Nothing to break down.</Text> : null}
+          <Text style={styles.breakdownValue}>{row.value}</Text>
+        </View>
+      ))}
+      {rows.length === 0 ? <Text style={[styles.note, styles.nothing]}>Nothing to break down.</Text> : null}
     </View>
   );
 }
 
-const makeSiteStyles = (c: Palette) =>
+const makeStyles = (c: Palette) =>
   StyleSheet.create({
-    iconButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-    controls: { gap: space.sm, marginTop: space.md },
-    metric: { width: 270 },
-    note: { ...font.sans, fontSize: size.caption, color: c.muted, lineHeight: size.caption * 1.4 },
-    partialNote: { marginTop: space.md, marginHorizontal: space.xxs },
-    emptyUsage: { marginTop: space.lg },
-    skipped: { marginTop: space.lg },
-    link: { ...font.sansMedium, fontSize: size.caption, color: c.workingText, marginTop: space.sm },
-    problem: { marginTop: space.xl },
-    loading: { marginTop: space.xxl, alignItems: "center", gap: space.md },
-    summary: { marginTop: space.xl, marginBottom: space.xs },
-    total: { ...font.sansBold, fontSize: size.display, color: c.text, fontVariant: ["tabular-nums"] },
-    subtle: { ...font.sans, fontSize: size.caption, color: c.muted, marginTop: 2 },
-    divider: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
-    agentRow: { paddingVertical: space.md, gap: 3 },
-    agentLine: { flexDirection: "row", alignItems: "center", gap: 7 },
-    dot: { width: 7, height: 7, borderRadius: 4 },
-    agentName: { ...font.sansMedium, fontSize: size.body, color: c.text, flexShrink: 1 },
-    agentSessions: { ...font.sans, fontSize: size.label, color: c.muted, flexShrink: 2 },
-    agentValue: { ...font.sansMedium, fontSize: size.body, color: c.text, marginLeft: "auto", fontVariant: ["tabular-nums"] },
-    agentShare: { ...font.sans, fontSize: size.label, color: c.muted, marginLeft: 14 },
-    chartCard: { paddingTop: space.md, paddingBottom: space.md },
-    readout: { marginTop: space.sm, paddingTop: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.line, gap: 4 },
-    readoutTitle: { ...font.sansMedium, fontSize: size.label, color: c.muted, marginBottom: 2 },
-    readoutRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-    readoutName: { ...font.sans, fontSize: size.caption, color: c.textSecondary, flex: 1 },
-    readoutValue: { ...font.sansMedium, fontSize: size.caption, color: c.text, fontVariant: ["tabular-nums"] },
-    readoutRule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginVertical: 2 },
-    hint: { ...font.sans, fontSize: size.label, color: c.faint },
-    stats: { flexDirection: "row", flexWrap: "wrap", paddingVertical: space.md, rowGap: space.md },
-    stat: { width: "50%", gap: 2 },
-    statLabel: { ...font.sans, fontSize: size.label, color: c.muted },
-    statValue: { ...font.sansMedium, fontSize: size.title, color: c.text, fontVariant: ["tabular-nums"] },
-    kinds: { paddingVertical: space.lg, gap: space.md },
-    kindBar: { flexDirection: "row", height: 8, gap: 3 },
-    kindPart: { borderRadius: 4, flexBasis: 0, minWidth: 6 },
-    legend: { flexDirection: "row", flexWrap: "wrap", columnGap: space.lg, rowGap: space.sm },
-    legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
-    swatch: { width: 9, height: 9, borderRadius: 2 },
-    legendName: { ...font.sans, fontSize: size.label, color: c.muted },
-    legendValue: { ...font.sansMedium, fontSize: size.label, color: c.text, fontVariant: ["tabular-nums"] },
-    breakdownHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: space.lg, marginBottom: space.xxs },
-    breakdownSwitch: { width: 180 },
-    sectionTitle: { ...eyebrow(c), marginLeft: space.xxs },
-    card: { backgroundColor: c.surface, borderRadius: radius.xl, paddingHorizontal: space.lg, ...edged(c, 3), marginBottom: 3 },
-    breakdownRow: { flexDirection: "row", alignItems: "center", paddingVertical: space.md, gap: space.sm },
-    rank: { ...font.sans, fontSize: size.label, color: c.muted, width: 18, fontVariant: ["tabular-nums"] },
-    breakdownMain: { flex: 1, gap: 6, minWidth: 0 },
-    breakdownName: { flexDirection: "row", alignItems: "center", gap: 6 },
-    modelName: { ...font.sans, fontSize: size.caption, color: c.text, flexShrink: 1 },
-    modelNote: { ...font.sans, fontSize: size.label, color: c.muted, fontVariant: ["tabular-nums"] },
-    shareTrack: { height: 2.5, borderRadius: 2, overflow: "hidden", flexDirection: "row" },
-    sharePart: { height: 2.5, flexBasis: 0 },
-    breakdownNumbers: { alignItems: "flex-end", gap: 2 },
-    breakdownValue: { ...font.sansMedium, fontSize: size.caption, color: c.text, fontVariant: ["tabular-nums"] },
-    breakdownDetail: { ...font.sans, fontSize: size.label, color: c.muted, fontVariant: ["tabular-nums"] },
+    page: { flex: 1, backgroundColor: c.page },
+    bar: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 4, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    title: {
+      ...font.display,
+      fontSize: scaled(30),
+      lineHeight: scaled(36),
+      letterSpacing: -0.6,
+      color: c.text,
+      paddingHorizontal: 20,
+      paddingTop: 8,
+    },
+    feed: { paddingHorizontal: 16, paddingTop: 14 },
+    devices: { marginTop: 12 },
+    limits: { marginTop: 12 },
+    tabs: { flexDirection: "row", padding: 3, borderRadius: 20, borderWidth: 1, borderColor: c.cardEdge, backgroundColor: c.card },
+    tabsSmall: { padding: 2, borderRadius: 16 },
+    tab: { flex: 1, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+    tabSmall: { flex: 0, height: 26, borderRadius: 13, paddingHorizontal: 12 },
+    tabOn: { backgroundColor: c.tile },
+    tabText: { ...font.sansMedium, fontSize: scaled(13.5), color: c.quiet },
+    tabTextSmall: { fontSize: scaled(12.5) },
+    tabTextOn: { ...font.sansBold, color: c.text },
+    heading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 4, paddingTop: 24, paddingBottom: 10 },
+    headingText: { ...font.sansBold, fontSize: scaled(17), letterSpacing: -0.2, color: c.text },
+    card: { backgroundColor: c.card, borderWidth: 1, borderColor: c.cardEdge, borderRadius: 20, overflow: "hidden" },
+    divided: { borderBottomWidth: StyleSheet.hairlineWidth * 2, borderBottomColor: c.divider },
+    detail: { ...font.sans, fontSize: scaled(12.5), lineHeight: scaled(17), color: c.quiet },
+    mono: { ...font.monoMedium },
+    dot: { width: 8, height: 8, borderRadius: 4 },
+    total: { paddingHorizontal: 4, paddingTop: 22, gap: 4 },
+    totalValue: { ...font.sansBold, fontSize: scaled(34), lineHeight: scaled(40), letterSpacing: -0.8, color: c.text, fontVariant: ["tabular-nums"] },
+    agents: { marginTop: 18 },
+    agent: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
+    agentLine: { flexDirection: "row", alignItems: "center", gap: 9 },
+    agentName: { ...font.sansBold, fontSize: scaled(15), color: c.text, flexShrink: 1 },
+    agentSessions: { flex: 1 },
+    agentValue: { ...font.sansMedium, fontSize: scaled(15), color: c.text, fontVariant: ["tabular-nums"] },
+    shareLine: { flexDirection: "row", alignItems: "center", gap: 10 },
+    shareTrack: { flex: 1, height: 4, borderRadius: 2, backgroundColor: c.tile, overflow: "hidden" },
+    shareFill: { height: 4, borderRadius: 2 },
+    sharePercent: { ...font.sans, fontSize: scaled(12), color: c.quiet, minWidth: 34, textAlign: "right", fontVariant: ["tabular-nums"] },
+    chartCard: { paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
+    readout: { backgroundColor: c.tile, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, gap: 7 },
+    readoutTitle: { ...font.sansBold, fontSize: scaled(13), color: c.text },
+    readoutRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+    readoutName: { ...font.sans, fontSize: scaled(13.5), color: c.subtle, flex: 1 },
+    readoutValue: { ...font.sansMedium, fontSize: scaled(13.5), color: c.text, fontVariant: ["tabular-nums"] },
+    readoutTotal: { ...font.sansBold, color: c.text },
+    readoutRule: { height: 1, backgroundColor: c.cardEdge },
+    hint: { ...font.sans, fontSize: scaled(12), color: c.hint },
+    stats: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    stat: {
+      flexBasis: "47%",
+      flexGrow: 1,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      borderRadius: 16,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      gap: 4,
+    },
+    statWide: { flexBasis: "100%", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+    statBody: { gap: 4 },
+    statValue: { ...font.sansBold, fontSize: scaled(17), color: c.text, fontVariant: ["tabular-nums"] },
+    statNote: { maxWidth: 160, textAlign: "right" },
+    kinds: { paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
+    kindBar: { flexDirection: "row", height: 10, borderRadius: 5, overflow: "hidden", gap: 2 },
+    legend: { gap: 9 },
+    legendRow: { flexDirection: "row", alignItems: "center", gap: 9 },
+    swatch: { width: 9, height: 9, borderRadius: 3 },
+    legendName: { ...font.sans, fontSize: scaled(14), color: c.subtle, flex: 1 },
+    legendValue: { ...font.sansMedium, fontSize: scaled(14), color: c.text, fontVariant: ["tabular-nums"] },
+    breakdownRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
+    breakdownBody: { flex: 1, minWidth: 0, gap: 2 },
+    breakdownName: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
+    breakdownValue: { ...font.sansMedium, fontSize: scaled(14.5), color: c.text, fontVariant: ["tabular-nums"] },
+    nothing: { padding: 16 },
+    note: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(19), color: c.quiet },
+    partial: { marginTop: 14, paddingHorizontal: 4 },
+    empty: { marginTop: 22, paddingHorizontal: 4 },
+    link: { ...font.sansMedium, fontSize: scaled(13.5), color: c.workingText, marginTop: 8 },
+    problem: { marginTop: 22, paddingHorizontal: 4 },
+    reading: { marginTop: 40, alignItems: "center", gap: 12 },
   });
-
-const makeClassicStyles = (c: Palette) =>
-  StyleSheet.create({
-    sectionTitle: { ...font.sansBold, fontSize: size.caption, color: c.muted, marginLeft: space.xxs },
-    card: { backgroundColor: c.surface, borderRadius: radius.xl, paddingHorizontal: space.lg, borderWidth: 1, borderColor: c.line },
-  });
-
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
-const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;

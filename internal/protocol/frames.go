@@ -116,7 +116,11 @@ const (
 	// A paired phone can browse launchable folders beneath the Mac user's home
 	// and start a new local agent process in one of them.
 	ReqListDirectories RequestType = "list_directories"
-	ReqStartSession    RequestType = "start_session"
+	// ReqReadPicture asks for a picture in a folder ReqListDirectories may
+	// browse (Path), shrunk to Size pixels across, for choosing a project's
+	// picture from the Mac's files. Answered with an EvtPicture.
+	ReqReadPicture  RequestType = "read_picture"
+	ReqStartSession RequestType = "start_session"
 	// ReqListFolders names every directory an agent has ever run in, with a
 	// count. It is what the folder filter's Recent list shows, and the only
 	// route to a directory the browser cannot reach: that one skips
@@ -219,6 +223,11 @@ const (
 	// ReqGitCreatePR pushes what isn't pushed and opens a pull request with
 	// the GitHub CLI. Each is answered with EvtGit, the branch as it stands
 	// after, and what was done.
+	// ReqUndoChange puts one change in a file back as it was, in the folder
+	// of the session named by SessionID: Path is the file, Undo the change's
+	// lines. Answered with EvtChangeUndone, or an error when the file no
+	// longer has the change where it was.
+	ReqUndoChange  RequestType = "undo_change"
 	ReqGitStatus   RequestType = "git_status"
 	ReqGitCommit   RequestType = "git_commit"
 	ReqGitPush     RequestType = "git_push"
@@ -295,6 +304,10 @@ type Request struct {
 	Device *DeviceInfo `json:"device,omitempty"`
 	// DeviceID names the device on ReqRemoveDevice, as EvtDevices lists it.
 	DeviceID string `json:"deviceId,omitempty"`
+	// Change is ReqChangePrefs's change, and ReqProjectPicture's project.
+	Change *PrefsChange `json:"change,omitempty"`
+	// Seed is ReqSeedPrefs's prefs.
+	Seed *PrefsSeed `json:"seed,omitempty"`
 	// Alerts is the choice on ReqSetAgentAlerts.
 	Alerts *bool `json:"alerts,omitempty"`
 	// Port names the server on ReqOpenServer and ReqCloseServer.
@@ -303,6 +316,10 @@ type Request struct {
 	// or relative to the Mac user's home for launch directory requests. It is
 	// never an absolute path supplied by the phone.
 	Path string `json:"path,omitempty"`
+	// WithPictures asks ReqListDirectories for the folder's pictures too.
+	WithPictures bool `json:"withPictures,omitempty"`
+	// Size is how many pixels across ReqReadPicture's picture is wanted.
+	Size int `json:"size,omitempty"`
 	// Offset is where a chunk request starts reading, in bytes.
 	Offset int64 `json:"offset,omitempty"`
 	// UploadIDs names images the phone left with the relay, to be collected by
@@ -332,6 +349,8 @@ type Request struct {
 	// Paths are the files ReqGitCommit commits, relative to the session's
 	// directory as ReqListChanges names them.
 	Paths []string `json:"paths,omitempty"`
+	// Undo is the change ReqUndoChange puts back.
+	Undo *UndoChange `json:"undo,omitempty"`
 	// Force removes a worktree with uncommitted changes or an agent in it,
 	// on ReqRemoveWorktree, and reads plan limits again on ReqLimits.
 	Force bool `json:"force,omitempty"`
@@ -378,9 +397,11 @@ const (
 	EvtError          EventType = "error"
 	EvtWorkspace      EventType = "workspace"
 	EvtGit            EventType = "git"
+	EvtChangeUndone   EventType = "change_undone"
 	EvtWorktree       EventType = "worktree"
 	EvtWorktrees      EventType = "worktrees"
 	EvtDirectories    EventType = "directories"
+	EvtPicture        EventType = "picture"
 	EvtSessionStarted EventType = "session_started"
 	// EvtFolders answers ReqListFolders.
 	EvtFolders EventType = "folders"
@@ -446,6 +467,11 @@ type Event struct {
 	Limits    *Limits          `json:"limits,omitempty"`
 	PairCode  *PairCode        `json:"pairCode,omitempty"`
 	Devices   []Device         `json:"devices,omitempty"`
+	// Prefs answers ReqPrefs, ReqChangePrefs and ReqSeedPrefs, and comes
+	// to every app when they change.
+	Prefs *Prefs `json:"prefs,omitempty"`
+	// ProjectPicture answers ReqProjectPicture.
+	ProjectPicture *ProjectPicture `json:"projectPicture,omitempty"`
 	// Device is the device that has just paired, on EvtDevicePaired.
 	Device *Device        `json:"device,omitempty"`
 	Search *SearchResults `json:"search,omitempty"`
@@ -454,7 +480,13 @@ type Event struct {
 	Closed bool `json:"closed,omitempty"`
 	// Directory names only; the app never needs the Mac's absolute home path.
 	Directories []string `json:"directories,omitempty"`
-	Path        string   `json:"path,omitempty"`
+	// Pictures are the pictures in the folder, on an EvtDirectories asked
+	// WithPictures: [] for none, so a phone can tell a Mac too old to list
+	// them, which leaves it out.
+	Pictures []string `json:"pictures,omitzero"`
+	// Picture answers ReqReadPicture.
+	Picture *PictureContent `json:"picture,omitempty"`
+	Path    string          `json:"path,omitempty"`
 	// Folders carries agent counts. On EvtFolders it is the whole answer; on
 	// EvtDirectories it rides alongside Directories, one entry per browsable
 	// child that has agents under it, so a phone too old to know the field
@@ -787,4 +819,13 @@ type NotifyPrefs struct {
 	// Agents: each agent's own alerts even while Agentman is on and speaks
 	// for them. Absent means no.
 	Agents *bool `json:"agents,omitempty"`
+}
+
+// UndoChange is one change in a file, as its diff gave it: where its lines
+// start in the file now, the lines it made there (with those around them),
+// and the lines it replaced.
+type UndoChange struct {
+	NewStart int      `json:"newStart"`
+	NewLines []string `json:"newLines"`
+	OldLines []string `json:"oldLines"`
 }

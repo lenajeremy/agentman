@@ -284,6 +284,12 @@ var taskChrome = regexp.MustCompile(`^\s*(?:\d+\s+tasks?\b|[✔✓✗☐☒◻�
 // the guard that keeps numbered prose from becoming remotely answerable.
 var footerContinuation = regexp.MustCompile(`(?i)(?:esc to cancel|ctrl\s*\+\S+\s+to|switch questions|\bin vim\b|n to add notes|tab/arrow keys)`)
 
+// moreAbove is the note Claude Code draws under a form taller than its
+// terminal ("↑ 3 more lines"): the form's top, its tabs and the start of the
+// question, is off screen, while the options under it are all there. A note
+// that more is below ("↓") is not accepted: options could be hidden there.
+var moreAbove = regexp.MustCompile(`^\s*↑\s*\d+\s+more\s+lines?\s*$`)
+
 // bareChatLine is Claude's conversation escape hatch in the side-by-side
 // preview layout. Other layouts number the same row, so both shapes need to be
 // excluded from answer options and from option descriptions.
@@ -409,6 +415,7 @@ func detectMenu(lines []string) *Question {
 	// normal prompt.
 	footerSeen := false
 	amendWithTab := false
+	clippedAbove := false
 	for _, line := range lines[last+1:] {
 		if strings.Contains(strings.ToLower(line), "tab to amend") {
 			amendWithTab = true
@@ -419,6 +426,10 @@ func detectMenu(lines []string) *Question {
 			continue
 		}
 		if bareChatLine.MatchString(menuLine) {
+			continue
+		}
+		if !footerSeen && moreAbove.MatchString(menuLine) {
+			clippedAbove = true
 			continue
 		}
 		if footerLine.MatchString(line) {
@@ -656,12 +667,16 @@ func detectMenu(lines []string) *Question {
 	// so walking further only risks dragging in unrelated transcript.
 	var context []string
 	bounded := false
+	// Whether every line of text gathered sits behind Claude's bar.
+	allBarred := true
 	for i := first - 1; i >= 0 && len(context) < 14; i-- {
 		trimmed := strings.TrimSpace(lines[i])
 		// Claude 2.1.322 sets a long question in a form behind a bar, one a
 		// line. A box has one on both sides; this has it on the left only.
+		barredLine := false
 		if rest, barred := strings.CutPrefix(trimmed, "│"); barred && !strings.HasSuffix(rest, "│") {
 			trimmed = strings.TrimSpace(rest)
+			barredLine = true
 		}
 		if progressLine.MatchString(lines[i]) {
 			break
@@ -696,14 +711,23 @@ func detectMenu(lines []string) *Question {
 		if strings.Contains(trimmed, "automatically") {
 			trimmed = countdown.ReplaceAllString(trimmed, "soon")
 		}
+		if !barredLine {
+			allBarred = false
+		}
 		context = append(context, trimmed)
 	}
+	// A Claude form whose top is off screen (2.1.331 on an 80×24 pane, which
+	// is what a session nobody has open in a terminal is): no rule is left
+	// above the question, only the rest of it, behind its bar. That is the
+	// question, cut short, rather than the one line an unruled Codex menu
+	// would give.
+	clippedForm := clippedAbove && !bounded && len(context) > 0 && allBarred
 	// context is bottom-up. The question is the complete contiguous text block
 	// immediately above the options, not just its last physical terminal line.
 	// Claude wraps long questions at the pane width and places a blank between
 	// that block and both the option list and any title/detail above it.
 	promptLines := context
-	if !bounded && len(promptLines) > 1 {
+	if !bounded && !clippedForm && len(promptLines) > 1 {
 		// Codex does not rule off its menus. Preserve its established behavior:
 		// the nearest line is the prompt and adjacent usage/chrome text is detail.
 		promptLines = promptLines[:1]
@@ -714,6 +738,9 @@ func detectMenu(lines []string) *Question {
 		prompt := append([]string(nil), promptLines...)
 		slices.Reverse(prompt)
 		q.Prompt = strings.Join(prompt, " ")
+		if clippedForm {
+			q.Prompt = "… " + q.Prompt
+		}
 	}
 	if len(context) > len(promptLines) {
 		rest := context[len(promptLines):]

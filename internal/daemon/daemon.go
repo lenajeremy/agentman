@@ -90,6 +90,8 @@ type Daemon struct {
 	// folderIcons is each folder's favicon or logo, for the apps to show
 	// beside its agents in place of initials.
 	folderIcons *folderIcons
+	// projects is each folder's repository, for the apps to group by.
+	projects *projectRoots
 	// usage reads what the agents spent, for ReqUsage.
 	usage     *usage.Scanner
 	usageOnce sync.Once
@@ -246,6 +248,7 @@ func New(registry *source.Registry, sink Transport) *Daemon {
 		pushedQuestions:    map[string]string{},
 		serverLists:        map[string][]protocol.Server{},
 		folderIcons:        newFolderIcons(),
+		projects:           newProjectRoots(),
 		serverScanInterval: serverScanInterval,
 		seen:               newSeenPaths(),
 		launches:           map[string]string{},
@@ -566,6 +569,11 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 	if d.folderIcons != nil {
 		for i := range found {
 			found[i].FolderIcon = d.folderIcons.lookup(found[i].Cwd)
+		}
+	}
+	if d.projects != nil {
+		for i := range found {
+			found[i].Project = d.projects.lookup(found[i].Cwd)
 		}
 	}
 	d.mu.Lock()
@@ -1159,10 +1167,24 @@ func (d *Daemon) HandleFrom(
 		if err != nil {
 			return protocol.Event{Type: protocol.EvtError, Error: err.Error()}
 		}
-		return protocol.Event{
+		event := protocol.Event{
 			Type: protocol.EvtDirectories, Path: req.Path, Directories: names,
 			Folders: d.annotateDirectories(ctx, req.Path, names),
 		}
+		// Choosing a project's picture: the pictures beside the folders.
+		if req.WithPictures {
+			if event.Pictures, _ = listLaunchPictures(req.Path); event.Pictures == nil {
+				event.Pictures = []string{}
+			}
+		}
+		return event
+
+	case protocol.ReqReadPicture:
+		picture, err := readLaunchPicture(ctx, req.Path, req.Size)
+		if err != nil {
+			return protocol.Event{Type: protocol.EvtError, Path: req.Path, Error: err.Error()}
+		}
+		return protocol.Event{Type: protocol.EvtPicture, Path: req.Path, Picture: &picture}
 
 	case protocol.ReqListFolders:
 		folders, err := d.listFolders(ctx)
@@ -1427,6 +1449,9 @@ func (d *Daemon) HandleFrom(
 	case protocol.ReqGitStatus, protocol.ReqGitCommit, protocol.ReqGitPush, protocol.ReqGitCreatePR:
 		return d.gitAction(ctx, req)
 
+	case protocol.ReqUndoChange:
+		return d.undoChange(req)
+
 	case protocol.ReqCreateWorktree, protocol.ReqListWorktrees, protocol.ReqRemoveWorktree:
 		return d.worktrees(ctx, req)
 
@@ -1566,9 +1591,11 @@ func validateRequest(req protocol.Request) error {
 		req.Type == protocol.ReqCommitDiff || req.Type == protocol.ReqListBranches ||
 		req.Type == protocol.ReqRenameSession || req.Type == protocol.ReqSetAgentAlerts ||
 		req.Type == protocol.ReqListCommands || req.Type == protocol.ReqCommandPanel ||
-		req.Type == protocol.ReqFindFiles || req.Type == protocol.ReqAttachFile ||
+		// A new task's files are found by its folder: there is no session yet.
+		(req.Type == protocol.ReqFindFiles && req.Path == "") || req.Type == protocol.ReqAttachFile ||
 		req.Type == protocol.ReqGitStatus || req.Type == protocol.ReqGitCommit ||
-		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR
+		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR ||
+		req.Type == protocol.ReqUndoChange
 	if requiresSession && (req.SessionID == "" || len(req.SessionID) > maxSessionIDBytes) {
 		return fmt.Errorf("daemon: invalid session id")
 	}
@@ -1588,6 +1615,8 @@ func validateRequest(req protocol.Request) error {
 		return nil
 	case protocol.ReqListDirectories:
 		return validateLaunchPath(req.Path, true)
+	case protocol.ReqReadPicture:
+		return validatePicturePath(req.Path, req.Size)
 	case protocol.ReqCreateDirectory:
 		return validateLaunchPath(req.Path, false)
 	case protocol.ReqListFolders:
@@ -1636,6 +1665,8 @@ func validateRequest(req protocol.Request) error {
 		return nil
 	case protocol.ReqGitCommit:
 		return validateCommit(req.Text, req.Paths)
+	case protocol.ReqUndoChange:
+		return validateUndo(req)
 	case protocol.ReqCreateWorktree, protocol.ReqListWorktrees, protocol.ReqRemoveWorktree:
 		return validateWorktree(req)
 	case protocol.ReqUsage:
@@ -1719,6 +1750,11 @@ func validateRequest(req protocol.Request) error {
 	case protocol.ReqFindFiles:
 		if len(req.Text) > maxMentionQueryBytes || containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: that is too long to look for")
+		}
+		if req.SessionID == "" {
+			if err := validateLaunchPath(req.Path, false); err != nil {
+				return err
+			}
 		}
 		return nil
 	case protocol.ReqRenameSession:

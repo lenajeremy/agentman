@@ -1,24 +1,34 @@
 import Feather from "@expo/vector-icons/Feather";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import Animated, { useAnimatedKeyboard, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ChangeList } from "../../components/ChangeList";
 import { CommitList } from "../../components/CommitList";
 import { ContentColumn } from "../../components/ContentColumn";
 import { FileBadge } from "../../components/FileBadge";
 import { MotionPressable } from "../../components/MotionPressable";
 import { Popover, PopoverItem } from "../../components/Popover";
+import { GlassButton } from "../../components/home/Glass";
+import { useGitState } from "../../components/home/gitState";
+import { ReviewActions, ReviewBody } from "../../components/home/ReviewBody";
+import { TopFade } from "../../components/home/TopFade";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { appendPage, commitMatches } from "../../lib/commits";
+import { askToCompose } from "../../lib/compose";
+import { useFleet } from "../../lib/fleet";
+import { markSeen } from "../../lib/seen";
+import { useManager } from "../../lib/manager";
+import { projectFolder, projectTitle } from "../../lib/today";
 import {
   WorkspaceBranch,
   WorkspaceCommit,
@@ -31,12 +41,20 @@ import { edged, heading } from "../../components/Brand";
 /** A directory listing is worth filtering long before it is worth paging. */
 const FILTER_FROM_ENTRIES = 8;
 
-type Tab = "files" | "changes" | "commits";
+// Review first, as the board has it: what the agent changed, to look over
+// and commit; then the folder's files; then its history.
+type Tab = "review" | "files" | "history";
 const TABS: { value: Tab; label: string }[] = [
+  { value: "review", label: "Review" },
   { value: "files", label: "Files" },
-  { value: "changes", label: "Changes" },
-  { value: "commits", label: "Commits" },
+  { value: "history", label: "History" },
 ];
+/** The tab a link names, by its old names too ("changes", "commits"). */
+function tabNamed(name: string | undefined): Tab {
+  if (name === "files") return "files";
+  if (name === "commits" || name === "history") return "history";
+  return "review";
+}
 
 export default function WorkspaceScreen() {
   const {
@@ -64,9 +82,7 @@ export default function WorkspaceScreen() {
   // Openable on any tab. Arriving from "3 files changed" and landing on a
   // directory listing means tapping again to reach the thing that was named on
   // the button you pressed.
-  const [tab, setTab] = useState<Tab>(
-    TABS.find((item) => item.value === tabParam)?.value ?? "files",
-  );
+  const [tab, setTab] = useState<Tab>(() => tabNamed(tabParam));
   const [result, setResult] = useState<WorkspaceResult | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -91,6 +107,67 @@ export default function WorkspaceScreen() {
   const [branchError, setBranchError] = useState("");
   const [headerHeight, setHeaderHeight] = useState(0);
 
+  // Reviewing what it did is seeing it: Today stops offering it to review.
+  const { active } = useFleet();
+  const seenAt = session?.lastActivityAt;
+  useFocusEffect(useCallback(() => {
+    if (session && active) markSeen(active, session);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, session?.id, seenAt]));
+
+  // Review: what Agentman made of the work, the branch, and committing it.
+  const brief = useManager().briefs[sessionId];
+  const { git, setGit, read: readGit } = useGitState(store, sessionId, session?.state);
+  const [acting, setActing] = useState<string | null>(null);
+  const [problem, setProblem] = useState("");
+  // Written here when Agentman can't write the commit message (no API key).
+  const [message, setMessage] = useState<string | null>(null);
+  const [footHeight, setFootHeight] = useState(0);
+  // The foot rides the keyboard while a commit message is written in it.
+  const keyboard = useAnimatedKeyboard();
+  const footStyle = useAnimatedStyle(() => ({
+    bottom: keyboard.height.value,
+    paddingBottom: keyboard.height.value > 0 ? 12 : Math.max(insets.bottom, 12),
+  }));
+  const [refreshing, setRefreshing] = useState(false);
+  const reviewed = tab === "review" ? (result?.changes ?? []) : [];
+  // One git action at a time, its outcome said under the buttons; the list
+  // and the branch are read again after.
+  const act = (label: string, request: Parameters<typeof store.ask>[0]) => {
+    if (acting) return;
+    setActing(label);
+    setProblem("");
+    store
+      .ask(request, 120_000)
+      .then((reply) => {
+        if (reply.git) setGit(reply.git);
+        setMessage(null);
+      })
+      .catch((reason: Error) => {
+        // Agentman couldn't write the message: say why, and take one here.
+        const why = /^write a commit message: (.+)$/i.exec(reason.message)?.[1];
+        if (why && request.type === "git_commit") {
+          setMessage((written) => written ?? "");
+          setProblem(`${why.charAt(0).toUpperCase()}${why.slice(1).replace(/; write the message yourself$/, "")}. Write it here.`);
+          return;
+        }
+        setProblem(reason.message.charAt(0).toUpperCase() + reason.message.slice(1));
+      })
+      .finally(() => {
+        setActing(null);
+        setRefresh((value) => value + 1);
+      });
+  };
+  const commit = () =>
+    act("Committing…", { type: "git_commit", sessionId, text: message?.trim() ?? "", paths: reviewed.map((change) => change.path) });
+  const push = () => act("Pushing…", { type: "git_push", sessionId });
+  // Back to the conversation, its message box ready: the task's own screen
+  // if it is under this one, else in this one's place.
+  const askForChanges = () => {
+    askToCompose(sessionId);
+    router.dismissTo({ pathname: "/session/[id]", params: { id: sessionId } });
+  };
+
   useEffect(() => {
     let current = true;
     generation.current += 1;
@@ -104,15 +181,15 @@ export default function WorkspaceScreen() {
     void store
       .workspace(
         sessionId,
-        tab === "files" ? "list_files" : tab === "changes" ? "list_changes" : "list_commits",
+        tab === "files" ? "list_files" : tab === "review" ? "list_changes" : "list_commits",
         tab === "files" ? folder : "",
         undefined,
-        tab === "commits" && shownBranch ? { ref: shownBranch.ref } : undefined,
+        tab === "history" && shownBranch ? { ref: shownBranch.ref } : undefined,
       )
       .then((value) => {
         if (!current) return;
         setResult(value);
-        if (tab === "commits") {
+        if (tab === "history") {
           setCommits(value.commits ?? []);
           setOlderCommits(value.truncated === true);
         }
@@ -219,17 +296,17 @@ export default function WorkspaceScreen() {
   const total =
     tab === "files"
       ? (result?.entries?.length ?? 0)
-      : tab === "changes"
+      : tab === "review"
         ? (result?.changes?.length ?? 0)
         : commits.length;
-  const more = tab === "commits" ? olderCommits : result?.truncated === true;
-  const noun = tab === "commits" ? "commit" : "item";
+  const more = tab === "history" ? olderCommits : result?.truncated === true;
+  const noun = tab === "history" ? "commit" : "item";
   // The checked-out branch, which the Mac reports with every page of history.
   const checkedOut = result?.kind === "commits" ? result.branch : undefined;
   // Offered once there is history to choose from, and kept through a failed
   // load, so a branch deleted since it was chosen can be swapped for another.
   const branch =
-    tab === "commits" && (result?.kind === "commits" || shownBranch)
+    tab === "history" && (result?.kind === "commits" || shownBranch)
       ? (shownBranch?.name ?? checkedOut ?? "HEAD")
       : undefined;
   const branchItems: PopoverItem[] = useMemo(() => {
@@ -272,64 +349,37 @@ export default function WorkspaceScreen() {
       >
         <ContentColumn style={styles.header}>
           <View style={styles.topBar}>
-            <MotionPressable
-              onPress={goBack}
-              style={styles.iconButton}
-              accessibilityRole="button"
-              accessibilityLabel={folder ? "Up one folder" : "Back"}
-            >
-              <Feather name="chevron-left" size={20} color={color.text} />
-            </MotionPressable>
+            <GlassButton icon="chevron-left" iconSize={22} label={folder ? "Up one folder" : "Back"} onPress={goBack} />
             <View style={styles.heading}>
-              <Text
-                style={styles.title}
-                numberOfLines={1}
-                accessibilityRole="header"
-              >
-                {tab === "changes"
-                  ? "Changes"
-                  : tab === "commits"
-                    ? "Commits"
-                    : crumbs.length > 0
-                      ? crumbs[crumbs.length - 1]
-                      : "Workspace"}
+              <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
+                {tab === "files" && crumbs.length > 0 ? crumbs[crumbs.length - 1] : (session?.name ?? "Review")}
               </Text>
               <Text style={styles.subtitle} numberOfLines={1}>
-                {session ? session.cwd.split("/").at(-1) : sessionId}
-                {total > 0
-                  ? ` · ${total}${more ? "+" : ""} ${noun}${total === 1 ? "" : "s"}`
-                  : ""}
+                {session
+                  ? [projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")
+                  : sessionId}
               </Text>
             </View>
-            <MotionPressable
-              onPress={() => setRefresh((value) => value + 1)}
-              style={styles.iconButton}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh"
-            >
-              <Feather name="refresh-cw" size={17} color={color.text} />
-            </MotionPressable>
           </View>
 
-          <View style={styles.tabs}>
+          {/* The board's segmented control: one outlined track, the chosen
+              part filled. */}
+          <View style={styles.tabs} accessibilityRole="tablist">
             {TABS.map(({ value, label }) => (
               <MotionPressable
                 key={value}
                 onPress={() => setTab(value)}
+                pressedScale={0.97}
                 style={[styles.tab, tab === value && styles.tabActive]}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: tab === value }}
               >
-                <Text
-                  style={[styles.tabText, tab === value && styles.tabTextActive]}
-                >
-                  {label}
-                </Text>
+                <Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{label}</Text>
               </MotionPressable>
             ))}
           </View>
 
-          {tab === "files" ? (
+          {tab === "files" && crumbs.length > 0 ? (
             // Breadcrumbs scroll rather than wrap: a deep path must not push the
             // listing down the screen.
             <ScrollView
@@ -418,10 +468,11 @@ export default function WorkspaceScreen() {
                       >
                         {/* Beside the branch there is room for one word, and
                           the tab already says what is being filtered. */}
-                      {tab === "commits" ? "Filter…" : `Filter ${tab}…`}
+                      {tab === "history" ? "Filter…" : `Filter ${tab}…`}
                       </Text>
                     ) : null}
                     <TextInput
+                      selectionColor={color.needsYou}
                       value={filter}
                       onChangeText={setFilter}
                       style={styles.searchInput}
@@ -463,15 +514,27 @@ export default function WorkspaceScreen() {
       ) : null}
 
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + space.xl }}
+        contentContainerStyle={{ paddingBottom: (tab === "review" ? footHeight : insets.bottom) + space.xl }}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={color.faint}
+            onRefresh={() => {
+              setRefreshing(true);
+              setRefresh((value) => value + 1);
+              void readGit();
+              setTimeout(() => setRefreshing(false), 600);
+            }}
+          />
+        }
       >
         <ContentColumn style={styles.content}>
-          {loading && (
+          {loading && tab !== "review" && (
             <ActivityIndicator style={styles.center} color={color.muted} />
           )}
           {!!error && <Text style={styles.error}>{error}</Text>}
-          {tab === "commits" && branchError ? (
+          {tab === "history" && branchError ? (
             <Text style={styles.error}>{branchError}</Text>
           ) : null}
 
@@ -480,7 +543,7 @@ export default function WorkspaceScreen() {
             needle.length > 0 &&
             (tab === "files"
               ? entries.length === 0
-              : tab === "changes"
+              : tab === "review"
                 ? changes.length === 0
                 : shownCommits.length === 0) && (
               <View style={styles.emptyWrap}>
@@ -503,21 +566,7 @@ export default function WorkspaceScreen() {
           {!loading &&
             !error &&
             !needle &&
-            tab === "changes" &&
-            total === 0 && (
-              <View style={styles.emptyWrap}>
-                <Feather name="check-circle" size={22} color={color.faint} />
-                <Text style={styles.empty}>
-                  {hidden > 0
-                    ? `No changes you can review. ${hiddenLabel} kept private.`
-                    : "No working tree changes here."}
-                </Text>
-              </View>
-            )}
-          {!loading &&
-            !error &&
-            !needle &&
-            tab === "commits" &&
+            tab === "history" &&
             total === 0 && (
               <View style={styles.emptyWrap}>
                 <Feather name="git-commit" size={22} color={color.faint} />
@@ -566,14 +615,20 @@ export default function WorkspaceScreen() {
             </View>
           ) : null}
 
-          {tab === "changes" && changes.length > 0 ? (
-            <ChangeList
+          {tab === "review" && !error ? (
+            <ReviewBody
+              session={session}
               changes={changes}
-              onOpen={(change) => openFile(change.path, "diff")}
+              loading={loading}
+              brief={brief}
+              git={git}
+              onOpen={(change) =>
+                router.push({ pathname: "/change", params: { session: sessionId, path: change.path } })
+              }
             />
           ) : null}
 
-          {tab === "commits" && !loading && shownBranch && checkedOut &&
+          {tab === "history" && !loading && shownBranch && checkedOut &&
           shownBranch.name !== checkedOut ? (
             <View style={styles.viewing}>
               <Feather name="eye" size={12} color={color.faint} />
@@ -582,10 +637,10 @@ export default function WorkspaceScreen() {
               </Text>
             </View>
           ) : null}
-          {tab === "commits" && shownCommits.length > 0 ? (
+          {tab === "history" && shownCommits.length > 0 ? (
             <CommitList commits={shownCommits} onOpen={openCommit} />
           ) : null}
-          {tab === "commits" && !loading && !error && olderCommits ? (
+          {tab === "history" && !loading && !error && olderCommits ? (
             <MotionPressable
               onPress={loadOlder}
               disabled={loadingOlder}
@@ -604,7 +659,7 @@ export default function WorkspaceScreen() {
           ) : null}
           {olderError ? <Text style={styles.error}>{olderError}</Text> : null}
 
-          {tab !== "commits" && result?.truncated && (
+          {tab !== "history" && result?.truncated && (
             <Text style={styles.note}>Showing the first entries only.</Text>
           )}
           {/* Say what was withheld. This screen once reported "no changes"
@@ -617,20 +672,35 @@ export default function WorkspaceScreen() {
           )}
           {/* A filter can only search what has arrived, and older pages
               have not; say so rather than imply the history has no match. */}
-          {tab === "commits" && needle.length > 0 && olderCommits && (
+          {tab === "history" && needle.length > 0 && olderCommits && (
             <Text style={styles.note}>
               Filtering the commits loaded so far. Older ones may match too.
             </Text>
           )}
-          {!loading && !error && tab !== "commits" && (
-            <Text style={styles.note}>
-              {tab === "files"
-                ? "Private files and symlinks are hidden. Files are read only."
-                : "Changes since the last commit, including staged and new files."}
-            </Text>
+          {!loading && !error && tab === "files" && (
+            <Text style={styles.note}>Private files and symlinks are hidden. Files are read only.</Text>
           )}
         </ContentColumn>
       </ScrollView>
+      {headerHeight > 0 ? <TopFade top={insets.top + headerHeight} /> : null}
+      {tab === "review" && !loading && !error ? (
+        <Animated.View
+          style={[styles.foot, { paddingBottom: Math.max(insets.bottom, 12) }, footStyle]}
+          onLayout={(event) => setFootHeight(event.nativeEvent.layout.height)}
+        >
+          <ReviewActions
+            git={git}
+            changes={reviewed.length}
+            busy={acting}
+            problem={problem}
+            message={message}
+            onMessage={setMessage}
+            onAsk={askForChanges}
+            onCommit={commit}
+            onPush={push}
+          />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -1034,7 +1104,73 @@ const makeClassicStyles = (c: Palette) =>
 // Today's styles for the Classic theme, the website's look's above them
 // (see lib/theme: a palette's look). Keys only the new look has keep its
 // values, for what only the new look shows.
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
+type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles> & ReturnType<typeof makeRedesignStyles>;
 const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;
+  ({
+    ...(c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }),
+    ...makeRedesignStyles(c),
+  }) as Styles;
+
+/** The 2026-12 redesign over both looks, as the board draws Review: a
+ *  glass back button and the task, a segmented control, outlined cards. */
+const makeRedesignStyles = (c: Palette) =>
+  StyleSheet.create({
+    page: { flex: 1, backgroundColor: c.page },
+    header: { paddingHorizontal: 14, paddingTop: 6, paddingBottom: 6 },
+    topBar: { flexDirection: "row", alignItems: "center", gap: 10 },
+    heading: { flex: 1, minWidth: 0, gap: 2 },
+    title: { ...font.sansBold, fontSize: scaled(15.5), letterSpacing: -0.2, color: c.text },
+    subtitle: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
+    tabs: {
+      flexDirection: "row",
+      marginTop: 12,
+      padding: 4,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    tab: { flex: 1, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+    tabActive: { backgroundColor: c.tile },
+    tabText: { ...font.sansMedium, fontSize: scaled(14), color: c.quiet },
+    tabTextActive: { ...font.sansBold, color: c.text },
+    crumbBar: { marginTop: 12, flexGrow: 0 },
+    crumb: { color: c.quiet, ...font.mono, fontSize: scaled(12.5) },
+    crumbCurrent: { color: c.text, ...font.monoMedium },
+    toolRow: { flexDirection: "row", gap: 8, marginTop: 12 },
+    branch: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      flexShrink: 1,
+      maxWidth: "62%",
+      height: 40,
+      paddingHorizontal: 12,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.outline,
+    },
+    search: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      height: 40,
+      paddingHorizontal: 12,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    content: { paddingHorizontal: 16, paddingTop: 4 },
+    list: { borderWidth: 1, borderColor: c.cardEdge, borderRadius: 20, backgroundColor: c.card, overflow: "hidden" },
+    row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48, paddingHorizontal: 14 },
+    rowDivided: { borderTopWidth: 1, borderTopColor: c.divider },
+    rowName: { flex: 1, color: c.text, ...font.sans, fontSize: scaled(14.5) },
+    rowFolder: { ...font.sansBold },
+    rowMeta: { color: c.quiet, ...font.mono, fontSize: scaled(11.5) },
+    note: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, marginTop: 12, paddingHorizontal: 4 },
+    error: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.errorText, paddingHorizontal: 4, paddingTop: 20 },
+    foot: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 16, paddingTop: 12, backgroundColor: c.page },
+  });
 

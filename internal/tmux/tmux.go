@@ -88,6 +88,11 @@ type Session struct {
 	// Codex sets it to the conversation it has open, which nothing on disk
 	// ties to a pane.
 	Title string
+	// Width and Height are the window's size, and Clients how many terminals
+	// have the session open. SizeHeld is a window sized by hand (Resize),
+	// which tmux keeps at that size whatever is showing it.
+	Width, Height, Clients int
+	SizeHeld               bool
 }
 
 // List returns the agentman-owned tmux sessions currently running. Within a
@@ -144,7 +149,7 @@ func listAndCapture(ctx context.Context, capture bool) ([]Session, map[string]st
 }
 
 // listFormat is one session per line; see parseListing.
-const listFormat = "#{session_name}\t#{pane_pid}\t#{pane_current_path}\t#{pane_current_command}\t#{session_created}\t#{pane_title}"
+const listFormat = "#{session_name}\t#{pane_pid}\t#{pane_current_path}\t#{pane_current_command}\t#{session_created}\t#{window_width}\t#{window_height}\t#{session_attached}\t#{window-size}\t#{pane_title}"
 
 // listOn lists the agent sessions on one server, and captures the panes of
 // the sessions named in capture in the same tmux run:
@@ -185,7 +190,7 @@ func parseListing(out string) []Session {
 	var sessions []Session
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		// The title is last and kept whole: a program may put a tab in it.
-		fields := strings.SplitN(line, "\t", 6)
+		fields := strings.SplitN(line, "\t", 10)
 		if len(fields) < 3 || !strings.HasPrefix(fields[0], Prefix) {
 			continue
 		}
@@ -202,8 +207,12 @@ func parseListing(out string) []Session {
 				session.Created = time.Unix(unix, 0)
 			}
 		}
-		if len(fields) > 5 {
-			session.Title = fields[5]
+		if len(fields) > 9 {
+			session.Width, _ = strconv.Atoi(fields[5])
+			session.Height, _ = strconv.Atoi(fields[6])
+			session.Clients, _ = strconv.Atoi(fields[7])
+			session.SizeHeld = fields[8] == "manual"
+			session.Title = fields[9]
 		}
 		sessions = append(sessions, session)
 	}
@@ -231,7 +240,9 @@ func Launch(ctx context.Context, name, dir string, command []string, env ...stri
 		return err
 	}
 
-	args := []string{"new-session", "-d", "-s", name}
+	// Roomy from the start: a session nobody opens in a terminal would be
+	// tmux's 80×24 otherwise. See RoomColumns.
+	args := []string{"new-session", "-d", "-s", name, "-x", strconv.Itoa(RoomColumns), "-y", strconv.Itoa(RoomRows)}
 	if dir != "" {
 		args = append(args, "-c", dir)
 	}
@@ -836,6 +847,63 @@ func Capture(ctx context.Context, name string) (string, error) {
 		}
 	}
 	return captureFresh(ctx, name)
+}
+
+// RoomColumns and RoomRows are the smallest an agent's window is while no
+// terminal shows it.
+//
+// A pane no terminal shows is the only screen Agentman reads, and an agent
+// draws to fit it. tmux sizes a window to the terminal showing it and keeps
+// the last terminal's size once it leaves; a session nobody opened was tmux's
+// 80×24. Claude Code cuts the top off a question taller than its screen: on
+// 2026-12-01 one with a long preamble and four options lost its first lines
+// in a 24-row pane, and with them every sign it was a question, so it never
+// reached the phone.
+const (
+	RoomColumns = 160
+	RoomRows    = 60
+)
+
+// roomTarget is a session's current window, matched by exact name.
+func roomTarget(name string) string { return "=" + name + ":" }
+
+// plainName is a session name that can go inside a tmux command string as it
+// is. Agentman's own names always can; see NewName.
+var plainName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// MakeRoom grows every agent window no terminal is showing to at least
+// RoomColumns × RoomRows, so the agent redraws with room for whatever it
+// shows next. It changes nothing while a terminal shows the window, which is
+// then that terminal's size, and leaves a window sized by hand (a command's
+// panel, held taller for a moment; see Resize) alone. tmux checks both when
+// the resize runs, not only when the listing was made, so a terminal
+// attaching or a panel opening in between keeps its size.
+//
+// Within a discovery sweep it uses the sweep's listing, and runs tmux only
+// for a window that is too small.
+func MakeRoom(ctx context.Context) {
+	sessions, err := List(ctx)
+	if err != nil {
+		return
+	}
+	for _, session := range sessions {
+		if session.Clients > 0 || session.SizeHeld || session.Width == 0 || session.Height == 0 {
+			continue
+		}
+		if session.Width >= RoomColumns && session.Height >= RoomRows {
+			continue
+		}
+		if !plainName.MatchString(session.Name) {
+			continue
+		}
+		target := roomTarget(session.Name)
+		width, height := max(session.Width, RoomColumns), max(session.Height, RoomRows)
+		// Resizing by hand holds the window at that size; handing sizing
+		// back to window-size lets the next terminal to attach size it.
+		_, _ = run(ctx, "if-shell", "-F", "-t", target,
+			"#{&&:#{==:#{session_attached},0},#{!=:#{window-size},manual}}",
+			fmt.Sprintf("resize-window -t '%s' -x %d -y %d ; set-option -w -u -t '%s' window-size", target, width, height, target))
+	}
 }
 
 // Size is a pane's window size, and how many terminals have its session open.

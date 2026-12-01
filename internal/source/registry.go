@@ -137,6 +137,11 @@ func (r *Registry) Discover(ctx context.Context) ([]protocol.Session, error) {
 	}
 	wg.Wait()
 
+	// The next sweep reads every pane no terminal shows at a size an agent's
+	// question fits in. From the sweep's listing: no tmux run unless a
+	// window is too small.
+	tmux.MakeRoom(ctx)
+
 	all = r.ended.without(all)
 	SortSessions(all)
 

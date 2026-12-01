@@ -72,7 +72,7 @@ import { chooseImageSource } from "../../lib/image-source-sheet";
 import { draftNamespace } from "../../lib/draft-policy";
 import { clearDraft, loadDraft, saveDraft } from "../../lib/drafts";
 import { useAttachments } from "../../lib/use-attachments";
-import { Message, type SlashCommand } from "../../lib/protocol";
+import { Message, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
 import { commandSend, listCommands, matchCommands, menuQuery as commandMenu, pickedCommand, runPanel, takesCommands } from "../../lib/commands";
 import { findFiles, mentionAt, withMention } from "../../lib/mentions";
 import { withFiles } from "../../lib/files";
@@ -80,6 +80,15 @@ import { sessionNeedsAnswer } from "../../lib/question-alerts";
 import { Handoff, handoffError, handoffItem } from "../../lib/handoff";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { PendingSend, useStore } from "../../lib/store";
+import { isArchived, projectFolder, projectTitle, when } from "../../lib/today";
+import { AskBody } from "../../components/home/AskBody";
+import { askHeadline } from "../../lib/ask-words";
+import { takeCompose } from "../../lib/compose";
+import { GlassButton } from "../../components/home/Glass";
+import type { ChangeTotals } from "../../components/home/changeTotals";
+import { useGitState } from "../../components/home/gitState";
+import { TopFade } from "../../components/home/TopFade";
+import { markSeen } from "../../lib/seen";
 import { addSpoken } from "../../lib/voice";
 import { edged, eyebrow, heading } from "../../components/Brand";
 import {
@@ -193,6 +202,13 @@ function SessionScreen() {
     null,
   );
   const [inputFocused, setInputFocused] = useState(false);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Back from Review's "Ask for changes": the message box, ready to write in.
+  useFocusEffect(useCallback(() => {
+    if (!takeCompose(sessionId)) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 350);
+    return () => clearTimeout(timer);
+  }, [sessionId]));
   // The text box, measured when the model menu opens so the menu sits on it.
   const fieldRef = useRef<ComponentRef<typeof View>>(null);
   const [modelMenuBottom, setModelMenuBottom] = useState<number | null>(null);
@@ -222,6 +238,12 @@ function SessionScreen() {
   const [target, setTarget] = useState<string | null>(foundMessage ?? null);
 
   const session = store.findSession(sessionId);
+  // What it did is seen while it's open: Today stops offering it to review.
+  const seenAt = session?.lastActivityAt;
+  useFocusEffect(useCallback(() => {
+    if (session && active) markSeen(active, session);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, session?.id, seenAt]));
   // A conversation cleared (/clear) or switched away from (/resume) in its
   // terminal goes on as another: the thread follows it there.
   const successor = store.sessions.find((candidate) => candidate.previous === sessionId)?.id;
@@ -322,6 +344,11 @@ function SessionScreen() {
   const sheetScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // How tall the docked question sheet is: the gap the conversation keeps.
   const [questionDock, setQuestionDock] = useState(0);
+  // The docked question put away (its ×) to read the conversation: a bar
+  // that brings it back stays. A new question docks in full again.
+  const [askAway, setAskAway] = useState(false);
+  const askKey = session?.question ? (session.question.id ?? session.question.prompt) : "";
+  useEffect(() => setAskAway(false), [askKey]);
   useEffect(() => {
     if (Platform.OS === "web") return;
     const shown = Keyboard.addListener("keyboardDidShow", () => {
@@ -506,25 +533,34 @@ function SessionScreen() {
   const settledState = session?.state;
   useEffect(() => {
     if (!sessionId || !store.daemonOnline) {
-      setChangedFiles(null);
+      setChanges(null);
       return;
     }
     let current = true;
     void store
       .workspace(sessionId, "list_changes")
       .then((result) => {
-        if (current) setChangedFiles(result.changes?.length ?? 0);
+        const list = result.changes ?? [];
+        if (current) {
+          setChanges({
+            files: list.length,
+            added: list.reduce((sum, change) => sum + (change.added ?? 0), 0),
+            removed: list.reduce((sum, change) => sum + (change.removed ?? 0), 0),
+          });
+        }
       })
       .catch(() => {
         // A session outside a repository, or a Mac that went away. Either way
         // there is nothing to review, and saying so loudly helps nobody.
-        if (current) setChangedFiles(null);
+        if (current) setChanges(null);
       });
     return () => {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, settledState, store.daemonOnline]);
+  // Its branch, for the header, read again as it settles.
+  const { git } = useGitState(store, sessionId, settledState);
 
   const submit = useCallback(async () => {
     const text = draft.trim();
@@ -668,7 +704,8 @@ function SessionScreen() {
   }, [resuming]);
   // null until asked, so the bar is absent rather than flickering in and out
   // while the answer is in flight.
-  const [changedFiles, setChangedFiles] = useState<number | null>(null);
+  const [changes, setChanges] = useState<ChangeTotals | null>(null);
+  const changedFiles = changes?.files ?? null;
   const menuServers = session?.servers?.length ?? 0;
 
   // Moving a session between Agentman and a terminal on the Mac. The thread
@@ -719,6 +756,16 @@ function SessionScreen() {
         setRenaming(session.name);
       },
     });
+    // Its own name back, after a rename, as on the Mac.
+    if (session.originalName && session.originalName !== session.name) {
+      sessionMenuItems.push({
+        key: "own-name",
+        label: `Use its own name, “${session.originalName}”`,
+        icon: "rotate-ccw",
+        disabled: !store.daemonOnline,
+        onPress: () => void store.renameSession(session.id, ""),
+      });
+    }
     sessionMenuItems.push({
       key: "files",
       label: "Files & changes",
@@ -746,6 +793,30 @@ function SessionScreen() {
         icon: alerts ? "bell-off" : "bell",
         onPress: () => void store.setAgentAlerts(session.id, !alerts),
       });
+    }
+    // Pinned first in its project, archived out of the lists until it works
+    // or asks again: as on the Mac, and kept for both.
+    if (store.prefs && !store.prefsOutdated) {
+      const pinned = store.prefs.pinned?.includes(session.id) === true;
+      const archived = isArchived(session, store.prefs);
+      const choose = (choice: AgentChoice) => void store.changePrefs({ sessionId: session.id, choice }).catch(() => {});
+      sessionMenuItems.push({
+        key: "pin",
+        label: pinned ? "Unpin" : "Pin",
+        icon: "bookmark",
+        disabled: !store.daemonOnline,
+        onPress: () => choose(pinned ? "unpin" : "pin"),
+      });
+      // Working or asking, it is never archived: nothing to do then.
+      if (session.state !== "busy" && !session.question && session.state !== "waiting_input") {
+        sessionMenuItems.push({
+          key: "archive",
+          label: archived ? "Unarchive" : "Archive",
+          icon: "archive",
+          disabled: !store.daemonOnline,
+          onPress: () => choose(archived ? "unarchive" : "archive"),
+        });
+      }
     }
     // Only between turns: the Mac refuses mid-turn, so the row is dimmed
     // until the turn ends, with Stop just below it.
@@ -1067,56 +1138,31 @@ function SessionScreen() {
       {/* Measured, not assumed: the chip row makes the header taller than
           the constant it replaced, and menus anchored to the constant opened
           on top of the very chips that opened them. */}
-      <View onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}>
+      {/* Over the conversation, so the glass buttons' shadows fall on it
+          rather than stopping in a line where it starts. */}
+      <View style={{ zIndex: 2 }} onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}>
         <ContentColumn style={styles.header}>
-          <MotionPressable
-            onPress={() => router.back()}
-            hitSlop={12}
-            style={styles.backButton}
-            pressedScale={0.92}
-            accessibilityRole="button"
-            accessibilityLabel="Back to agents"
-          >
-            <Feather name="chevron-left" size={20} color={color.text} />
-          </MotionPressable>
-          {/* Whose chat this is, in the shape the agents list already uses:
-              the logo is read before the name is, and the same tile on both
-              screens says this is the row you tapped. A folder with a logo of
-              its own takes the tile, and the agent's mark moves to the line
-              under the name, where the folder's initials would be. */}
-          {session ? (
-            <View style={styles.agentTile}>
-              {folderPicture ? (
-                <FolderPicture uri={folderPicture} size={38} />
-              ) : (
-                <AgentIcon kind={session.kind} size={20} />
-              )}
-            </View>
-          ) : null}
+          <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={() => router.back()} />
           <View style={styles.headerBody}>
-            <Text style={styles.title} numberOfLines={1}>
+            {/* Two lines before it gives way: three round buttons leave a
+                task's name little more than half the row. */}
+            <Text style={styles.title} numberOfLines={2}>
               {session?.name ?? "Session"}
             </Text>
             {session ? (
-              <>
-                {/* The agents list's first line: the folder, then what the
-                    agent is doing now, so the row you tapped and the page it
-                    opened say the same thing in the same place. */}
-                <View style={styles.subtitleRow}>
-                  <View style={styles.folderBadge}>
-                    {folderPicture ? (
-                      <AgentIcon kind={session.kind} size={14} />
-                    ) : (
-                      <FolderInitials cwd={session.cwd} size={16} />
-                    )}
-                  </View>
-                  <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
-                    {folderName(session.cwd)}
-                  </Text>
-                  {/* "Working" says it twice when the feed's own Working line
-                      is on screen under the last message, so up here it only
-                      shows while the reader is further up the thread. */}
-                  {displayState === "busy" && atLatest ? null : (
+              // As the board has it: its project, its branch and what it has
+              // changed. How it stands is said where it shows (the question
+              // docked, "Working for" at the foot), so the header says it only
+              // when that can't be seen: scrolled up while it works, ended,
+              // out of usage.
+              <View style={styles.subtitleRow}>
+                <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
+                  {[projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
+                  {changes && (changes.added > 0 || changes.removed > 0) ? " ·" : ""}
+                  {changes && changes.added > 0 ? <Text style={{ color: color.added }}>{` +${changes.added}`}</Text> : null}
+                  {changes && changes.removed > 0 ? <Text style={{ color: color.removed }}>{` −${changes.removed}`}</Text> : null}
+                </Text>
+                  {(displayState === "busy" && !atLatest) || displayState === "ended" || state.label === "Out of usage" ? (
                     <Animated.View
                       key={displayState}
                       entering={STATE_IN}
@@ -1126,19 +1172,14 @@ function SessionScreen() {
                       accessibilityRole="text"
                       accessibilityLabel={state.label}
                     >
-                      <Text style={[styles.subtitle, styles.subtitleModel]}>{"  ·  "}</Text>
-                      {displayState === "busy" ? (
-                        <Loader size={10} />
-                      ) : (
-                        <View style={[styles.stateDotSmall, { backgroundColor: state.color }]} />
-                      )}
+                      <Text style={[styles.subtitle, styles.subtitleModel]}>{" · "}</Text>
+                      {displayState === "busy" ? <Loader size={10} /> : null}
                       <Text style={[styles.subtitle, styles.subtitleModel, { color: state.text }]}>
                         {state.label}
                       </Text>
                     </Animated.View>
-                  )}
-                </View>
-              </>
+                  ) : null}
+              </View>
             ) : (
               <Text style={styles.subtitle} numberOfLines={1}>
                 {sessionId}
@@ -1149,54 +1190,58 @@ function SessionScreen() {
               you to approve its plan is going nowhere until you do, and a badge
               behind "…" is one nobody sees. */}
           {session && artifactCount > 0 ? (
-            <MotionPressable
-              onPress={() =>
-                router.push(`/artifacts/${encodeURIComponent(session.id)}`)
-              }
-              hitSlop={10}
-              style={styles.iconButton}
-              pressedScale={0.92}
-              accessibilityRole="button"
-              accessibilityLabel={artifactsButtonLabel(artifactCount, artifactsToReview)}
-            >
-              <Feather name="file-text" size={18} color={color.text} />
+            <View>
+              <GlassButton
+                icon="file-text"
+                label={artifactsButtonLabel(artifactCount, artifactsToReview)}
+                onPress={() => router.push(`/artifacts/${encodeURIComponent(session.id)}`)}
+              />
               {artifactsToReview > 0 ? (
-                <View style={styles.reviewBadge}>
-                  <Text style={styles.reviewBadgeText}>{artifactsToReview}</Text>
+                <View style={[styles.glassBadge, styles.glassBadgeAsk]} pointerEvents="none">
+                  <Text style={styles.glassBadgeText}>{artifactsToReview}</Text>
                 </View>
               ) : null}
-            </MotionPressable>
+            </View>
           ) : null}
-          {/* Servers and stop live behind this rather than beside the title. Five
-              controls across a phone-width row left the name under half of it and
-              cut the working directory to "~/Deskt…", and what a session is gets
-              read far more often than either of them gets pressed. */}
-          {session && sessionMenuItems.length > 0 ? (
-            <MotionPressable
-              onPress={() => setMenuOpen(true)}
-              hitSlop={10}
-              style={styles.iconButton}
-              pressedScale={0.92}
-              accessibilityRole="button"
-              accessibilityLabel={
-                menuServers > 0
-                  ? `Session actions. ${menuServers} server${menuServers === 1 ? "" : "s"} running`
-                  : "Session actions"
-              }
-            >
-              {interruptAction?.status === "sending" ? (
-                <ActivityIndicator size="small" color={color.text} />
-              ) : (
-                <Feather name="more-horizontal" size={20} color={color.text} />
-              )}
-              {/* The count still has to be visible without opening anything: a
-                  running server is a fact about the session, not an action. */}
-              {menuServers > 0 ? (
-                <View style={styles.serverDot}>
-                  <Text style={styles.serverDotText}>{menuServers}</Text>
+          {/* Review: what it changed, its files and its history. */}
+          {session ? (
+            <View>
+              <GlassButton
+                icon="sidebar"
+                label={changedFiles ? `Review ${changedFiles} changed file${changedFiles === 1 ? "" : "s"}` : "Review"}
+                onPress={() => router.push(`/workspace/${encodeURIComponent(session.id)}?tab=changes`)}
+              />
+              {changedFiles ? (
+                <View style={styles.glassBadge} pointerEvents="none">
+                  <Text style={styles.glassBadgeText}>{changedFiles}</Text>
                 </View>
               ) : null}
-            </MotionPressable>
+            </View>
+          ) : null}
+          {/* Servers and stop live behind this rather than beside the title. */}
+          {session && sessionMenuItems.length > 0 ? (
+            <View>
+              <GlassButton
+                icon="more-horizontal"
+                label={
+                  menuServers > 0
+                    ? `Session actions. ${menuServers} server${menuServers === 1 ? "" : "s"} running`
+                    : "Session actions"
+                }
+                onPress={() => setMenuOpen(true)}
+              />
+              {/* A running server is a fact about the session, not an
+                  action: its count shows without opening anything. */}
+              {menuServers > 0 ? (
+                <View style={[styles.glassBadge, styles.glassBadgeServer]} pointerEvents="none">
+                  <Text style={styles.glassBadgeText}>{menuServers}</Text>
+                </View>
+              ) : interruptAction?.status === "sending" ? (
+                <View style={styles.glassBadge} pointerEvents="none">
+                  <ActivityIndicator size="small" color={color.onPrimary} />
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </ContentColumn>
       </View>
@@ -1219,34 +1264,6 @@ function SessionScreen() {
           title={switchTitle}
           items={switchItems}
         />
-      ) : null}
-
-      {/* A shortcut, not a fixture: it appears when the agent has actually
-          touched something, and the popover keeps the files reachable the rest
-          of the time. A row that is always there says nothing; one that turns
-          up when there is work to review says exactly one thing. */}
-      {session && changedFiles !== null && changedFiles > 0 ? (
-        <ContentColumn style={styles.workspaceBar}>
-          <MotionPressable
-            onPress={() =>
-              router.push(
-                `/workspace/${encodeURIComponent(session.id)}?tab=changes`,
-              )
-            }
-            style={styles.workspaceButton}
-            pressedScale={0.98}
-            accessibilityRole="button"
-            accessibilityLabel={`Review ${changedFiles} changed file${changedFiles === 1 ? "" : "s"}`}
-          >
-            <Feather name="folder" size={16} color={color.workingText} />
-            <Text style={styles.workspaceLabel}>
-              {changedFiles === 1
-                ? "1 file changed"
-                : `${changedFiles} files changed`}
-            </Text>
-            <Feather name="chevron-right" size={15} color={color.faint} />
-          </MotionPressable>
-        </ContentColumn>
       ) : null}
 
       <KeyboardAvoidingView
@@ -1533,6 +1550,8 @@ function SessionScreen() {
                   }
                 >
                   <TextInput
+                    selectionColor={color.needsYou}
+                    ref={inputRef}
                     style={styles.input}
                     value={draft}
                     onChangeText={(text) => {
@@ -1668,25 +1687,86 @@ function SessionScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
+      {headerHeight > 0 ? <TopFade top={insets.top + headerHeight} height={28} /> : null}
 
       {session?.question ? (
         <QuestionSheet
+          card={dockable(session.question)}
           dockedHeight={Math.max(260, Math.min(520, viewportHeight * 0.62))}
-          bottomPadding={(keyboardVisible ? 0 : insets.bottom) + space.md}
-          resetKey={session.question.id ?? session.question.prompt}
+          bottomPadding={dockable(session.question) ? 12 : (keyboardVisible ? 0 : insets.bottom) + space.md}
+          resetKey={`${session.question.id ?? session.question.prompt}${askAway ? ":away" : ""}`}
           scrollRef={sheetScroll}
           onDockHeight={setQuestionDock}
         >
           <ContentColumn>
-            <QuestionCard
-              question={session.question}
-              onAnswer={(answer) => store.answerQuestion(sessionId, answer)}
-              onMove={(step) => store.moveQuestion(sessionId, step)}
-              onClose={() => store.closeQuestion(sessionId)}
-              disabled={!store.daemonOnline}
-              submissionStatus={answerAction?.status}
-              submissionError={answerAction?.error}
-            />
+            {dockable(session.question) && askAway ? (
+              // Put away: who is waiting, on what, and the way back.
+              <MotionPressable
+                onPress={() => setAskAway(false)}
+                pressedScale={0.98}
+                style={styles.dockAway}
+                accessibilityRole="button"
+                accessibilityLabel={`${agentLabel(session.kind).name} is waiting: ${askHeadline(session.question)}. Show`}
+              >
+                <View style={styles.dockAwayDot} />
+                <Text style={styles.dockAwayText} numberOfLines={1}>
+                  {askHeadline(session.question)}
+                </Text>
+                <Text style={styles.dockAwayShow}>Answer</Text>
+                <Feather name="chevron-up" size={16} color={color.text} />
+              </MotionPressable>
+            ) : dockable(session.question) ? (
+              // As the board docks it: who is waiting and for how long, then
+              // the ask and its numbered choices; × puts it away.
+              <View style={styles.dock}>
+                <View style={styles.dockTop}>
+                  <Text style={styles.dockWho} numberOfLines={1}>
+                    {agentLabel(session.kind).name} is waiting · {when(session.lastActivityAt)}
+                  </Text>
+                  {session.question.closable ? (
+                    <MotionPressable
+                      onPress={() => void store.closeQuestion(sessionId)}
+                      hitSlop={10}
+                      pressedScale={0.94}
+                      style={styles.dockSkip}
+                      accessibilityRole="button"
+                      accessibilityLabel="Skip: close the question unanswered"
+                    >
+                      <Text style={styles.dockSkipText}>Skip</Text>
+                    </MotionPressable>
+                  ) : null}
+                  <MotionPressable
+                    onPress={() => setAskAway(true)}
+                    hitSlop={10}
+                    pressedScale={0.9}
+                    style={styles.dockClose}
+                    accessibilityRole="button"
+                    accessibilityLabel="Put the question away to read the conversation"
+                  >
+                    <Feather name="x" size={14} color={color.subtle} />
+                  </MotionPressable>
+                </View>
+                <AskBody
+                  docked
+                  question={session.question}
+                  onAnswer={(answer) => store.answerQuestion(sessionId, answer)}
+                  onOpen={() => {}}
+                  disabled={!store.daemonOnline}
+                  status={answerAction?.status}
+                  error={answerAction?.error}
+                />
+              </View>
+            ) : (
+              <QuestionCard
+                question={session.question}
+                onAnswer={(answer) => store.answerQuestion(sessionId, answer)}
+                onMove={(step) => store.moveQuestion(sessionId, step)}
+                onClose={() => store.closeQuestion(sessionId)}
+                disabled={!store.daemonOnline}
+                submissionStatus={answerAction?.status}
+                submissionError={answerAction?.error}
+              />
+            )}
           </ContentColumn>
         </QuestionSheet>
       ) : null}
@@ -1858,6 +1938,7 @@ function RenameNote({
   return (
     <View style={[styles.note, styles.switchConfirm]} accessibilityLiveRegion="polite">
       <TextInput
+        selectionColor={color.needsYou}
         style={styles.renameInput}
         value={value}
         onChangeText={onChange}
@@ -2086,7 +2167,7 @@ function DeliveryNote({
     // is now describing something already happening.
     text = "Reopening this session on your Mac…";
   } else if (resumeError) {
-    text = resumeError;
+    text = resumeError.charAt(0).toUpperCase() + resumeError.slice(1);
   } else if (inject === "hook") {
     text =
       state === "busy"
@@ -2223,6 +2304,7 @@ function FindBar({
     <ContentColumn style={styles.findBar}>
       <Feather name="search" size={15} color={color.muted} />
       <TextInput
+        selectionColor={color.needsYou}
         value={finding.query}
         onChangeText={onChange}
         placeholder="Find in conversation"
@@ -3358,7 +3440,61 @@ const makeClassicStyles = (c: Palette) =>
 // Today's styles for the Classic theme, the website's look's above them
 // (see lib/theme: a palette's look). Keys only the new look has keep its
 // values, for what only the new look shows.
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
-const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;
+type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles> & ReturnType<typeof makeRedesignStyles>;
+/** The 2026-12 redesign's header, over both looks: a glass back button,
+ *  the task and its project, and glass buttons for its documents, Review
+ *  and its menu. */
+const makeRedesignStyles = (c: Palette) =>
+  StyleSheet.create({
+    page: { flex: 1, backgroundColor: c.page },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingTop: 6,
+      paddingBottom: 8,
+    },
+    headerBody: { flex: 1, minWidth: 0, gap: 2 },
+    title: { ...font.sansBold, fontSize: scaled(15.5), lineHeight: scaled(19.5), letterSpacing: -0.2, color: c.text },
+    subtitleRow: { flexDirection: "row", alignItems: "center" },
+    subtitle: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
+    glassBadge: {
+      position: "absolute",
+      top: -3,
+      right: -3,
+      minWidth: 18,
+      height: 18,
+      paddingHorizontal: 4,
+      borderRadius: 9,
+      backgroundColor: c.primary,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    glassBadgeAsk: { backgroundColor: c.needsYou },
+    glassBadgeServer: { backgroundColor: c.ok },
+    glassBadgeText: { ...font.sansBold, fontSize: scaled(10), color: c.onPrimary },
+    dock: { gap: 10, paddingTop: 4 },
+    dockTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+    dockWho: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, flex: 1 },
+    dockClose: { width: 30, height: 30, borderRadius: 15, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
+    dockSkip: { height: 30, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: c.outline, justifyContent: "center" },
+    dockSkipText: { ...font.sansMedium, fontSize: scaled(13), color: c.text },
+    dockAway: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40, paddingHorizontal: 4 },
+    dockAwayDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.needsYou },
+    dockAwayText: { ...font.sansBold, fontSize: scaled(14.5), color: c.text, flex: 1 },
+    dockAwayShow: { ...font.sansMedium, fontSize: scaled(13.5), color: c.subtle },
+  });
 
+const makeStyles = (c: Palette): Styles =>
+  ({
+    ...(c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }),
+    ...makeRedesignStyles(c),
+  }) as Styles;
+
+/** A question the docked card answers in place: one question, no previews.
+ *  A form or choices with previews keep the full card. */
+function dockable(question: Question): boolean {
+  return !(question.steps && question.steps.length > 1) &&
+    !question.options.some((option) => option.preview);
+}

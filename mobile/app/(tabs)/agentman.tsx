@@ -16,31 +16,34 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AgentIcon } from "../components/AgentIcon";
-import { AttachmentStrip } from "../components/AttachmentStrip";
-import { BrandMark } from "../components/BrandMark";
-import { ManagerCardView } from "../components/ManagerCards";
-import { Markdown } from "../components/Markdown";
-import { MotionPressable } from "../components/MotionPressable";
-import { Popover, type PopoverItem } from "../components/Popover";
-import { SwipeToDismiss } from "../components/SwipeToDismiss";
-import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../components/ScrollToLatest";
-import { SeenImage } from "../components/SeenImage";
-import { Thinking } from "../components/Thinking";
-import { VoiceButton } from "../components/VoiceButton";
-import { useStyles, useTheme } from "../lib/appearance";
-import { hostName, useFleet } from "../lib/fleet";
-import { useManager } from "../lib/manager";
-import { chatItems, type ChatItem } from "../lib/manager-feed";
-import { MANAGER_MODELS, modelName } from "../lib/manager-models";
-import type { ManagerEntry, ManagerSchedule } from "../lib/protocol";
-import { useStore } from "../lib/store";
-import { font, Palette, radius, size, space, scaled } from "../lib/theme";
-import { useAttachments } from "../lib/use-attachments";
-import { chooseImageSource } from "../lib/image-source-sheet";
-import { addSpoken } from "../lib/voice";
-import { addPastedImagesListener, pasteTakesImages } from "../modules/image-paste";
-import { StickerOnDots, edged, heading } from "../components/Brand";
+import { AgentIcon } from "../../components/AgentIcon";
+import { AttachmentStrip } from "../../components/AttachmentStrip";
+import { BrandMark } from "../../components/BrandMark";
+import { ManagerCardView } from "../../components/ManagerCards";
+import { Markdown } from "../../components/Markdown";
+import { MotionPressable } from "../../components/MotionPressable";
+import { Popover, type PopoverItem } from "../../components/Popover";
+import { SwipeToDismiss } from "../../components/SwipeToDismiss";
+import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../../components/ScrollToLatest";
+import { SeenImage } from "../../components/SeenImage";
+import { Thinking } from "../../components/Thinking";
+import { VoiceButton } from "../../components/VoiceButton";
+import { useStyles, useTheme } from "../../lib/appearance";
+import { hostName, useFleet } from "../../lib/fleet";
+import { useManager } from "../../lib/manager";
+import { chatItems, type ChatItem } from "../../lib/manager-feed";
+import { MANAGER_MODELS, modelName } from "../../lib/manager-models";
+import type { ManagerEntry, ManagerSchedule } from "../../lib/protocol";
+import { useStore } from "../../lib/store";
+import { font, Palette, radius, size, space, scaled } from "../../lib/theme";
+import { useAttachments } from "../../lib/use-attachments";
+import { chooseImageSource } from "../../lib/image-source-sheet";
+import { addSpoken } from "../../lib/voice";
+import { ScreenHeader } from "../../components/home/Rows";
+import { projectFolder, projectTitle } from "../../lib/today";
+import { useKeyboardShown, useTabBarSpace } from "../../components/home/tabSpace";
+import { addPastedImagesListener, pasteTakesImages } from "../../modules/image-paste";
+import { StickerOnDots, edged, heading } from "../../components/Brand";
 
 /**
  * The conversation with Agentman: the one place to ask what every agent is
@@ -63,6 +66,9 @@ function AgentmanScreen() {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const insets = useSafeAreaInsets();
+  // A tab now: its box sits over the tab bar, which steps aside for the keyboard.
+  const tabBarSpace = useTabBarSpace();
+  const keyboardShown = useKeyboardShown();
   const router = useRouter();
   const fleet = useFleet();
   const store = useStore();
@@ -158,36 +164,22 @@ function AgentmanScreen() {
       style={[styles.page, { paddingTop: insets.top }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View style={styles.header}>
-        <MotionPressable onPress={() => router.back()} hitSlop={12} style={styles.back}
-          accessibilityRole="button" accessibilityLabel="Back">
-          <Feather name="chevron-left" size={26} color={color.text} />
-        </MotionPressable>
-        <BrandMark size={34} ring={color.paper} />
-        <View style={styles.headerBody}>
-          <Text style={styles.title}>Agentman</Text>
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {!reachable
-              ? deviceLabel ? `Waiting for ${deviceLabel}` : "Waiting for your Mac"
-              : manager.thinking
-                ? deviceLabel ? `${deviceLabel} · Thinking…` : "Thinking…"
-                : deviceLabel ?? "Manages your agents"}
-          </Text>
-        </View>
-        {manager.entries.length > 0 ? (
-          <MotionPressable onPress={confirmNewChat} style={styles.headerIcon} hitSlop={8}
-            accessibilityRole="button" accessibilityLabel="New chat">
-            <Feather name="edit" size={17} color={color.textSecondary} />
-          </MotionPressable>
-        ) : null}
-        {manager.schedules.length > 0 ? (
-          <MotionPressable onPress={() => setSchedulesOpen((open) => !open)} style={styles.headerButton}
-            accessibilityRole="button" accessibilityLabel={`${manager.schedules.length} scheduled`}>
-            <Feather name="clock" size={15} color={color.textSecondary} />
-            <Text style={styles.headerButtonText}>{manager.schedules.length}</Text>
-          </MotionPressable>
-        ) : null}
-      </View>
+      <ScreenHeader
+        title="Agentman"
+        subtitle={!reachable
+          ? deviceLabel ? `Waiting for ${deviceLabel}` : "Waiting for your Mac"
+          : manager.thinking
+            ? deviceLabel ? `${deviceLabel} · Thinking…` : "Thinking…"
+            : manager.schedules.length > 0
+              ? `Watches your agents for you · ${manager.schedules.length} scheduled`
+              : deviceLabel ? `Watches your agents on ${deviceLabel}` : "Watches your agents for you"}
+        actions={[
+          ...(manager.schedules.length > 0
+            ? [{ icon: "clock" as const, label: `${manager.schedules.length} scheduled`, onPress: () => setSchedulesOpen((open) => !open) }]
+            : []),
+          ...(manager.entries.length > 0 ? [{ icon: "edit" as const, label: "New chat", onPress: confirmNewChat }] : []),
+        ]}
+      />
 
       {schedulesOpen ? <Schedules onClose={() => setSchedulesOpen(false)} /> : null}
 
@@ -242,7 +234,7 @@ function AgentmanScreen() {
       </View>
 
       <View
-        style={[styles.composer, { paddingBottom: Math.max(insets.bottom, space.sm) }]}
+        style={[styles.composer, { paddingBottom: keyboardShown ? space.sm : tabBarSpace - 6 }]}
         onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
       >
         {manager.problem ? <Text style={styles.problem}>{manager.problem}</Text> : null}
@@ -256,7 +248,7 @@ function AgentmanScreen() {
                 Add it in Agentman on your Mac; it never leaves the Mac.
               </Text>
               {settings ? (
-                <MotionPressable onPress={() => setModelMenu(true)} hitSlop={8} accessibilityRole="button">
+                <MotionPressable onPress={() => setModelMenu(true)} pressedScale={0.96} hitSlop={6} style={styles.noticeButton} accessibilityRole="button">
                   <Text style={styles.noticeAction}>Switch model</Text>
                 </MotionPressable>
               ) : null}
@@ -280,6 +272,7 @@ function AgentmanScreen() {
               accessibilityLabel={images.clipboardReady && !pasteTakesImages ? "Hold to paste the image on the clipboard" : undefined}
             >
               <TextInput
+                selectionColor={color.needsYou}
                 style={styles.input}
                 value={draft}
                 onChangeText={setDraft}
@@ -358,6 +351,7 @@ function AgentmanScreen() {
 }
 
 function Row({ item }: { item: ChatItem }) {
+  if (item.kind === "time") return <TimeLine at={item.at} />;
   if (item.kind === "activities") return <ActivityRun entries={item.entries} />;
   if (item.kind === "image") return <ImageActivity entry={item.entry} />;
   return <EntryRow entry={item.entry} />;
@@ -379,7 +373,17 @@ function EntryRow({ entry }: { entry: ManagerEntry }) {
         </View>
       );
     case "assistant":
-      return entry.text ? <Markdown>{entry.text}</Markdown> : <Thinking label="Writing" />;
+      // Agentman's mark beside what it says, as the board has it.
+      return (
+        <View style={styles.reply}>
+          <View style={styles.replyMark}>
+            <BrandMark size={22} />
+          </View>
+          <View style={styles.replyBody}>
+            {entry.text ? <Markdown>{entry.text}</Markdown> : <Thinking label="Writing" />}
+          </View>
+        </View>
+      );
     case "brief":
     case "agent":
       return <BriefCard entry={entry} />;
@@ -476,10 +480,24 @@ function ImageActivity({ entry }: { entry: ManagerEntry }) {
   );
 }
 
-/** News from one agent, as Agentman put it, with the way to that agent. */
+/** When the conversation picked up again: "Today, 9:12". */
+function TimeLine({ at }: { at: number }) {
+  const styles = useStyles(makeStyles);
+  const date = new Date(at);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((today.getTime() - new Date(date).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days <= 0 ? "Today" : days === 1 ? "Yesterday"
+    : date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return <Text style={styles.timeLine}>{`${day}, ${time}`}</Text>;
+}
+
+/** News from one agent, as Agentman put it and the board draws it: the
+ *  agent and its project, what happened in a line, the rest under it, and
+ *  the way on (Review, or the agent) beside Later, which puts it away. */
 function BriefCard({ entry }: { entry: ManagerEntry }) {
   const styles = useStyles(makeStyles);
-  const { color } = useTheme();
   const { active } = useFleet();
   const store = useStore();
   const manager = useManager();
@@ -487,28 +505,46 @@ function BriefCard({ entry }: { entry: ManagerEntry }) {
   const session = entry.sessionId ? store.findSession(entry.sessionId) : undefined;
   const brief = entry.sessionId ? manager.briefs[entry.sessionId] : undefined;
   const name = session?.name ?? brief?.name ?? "An agent";
+  const text = entry.text.trim();
+  const end = text.search(/[.!?](\s|$)/);
+  const headline = end > 0 ? text.slice(0, end) : text;
+  const rest = end > 0 ? text.slice(end + 1).trim() : "";
+  const asks = Boolean(session && (session.question || session.state === "waiting_input"));
+  const finished = session?.state === "idle";
+  const open = () => {
+    if (!session) return;
+    if (finished && !asks) {
+      router.push(`/workspace/${encodeURIComponent(session.id)}?tab=review`);
+      return;
+    }
+    router.push({ pathname: "/session/[id]", params: { id: session.id, ...(active ? { device: active } : {}) } });
+  };
   return (
     <SwipeToDismiss onDismiss={() => void manager.close(entry)} accessibilityLabel={`News about ${name}`}>
-      <MotionPressable
-        onPress={() => session && router.push({ pathname: "/session/[id]", params: { id: session.id, ...(active ? { device: active } : {}) } })}
-        disabled={!session}
-        style={styles.brief}
-        pressedScale={0.99}
-        accessibilityRole={session ? "button" : "text"}
-      >
+      <View style={styles.brief}>
         <View style={styles.briefHead}>
-          <AgentIcon kind={session?.kind ?? ""} size={20} />
+          <View style={styles.briefTile}>
+            <AgentIcon kind={session?.kind ?? ""} size={13} />
+          </View>
           <Text style={styles.briefName} numberOfLines={1}>{name}</Text>
-          {session ? <Feather name="chevron-right" size={16} color={color.faint} /> : null}
-          {/* Closes it here and on the Mac; so does a swipe. */}
-          <MotionPressable onPress={() => void manager.close(entry)} hitSlop={10} style={styles.briefClose}
-            accessibilityRole="button" accessibilityLabel={`Close the news about ${name}`}>
-            <Feather name="x" size={16} color={color.muted} />
+          {session ? <Text style={styles.briefProject} numberOfLines={1}>{projectTitle(store.prefs, projectFolder(session))}</Text> : null}
+        </View>
+        {headline ? <Text style={styles.briefHeadline} selectable>{headline}</Text> : null}
+        {rest ? <Text style={styles.briefText} selectable>{rest}</Text> : null}
+        {brief?.needsYou ? <Text style={styles.briefNeeds}>{brief.needsYou}</Text> : null}
+        <View style={styles.briefActions}>
+          {session ? (
+            <MotionPressable onPress={open} pressedScale={0.96} style={styles.briefPrimary} accessibilityRole="button">
+              <Text style={styles.briefPrimaryText}>{asks ? "Answer" : finished ? "Review" : "Open"}</Text>
+            </MotionPressable>
+          ) : null}
+          {/* Puts it away here and on the Mac; so does a swipe. */}
+          <MotionPressable onPress={() => void manager.close(entry)} pressedScale={0.96} style={styles.briefLater}
+            accessibilityRole="button" accessibilityLabel={`Later: put the news about ${name} away`}>
+            <Text style={styles.briefLaterText}>Later</Text>
           </MotionPressable>
         </View>
-        <Text style={styles.briefText} selectable>{entry.text}</Text>
-        {brief?.needsYou ? <Text style={styles.briefNeeds}>{brief.needsYou}</Text> : null}
-      </MotionPressable>
+      </View>
     </SwipeToDismiss>
   );
 }
@@ -608,7 +644,7 @@ function Schedules({ onClose }: { onClose(): void }) {
 
 const makeSiteStyles = (c: Palette) =>
   StyleSheet.create({
-    page: { flex: 1, backgroundColor: c.paper },
+    page: { flex: 1, backgroundColor: c.page },
     header: {
       flexDirection: "row",
       alignItems: "center",
@@ -782,7 +818,7 @@ const makeSiteStyles = (c: Palette) =>
 
 const makeClassicStyles = (c: Palette) =>
   StyleSheet.create({
-    page: { flex: 1, backgroundColor: c.paper },
+    page: { flex: 1, backgroundColor: c.page },
     header: {
       flexDirection: "row",
       alignItems: "center",
@@ -958,7 +994,67 @@ const makeClassicStyles = (c: Palette) =>
 // Today's styles for the Classic theme, the website's look's above them
 // (see lib/theme: a palette's look). Keys only the new look has keep its
 // values, for what only the new look shows.
-type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles>;
+type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicStyles> & ReturnType<typeof makeRedesignStyles>;
 const makeStyles = (c: Palette): Styles =>
-  (c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }) as Styles;
+  ({
+    ...(c.look === "site" ? makeSiteStyles(c) : { ...makeSiteStyles(c), ...makeClassicStyles(c) }),
+    ...makeRedesignStyles(c),
+  }) as Styles;
+
+/** The board's Agentman over both looks: news as an outlined card with its
+ *  way on, Agentman's mark beside what it says, and when it picked up. */
+const makeRedesignStyles = (c: Palette) =>
+  StyleSheet.create({
+    // The no-key notice as the redesign's cards are: outlined, its action an
+    // outlined button rather than a blue link.
+    notice: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    noticeBody: { flex: 1, gap: 10 },
+    noticeText: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(19), color: c.subtle },
+    noticeButton: {
+      alignSelf: "flex-start",
+      height: 34,
+      paddingHorizontal: 14,
+      borderRadius: 17,
+      borderWidth: 1,
+      borderColor: c.outline,
+      justifyContent: "center",
+    },
+    noticeAction: { ...font.sansMedium, fontSize: scaled(13.5), color: c.text },
+    timeLine: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, textAlign: "center", paddingVertical: 4 },
+    reply: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
+    replyMark: { paddingTop: 2 },
+    replyBody: { flex: 1, minWidth: 0 },
+    brief: {
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      borderRadius: 20,
+      paddingHorizontal: 16,
+      paddingTop: 14,
+      paddingBottom: 14,
+      gap: 8,
+    },
+    briefHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+    briefTile: { width: 24, height: 24, borderRadius: 7, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
+    briefName: { flex: 1, ...font.sansMedium, fontSize: scaled(13.5), color: c.subtle },
+    briefProject: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, maxWidth: "35%" },
+    briefHeadline: { ...font.sansBold, fontSize: scaled(15.5), lineHeight: scaled(21), color: c.text },
+    briefText: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.subtle },
+    briefNeeds: { ...font.sans, fontSize: scaled(13.5), color: c.needsYouText },
+    briefActions: { flexDirection: "row", gap: 8, marginTop: 4 },
+    briefPrimary: { height: 36, paddingHorizontal: 18, borderRadius: 18, backgroundColor: c.primary, justifyContent: "center" },
+    briefPrimaryText: { ...font.sansBold, fontSize: scaled(14), color: c.onPrimary },
+    briefLater: { height: 36, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1, borderColor: c.outline, justifyContent: "center" },
+    briefLaterText: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
+  });
 

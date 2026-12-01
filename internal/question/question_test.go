@@ -179,6 +179,43 @@ func TestDetectsClaudeAskUserQuestionBeforeReview(t *testing.T) {
 	}
 }
 
+// A session nobody has open in a terminal keeps tmux's 80×24 pane, and a
+// question longer than that pushes the top of Claude's form off screen: its
+// tab and rule, and the question's first line, with "↑ 3 more lines" drawn
+// under the options. That note made the whole question invisible, so it never
+// reached the phone (1 December 2026, a skills question in a Glassine session).
+// The fixture is that session's screen, from tmux capture-pane.
+func TestDetectsClaudeQuestionWithItsTopOffScreen(t *testing.T) {
+	q := Detect(readFixture(t, "testdata/claude_question_clipped_top_real_pane.txt"))
+	if q == nil {
+		t.Fatal("a question whose top is off screen was not seen")
+	}
+	if !strings.HasPrefix(q.Prompt, "… everything itself. Much of the skills' teaching points at screenshots of real sites:") ||
+		!strings.HasSuffix(q.Prompt, "Mobbin's terms forbid redistributing theirs. What should go in?") {
+		t.Errorf("Prompt = %q, want what's on screen of the question, marked as cut short", q.Prompt)
+	}
+	if strings.Contains(q.Prompt, "│") || q.Title != "" || q.Detail != "" {
+		t.Errorf("bar or stray text kept: prompt %q, title %q, detail %q", q.Prompt, q.Title, q.Detail)
+	}
+	if len(q.Options) != 3 || q.Options[0].Label != "Text only (Recommended)" || !q.Options[0].Selected ||
+		q.Options[2].Label != "Download on demand" ||
+		!strings.HasSuffix(q.Options[2].Description, "and it needs hosting.") {
+		t.Fatalf("options = %+v", q.Options)
+	}
+	if !q.Custom || q.CustomKey != "4" || q.Multiple {
+		t.Errorf("custom input metadata = %+v", q)
+	}
+}
+
+// Claude's note that more of a form is below would mean options could be
+// hidden there, so a menu with it isn't offered to answer.
+func TestClaudeFormWithMoreBelowIsNotAnswerable(t *testing.T) {
+	pane := strings.Replace(readFixture(t, "testdata/claude_question_clipped_top_real_pane.txt"), "↑ 3 more lines", "↓ 3 more lines", 1)
+	if q := Detect(pane); q != nil {
+		t.Errorf("a form with options possibly below the screen was offered: %+v", q)
+	}
+}
+
 func TestRealClaudePaneStopsBeingAQuestionAfterAnswer(t *testing.T) {
 	if q := Detect(readFixture(t, "testdata/claude_answered_real_pane.txt")); q != nil {
 		t.Errorf("post-answer pane was treated as a live question: %+v", q)

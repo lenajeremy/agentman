@@ -72,7 +72,12 @@ export function cardQuestion(card: ManagerCard): Question | null {
 export type ChatItem =
   | { kind: "entry"; key: string; entry: ManagerEntry }
   | { kind: "activities"; key: string; entries: ManagerEntry[] }
-  | { kind: "image"; key: string; entry: ManagerEntry };
+  | { kind: "image"; key: string; entry: ManagerEntry }
+  | { kind: "time"; key: string; at: number };
+
+/** How long a quiet spell is before the conversation says when it picked
+ *  up again ("Today, 9:12"). */
+export const QUIET_SPELL = 30 * 60_000;
 
 export function chatItems(entries: readonly ManagerEntry[]): ChatItem[] {
   const items: ChatItem[] = [];
@@ -98,5 +103,17 @@ export function chatItems(entries: readonly ManagerEntry[]): ChatItem[] {
     items.push({ kind: "entry", key: entry.id, entry });
   }
   flush();
-  return items;
+  // When it picked up: before the first thing, and after each quiet spell.
+  const timed: ChatItem[] = [];
+  let last = 0;
+  for (const item of items) {
+    const first = item.kind === "activities" ? item.entries[0].ts : item.kind === "time" ? item.at : item.entry.ts;
+    if (first > 0 && (last === 0 || first - last >= QUIET_SPELL)) {
+      timed.push({ kind: "time", key: `time-${item.key}`, at: first });
+    }
+    timed.push(item);
+    const end = item.kind === "activities" ? item.entries[item.entries.length - 1].ts : item.kind === "time" ? item.at : item.entry.ts;
+    if (end > 0) last = end;
+  }
+  return timed;
 }

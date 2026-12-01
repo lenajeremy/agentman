@@ -351,6 +351,13 @@ func runServe(ctx context.Context, args []string) error {
 
 	sink := multiSink{sinks: sinks}
 	agent := daemon.New(registry, sink)
+	// The user's prefs for projects and agents, shared by the Mac app and
+	// every phone: each is told when one changes them.
+	prefsDir, _ := hook.ConfigDir(*configHome)
+	prefs := daemon.NewPrefsStore(prefsDir)
+	prefs.OnChange(func(changed protocol.Prefs) {
+		_ = sink.Send(protocol.Event{Type: protocol.EvtPrefs, Prefs: &changed})
+	})
 	// A request that takes a while is named in the log, so a daemon that
 	// seems stuck can be read rather than restarted blind.
 	daemon.Logf = func(format string, args ...any) {
@@ -398,7 +405,7 @@ func runServe(ctx context.Context, args []string) error {
 		devices.OnChange(func(list []protocol.Device) {
 			_ = local.Send(protocol.Event{Type: protocol.EvtDevices, Devices: list})
 		})
-		requests := deviceRequests(appRequests(agent.HandleFrom, languages, *configHome, agent.PaneFor), client, devices, relayURL, relayUsers)
+		requests := deviceRequests(prefsRequests(appRequests(agent.HandleFrom, languages, *configHome, agent.PaneFor), prefs, true), client, devices, relayURL, relayUsers)
 		// A device that has just paired: said on this Mac, and on the user's
 		// phones.
 		devices.OnPaired(func(device protocol.Device) {
@@ -575,7 +582,7 @@ func runServe(ctx context.Context, args []string) error {
 	}()
 
 	if client != nil {
-		go func() { _ = client.Run(ctx, namingDevices(agent.HandleFrom, devices)) }()
+		go func() { _ = client.Run(ctx, namingDevices(prefsRequests(agent.HandleFrom, prefs, false), devices)) }()
 	}
 
 	fmt.Printf("%s\n\n", dim("ctrl-c to stop"))

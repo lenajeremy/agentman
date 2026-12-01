@@ -38,11 +38,12 @@ export function useFolderIcon(sessionId: string, cwd: string, icon?: string): st
 }
 
 /** A folder's logo, its corners rounded in proportion. */
-export function FolderPicture({ uri, size }: { uri: string; size: number }) {
+export function FolderPicture({ uri, size, corner = 0.25 }: { uri: string; size: number; corner?: number }) {
   return (
     <Image
       source={{ uri }}
-      style={{ width: size, height: size, borderRadius: Math.round(size * 0.25) }}
+      resizeMode="cover"
+      style={{ width: size, height: size, borderRadius: Math.round(size * corner) }}
       accessibilityIgnoresInvertColors
     />
   );

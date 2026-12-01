@@ -18,7 +18,7 @@ import (
 // ("Run the tests") into what happened ("Ran the tests").
 func DescribeTool(name, summary, own string) string {
 	if own = oneLine(own); own != "" {
-		return clipWords(pastTense(own), 90)
+		return clipWords(pastClauses(own), 90)
 	}
 	summary = strings.TrimSpace(summary)
 	first := oneLine(headLine(summary))
@@ -270,6 +270,71 @@ func describeCommand(command string) string {
 // pastTense turns an instruction into what was done: "Run the tests" →
 // "Ran the tests". Only the first word changes, and only when it reads as a
 // verb.
+// pastClauses puts the first word in the past, and the first word of each
+// clause joined on with "and" or "then" when it is a verb this knows: "Install
+// pdf-lib and run the tests" is "Installed pdf-lib and ran the tests", while
+// "Read a.go and b.go" leaves b.go alone.
+func pastClauses(text string) string {
+	text = pastTense(text)
+	for _, joint := range []string{" and ", ", then ", " then ", ", "} {
+		var out strings.Builder
+		rest := text
+		for {
+			before, after, found := strings.Cut(rest, joint)
+			out.WriteString(before)
+			if !found {
+				break
+			}
+			out.WriteString(joint)
+			word, _, _ := strings.Cut(after, " ")
+			if knownVerb(strings.ToLower(word)) {
+				after = pastTense(after)
+			}
+			rest = after
+		}
+		text = out.String()
+	}
+	return text
+}
+
+// knownVerb is a word that starts an instruction to an agent's tool, safe
+// to put in the past wherever it starts a clause.
+func knownVerb(word string) bool {
+	if _, ok := irregular[word]; ok {
+		return word != "read" && word != "set" && word != "put" && word != "cut"
+	}
+	return clauseVerbs[word]
+}
+
+var clauseVerbs = map[string]bool{
+	"add": true, "apply": true, "build": true, "check": true, "clean": true, "commit": true,
+	"compile": true, "copy": true, "create": true, "delete": true, "download": true, "fetch": true,
+	"fix": true, "format": true, "generate": true, "install": true, "lint": true, "list": true,
+	"load": true, "merge": true, "move": true, "open": true, "print": true, "pull": true,
+	"push": true, "remove": true, "rename": true, "restart": true, "save": true, "search": true,
+	"start": true, "stop": true, "test": true, "update": true, "upgrade": true, "verify": true,
+	"wait": true, "watch": true,
+	// What agents do on a screen and around a build.
+	"reopen": true, "close": true, "launch": true, "relaunch": true, "reload": true, "refresh": true,
+	"screenshot": true, "tap": true, "click": true, "scroll": true, "swipe": true, "type": true,
+	"press": true, "select": true, "pick": true, "drag": true, "paste": true, "dismiss": true,
+	"compare": true, "measure": true, "record": true, "capture": true, "inspect": true,
+	"review": true, "view": true, "confirm": true, "retry": true, "kill": true, "pause": true,
+	"resume": true, "enable": true, "disable": true, "toggle": true, "switch": true, "try": true,
+	"edit": true, "change": true, "replace": true, "convert": true, "resize": true, "crop": true,
+	"render": true, "publish": true, "deploy": true, "release": true, "tag": true, "sign": true,
+	"upload": true, "sync": true, "pair": true, "attach": true, "detach": true, "import": true,
+	"export": true, "bump": true, "revert": true, "restore": true, "seed": true, "debug": true,
+	"trace": true, "diff": true, "patch": true, "parse": true, "migrate": true, "prune": true,
+	"archive": true, "query": true, "poll": true, "ping": true, "count": true, "sort": true,
+	"filter": true, "mark": true, "tick": true, "answer": true, "ask": true, "approve": true,
+	"reject": true, "accept": true, "wire": true, "hook": true, "link": true, "unlink": true,
+	"tidy": true, "trim": true, "strip": true, "split": true, "join": true, "align": true,
+	"style": true, "show": true, "hide": true, "send": true, "make": true, "write": true,
+	"run": true, "rerun": true, "rebuild": true, "find": true, "get": true, "take": true,
+	"stage": true, "unstage": true, "drop": true, "skip": true, "keep": true, "wrap": true,
+}
+
 func pastTense(text string) string {
 	word, rest, _ := strings.Cut(text, " ")
 	lower := strings.ToLower(word)
@@ -334,6 +399,7 @@ var doubled = map[string]bool{
 	"strip": true, "flag": true, "submit": true, "rerun": true, "admit": true, "omit": true,
 	"emit": true, "permit": true, "drag": true, "snap": true, "tap": true, "nap": true,
 	"jam": true, "clip": true, "flip": true, "slim": true, "stub": true, "tab": true,
+	"screenshot": true,
 }
 
 // notVerbs are first words that are not instructions: a description that

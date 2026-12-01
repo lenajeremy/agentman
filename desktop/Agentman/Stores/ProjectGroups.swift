@@ -107,9 +107,18 @@ enum RepositoryRoots {
 
     static func root(_ folder: String) -> String {
         if let known = cache.get(folder) { return known }
-        let found = search(folder)
+        let found = real(search(folder))
         cache.set(folder, found)
         return found
+    }
+
+    /// A folder by its real path, through any link to it, as the daemon
+    /// names a project (and git a worktree's checkout): one project is one
+    /// key, on this Mac and the phones. One that isn't there stays as it is.
+    static func real(_ folder: String) -> String {
+        guard let resolved = realpath(folder, nil) else { return folder }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     private static func search(_ folder: String) -> String {

@@ -178,3 +178,15 @@ export function parsePairingPayload(raw: string): ScannedPairing | null {
     return null;
   }
 }
+
+/** Why the relay turned a code down, in the app's words. A wrong code and
+ *  one that ran out are told apart by nobody, on purpose. */
+export function pairingProblem(status: number, said?: string): string {
+  if (status === 403 || status === 404) {
+    return "That code didn't work. It may have run out: show a new one on your Mac and try again.";
+  }
+  if (status === 429) return "Too many tries. Wait a minute, then try a new code.";
+  const text = said?.replace(/`/g, "").trim();
+  if (!text) return "That code didn't work. Show a new one on your Mac and try again.";
+  return /[.!?]$/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}

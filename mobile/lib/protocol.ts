@@ -154,6 +154,10 @@ export interface Session {
   /** The folder's logo (its favicon, logo.png or icon.png), relative to cwd,
    *  shown in place of its initials. Absent when it has none. */
   folderIcon?: string;
+  /** The repository the agent works in: its main checkout's folder, the
+   *  same from any worktree or subfolder of it. Absent outside a repository
+   *  and from daemons before 0.52. */
+  project?: string;
   /** Set while the agent is out of usage: its last turn ended at its plan's
    *  limit, and the reset it named hasn't come. */
   limit?: AgentLimit;
@@ -247,6 +251,9 @@ export interface Envelope {
 }
 
 export type RequestType =
+  | "git_status"
+  | "git_commit"
+  | "git_push"
   | "list_sessions"
   | "subscribe"
   | "unsubscribe"
@@ -266,6 +273,8 @@ export type RequestType =
   | "list_changes"
   | "file_diff"
   | "read_seen_file"
+  | "undo_change"
+  | "change_titles"
   | "tools_title"
   | "read_file_chunk"
   | "read_seen_file_chunk"
@@ -325,11 +334,26 @@ export type RequestType =
   | "attach_file"
   | "usage"
   | "limits"
-  | "search";
+  | "search"
+  | "prefs"
+  | "change_prefs"
+  | "project_picture"
+  | "read_picture";
 
 export interface Request {
   type: RequestType;
   sessionId?: string;
+  /** The files a git_commit commits. */
+  paths?: string[];
+  /** The change an undo_change puts back: where its lines start now, the
+   *  lines it made (with those around them), and those it replaced. */
+  undo?: { newStart: number; newLines: string[]; oldLines: string[] };
+  /** A change_prefs's change; a project_picture's project. */
+  change?: PrefsChange;
+  /** A list_directories wants the folder's pictures too. */
+  withPictures?: boolean;
+  /** How many pixels across a read_picture's picture is wanted. */
+  size?: number;
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
@@ -473,11 +497,17 @@ export interface CommandPanel {
 }
 
 export type EventType =
+  | "git"
+  | "prefs"
+  | "project_picture"
+  | "picture"
   | "sessions"
   | "session_update"
   | "session_gone"
   | "messages"
   | "page"
+  | "change_undone"
+  | "change_titles"
   | "tools_title"
   | "turn_complete"
   | "send_result"
@@ -747,9 +777,70 @@ export interface Limits {
   agents: AgentLimits[];
 }
 
+/**
+ * What the user set for their projects on any of their apps, kept by the
+ * Mac so all of them show the same: a project's own name, its picture,
+ * whether it is hidden. Keyed by project: its main checkout's folder, the
+ * session's `project`.
+ */
+export interface Prefs {
+  projects?: Record<string, ProjectPref>;
+  /** Agents pinned, by session id, in the order pinned. */
+  pinned?: string[];
+  /** When an agent was archived, or brought back, by hand: ms since 1970. */
+  archived?: Record<string, number>;
+  unarchived?: Record<string, number>;
+}
+
+/** A choice about one agent, on change_prefs. */
+export type AgentChoice = "pin" | "unpin" | "archive" | "unarchive";
+
+export interface ProjectPref {
+  /** The user's own name for it; none is its folder's. */
+  name?: string;
+  /** Its picture's name, which changes when it is replaced. */
+  picture?: string;
+  hidden?: boolean;
+}
+
+/** One change to the prefs: a project's name ("" for its folder's), its
+ *  picture (or clearPicture), or whether it is hidden. */
+export interface PrefsChange {
+  project?: string;
+  name?: string;
+  hidden?: boolean;
+  picture?: { data: string; type: string };
+  clearPicture?: boolean;
+  /** An agent pinned, unpinned, archived or brought back. */
+  sessionId?: string;
+  choice?: AgentChoice;
+}
+
+/** A project's picture, on project_picture: base64 and its type. */
+export interface ProjectPicture {
+  project: string;
+  picture: string;
+  data: string;
+  type: string;
+}
+
 export interface DaemonEvent {
   type: EventType;
   sessionId?: string;
+  /** What the user set for their projects, on prefs: in answer, and to
+   *  every app whenever one changes them. */
+  prefs?: Prefs;
+  /** A project's picture, on project_picture. */
+  projectPicture?: ProjectPicture;
+  /** The pictures in a folder, on directories asked withPictures. */
+  pictures?: string[];
+  /** A picture from the Mac's files, on picture: base64 and its type. */
+  picture?: { data: string; type: string };
+  /** A task's branch as it stands, after a git action, on git. */
+  git?: GitState;
+  /** A sentence over each change in a file, on change_titles ("" for one
+   *  Agentman couldn't title). */
+  titles?: string[];
   /** What a recording said, on transcript. */
   transcript?: Transcript;
   /** The Mac's Celery sign-in, on voice_account. */
@@ -978,11 +1069,33 @@ export interface ManagerStatus {
   keySet: boolean;
 }
 
+/** A task's branch: how it stands against its upstream, and after a git
+ *  action, what it did. */
+export interface GitState {
+  sessionId: string;
+  /** Empty while HEAD is detached. */
+  branch?: string;
+  defaultBranch?: string;
+  upstream?: string;
+  /** Commits not pushed; behind, the upstream's not here. */
+  ahead: number;
+  behind: number;
+  /** Files changed and not committed. */
+  changes: number;
+  /** "committed", "pushed" or "pr_created". */
+  done?: string;
+  commit?: string;
+  message?: string;
+  url?: string;
+}
+
 /** Agentman's living summary of one agent. */
 export interface Brief {
   sessionId: string;
   name: string;
   summary: string;
+  /** What it did, a line each: "42 tests pass". */
+  done?: string[];
   /** What the agent set out to do, and what it is doing now: the Board's
    *  cards say them (absent from daemons that predate them). */
   goal?: string;
@@ -1190,6 +1303,36 @@ export function decodeControl(value: unknown): Control | null {
   return value as unknown as Control;
 }
 
+/** The prefs as the Mac sent them, with anything malformed left out: a
+ *  name or picture that isn't one is the folder's own. Null when they
+ *  aren't prefs at all. */
+export function decodePrefs(value: unknown): Prefs | null {
+  if (!isRecord(value)) return null;
+  const projects: Record<string, ProjectPref> = {};
+  if (isRecord(value.projects)) {
+    for (const [project, raw] of Object.entries(value.projects).slice(0, 5000)) {
+      if (!project || project.length > 4096 || !isRecord(raw)) continue;
+      const pref: ProjectPref = {};
+      if (typeof raw.name === "string" && raw.name.trim()) pref.name = raw.name.trim().slice(0, 60);
+      if (typeof raw.picture === "string" && /^[\w.-]{1,128}$/.test(raw.picture)) pref.picture = raw.picture;
+      if (raw.hidden === true) pref.hidden = true;
+      projects[project] = pref;
+    }
+  }
+  const pinned = Array.isArray(value.pinned)
+    ? value.pinned.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 512).slice(-400)
+    : [];
+  const times = (raw: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (!isRecord(raw)) return out;
+    for (const [id, at] of Object.entries(raw).slice(0, 1000)) {
+      if (id && id.length <= 512 && typeof at === "number" && Number.isFinite(at)) out[id] = at;
+    }
+    return out;
+  };
+  return { projects, pinned, archived: times(value.archived), unarchived: times(value.unarchived) };
+}
+
 /** Validate a daemon event, including its nested session/message data. */
 export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
   if (!isRecord(value) || !isOneOf(value.type, [
@@ -1202,10 +1345,37 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
     "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
-    "limits", "search",
+    "limits", "search", "git", "change_undone", "change_titles", "prefs", "project_picture", "picture",
   ] as const)) return null;
 
   switch (value.type) {
+    case "prefs": {
+      const prefs = decodePrefs(value.prefs);
+      if (!prefs) return null;
+      value.prefs = prefs;
+      break;
+    }
+    case "project_picture": {
+      const picture = value.projectPicture;
+      if (
+        !isRecord(picture) ||
+        !boundedString(picture.project, 4096, true) ||
+        !boundedString(picture.picture, 128, true) ||
+        !boundedString(picture.data, 1_000_000, true) ||
+        !isOneOf(picture.type, ["png", "jpeg", "gif", "webp", "heic"] as const)
+      ) return null;
+      break;
+    }
+    case "git":
+      if (!isRecord(value.git)) return null;
+      break;
+    case "change_undone":
+      if (!optionalBoundedString(value.path, 4096)) return null;
+      break;
+    case "change_titles":
+      if (!Array.isArray(value.titles) || value.titles.length > 1000) return null;
+      value.titles = value.titles.map((title) => (typeof title === "string" ? title.slice(0, 400) : ""));
+      break;
     case "sessions":
       // An older Mac leaves an empty list out entirely. That is an empty
       // board, not a malformed frame: dropping it kept ended sessions on screen.
@@ -1368,6 +1538,9 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
       if (!boundedString(value.error, 64 * 1024, true) ||
           !optionalBoundedString(value.sessionId, 512) ||
           (value.port !== undefined && !isPort(value.port))) return null;
+      // Said to a person, not a log: which part of the Mac's program
+      // refused is no part of it ("daemon: claude is not installed").
+      value.error = value.error.replace(/^(daemon|source): /, "");
       break;
     case "workspace":
       // An image kept with Agentman's conversation belongs to no session.
@@ -1386,6 +1559,15 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
             !boundedArray(value.directories, 200, (name): name is string =>
               boundedString(name, 256, true))) ||
           !optionalFolders(value.folders)) return null;
+      if (value.pictures !== undefined &&
+          !boundedArray(value.pictures, 200, (name): name is string => boundedString(name, 256, true))) return null;
+      break;
+    case "picture":
+      if (
+        !isRecord(value.picture) ||
+        !boundedString(value.picture.data, 6_000_000, true) ||
+        !isOneOf(value.picture.type, ["png", "jpeg", "gif", "webp", "heic"] as const)
+      ) return null;
       break;
     case "folders":
       if (!optionalFolders(value.folders)) return null;

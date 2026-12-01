@@ -213,6 +213,7 @@ function DeviceRow({
         {editing ? (
           <View style={styles.editor}>
             <TextInput
+              selectionColor={color.needsYou}
               value={draft}
               onChangeText={onDraftChange}
               onFocus={() => setFocused(true)}

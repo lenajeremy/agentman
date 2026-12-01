@@ -11,7 +11,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ThemeProvider, useTheme } from "../lib/appearance";
 import { FleetProvider, useFleet } from "../lib/fleet";
 import { UpdatesProvider } from "../lib/updates-context";
-import { simulatorRoute } from "../lib/simulator";
+import { simulatorRoute, simulatorThen } from "../lib/simulator";
 import { palettes } from "../lib/theme";
 
 // Notifications are the product, not a nicety: an alert that arrives silently
@@ -83,8 +83,13 @@ function SimulatorLaunch() {
   useEffect(() => {
     const route = simulatorRoute();
     if (!route) return;
+    const then = simulatorThen();
     const timer = setTimeout(() => router.push(route as never), 600);
-    return () => clearTimeout(timer);
+    const next = then ? setTimeout(() => router.push(then as never), 4000) : undefined;
+    return () => {
+      clearTimeout(timer);
+      if (next) clearTimeout(next);
+    };
   }, [router]);
   return null;
 }
@@ -165,6 +170,37 @@ function ThemedApp({ fontsLoaded }: { fontsLoaded: boolean }) {
               {/* A sheet, not a page: it is news to read and put away, and
                   swiping it down is the natural "not now". */}
               <Stack.Screen name="update" options={{ presentation: "modal", animation: "default" }} />
+              {/* A run of steps: a sheet at half height that pulls up to
+                  all of it, over a conversation that stays put. */}
+              <Stack.Screen
+                name="steps"
+                options={{
+                  presentation: "formSheet",
+                  sheetAllowedDetents: [0.55, 1],
+                  sheetGrabberVisible: true,
+                  sheetCornerRadius: 30,
+                  sheetExpandsWhenScrolledToEdge: true,
+                  animation: "default",
+                }}
+              />
+              {/* The board's New task: a sheet over what you were doing.
+                  iOS's page sheet, not a form sheet: its box and the chips
+                  pinned over the keyboard lay out as on any screen. */}
+              <Stack.Screen name="new-session" options={{ presentation: "modal", animation: "default" }} />
+              {/* One step, full height, over its run's sheet. */}
+              <Stack.Screen
+                name="step"
+                options={{
+                  presentation: "formSheet",
+                  sheetAllowedDetents: [1],
+                  sheetGrabberVisible: true,
+                  sheetCornerRadius: 30,
+                  // Full height already: its list scrolls in its own place,
+                  // under the header, not as the sheet's own scroll.
+                  sheetExpandsWhenScrolledToEdge: false,
+                  animation: "default",
+                }}
+              />
             </Stack>
           </UpdatesProvider>
           </FleetProvider>
