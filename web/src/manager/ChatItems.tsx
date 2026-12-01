@@ -323,7 +323,21 @@ function CompactedDivider({ text }: { text: string }) {
   );
 }
 
+/** When Agentman picked up: before the first thing, and after a quiet spell
+ *  (the shared feed decides where), as the phone shows it. */
+function TimeMark({ at }: { at: number }) {
+  const date = new Date(at);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((today.getTime() - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days <= 0 ? "Today" : days === 1 ? "Yesterday"
+    : date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return <div className="am-time-mark">{`${day}, ${time}`}</div>;
+}
+
 export function ChatItemView({ item, gallery }: { item: ChatItem; gallery: string[] }) {
+  if (item.kind === "time") return <TimeMark at={item.at} />;
   if (item.kind === "activities") return <ActivityRun entries={item.entries} />;
   if (item.kind === "image") return <ImageActivity entry={item.entry} gallery={gallery} />;
   const entry = item.entry;
