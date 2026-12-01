@@ -1,6 +1,6 @@
 import Feather from "@expo/vector-icons/Feather";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -17,7 +17,7 @@ import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
-import { colourIndex, projectFolder, projectName } from "../lib/today";
+import { agentOrder, colourIndex, projectFolder, projectName } from "../lib/today";
 
 /**
  * A project: its agents at work now, and those that worked in it before,
@@ -45,6 +45,27 @@ export default function Project() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store?.credentials, folder]);
 
+  // Its branch, as the main checkout has it: asked of the repository through
+  // an agent in it, or else by its folder. None outside a repository.
+  const [branch, setBranch] = useState("");
+  const through = host?.store.sessions.find((session) => folder && projectFolder(session) === folder)?.id;
+  useEffect(() => {
+    setBranch("");
+    if (!store?.daemonOnline || !folder) return;
+    let live = true;
+    const launch = folder.replace(/^\/Users\/[^/]+\/?/, "").replace(/\/+$/, "");
+    store
+      .ask(through ? { type: "list_worktrees", sessionId: through } : { type: "list_worktrees", path: launch })
+      .then((event) => {
+        if (live) setBranch(event.worktrees?.[0]?.branch ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store?.daemonOnline, folder, through]);
+
   const rows = useMemo<FleetRow[]>(() => {
     if (!host || !folder) return [];
     const deviceName = hostName(host, index);
@@ -62,7 +83,7 @@ export default function Project() {
 
   const now = rows
     .filter((row) => row.session.state !== "ended" && host.store.liveSessions.some((live) => live.id === row.session.id))
-    .sort((a, b) => b.session.lastActivityAt - a.session.lastActivityAt);
+    .sort((a, b) => agentOrder(a.session, b.session));
   const nowIds = new Set(now.map((row) => row.session.id));
   const earlier = rows
     .filter((row) => !nowIds.has(row.session.id))
@@ -86,8 +107,8 @@ export default function Project() {
               {name}
             </Text>
           </View>
-          <Text style={styles.path} numberOfLines={1}>
-            {fleet.hosts.length > 1 ? `${home} · ${hostName(host, index)}` : home}
+          <Text style={styles.path} numberOfLines={1} ellipsizeMode="head">
+            {[home, branch, fleet.hosts.length > 1 ? hostName(host, index) : ""].filter(Boolean).join(" · ")}
           </Text>
         </View>
         <View style={styles.feed}>
@@ -116,7 +137,7 @@ export default function Project() {
               </CardList>
             </>
           ) : null}
-          <SectionHeading title="Earlier" count={host.store.folderLoading ? undefined : earlier.length} first={now.length === 0} />
+          <SectionHeading title="Earlier" count={host.store.folderLoading || earlier.length === 0 ? undefined : earlier.length} first={now.length === 0} />
           {host.store.folderLoading && earlier.length === 0 ? (
             <View style={styles.loading}>
               <Loader size={11} />

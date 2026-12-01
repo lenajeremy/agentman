@@ -101,6 +101,11 @@ function rank(session: Session): number {
   return 2;
 }
 
+/** A project's agents in that order. */
+export function agentOrder(a: Session, b: Session): number {
+  return rank(a) - rank(b) || b.lastActivityAt - a.lastActivityAt;
+}
+
 /**
  * The agents by project, a project's by rank. Projects come by name, so
  * they stay where they are while their agents change; two of one name are
@@ -123,7 +128,7 @@ export function projectGroups<T extends WithSession>(
     if (needsAnswer(row.session)) group.needsYou += 1;
   }
   for (const group of groups.values()) {
-    group.rows.sort((a, b) => rank(a.session) - rank(b.session) || b.session.lastActivityAt - a.session.lastActivityAt);
+    group.rows.sort((a, b) => agentOrder(a.session, b.session));
   }
   const sorted = [...groups.values()].sort(
     (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.folder.localeCompare(b.folder),
