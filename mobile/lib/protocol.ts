@@ -251,6 +251,9 @@ export interface Envelope {
 }
 
 export type RequestType =
+  | "git_status"
+  | "git_commit"
+  | "git_push"
   | "list_sessions"
   | "subscribe"
   | "unsubscribe"
@@ -334,6 +337,8 @@ export type RequestType =
 export interface Request {
   type: RequestType;
   sessionId?: string;
+  /** The files a git_commit commits. */
+  paths?: string[];
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
@@ -477,6 +482,7 @@ export interface CommandPanel {
 }
 
 export type EventType =
+  | "git"
   | "sessions"
   | "session_update"
   | "session_gone"
@@ -754,6 +760,8 @@ export interface Limits {
 export interface DaemonEvent {
   type: EventType;
   sessionId?: string;
+  /** A task's branch as it stands, after a git action, on git. */
+  git?: GitState;
   /** What a recording said, on transcript. */
   transcript?: Transcript;
   /** The Mac's Celery sign-in, on voice_account. */
@@ -982,11 +990,33 @@ export interface ManagerStatus {
   keySet: boolean;
 }
 
+/** A task's branch: how it stands against its upstream, and after a git
+ *  action, what it did. */
+export interface GitState {
+  sessionId: string;
+  /** Empty while HEAD is detached. */
+  branch?: string;
+  defaultBranch?: string;
+  upstream?: string;
+  /** Commits not pushed; behind, the upstream's not here. */
+  ahead: number;
+  behind: number;
+  /** Files changed and not committed. */
+  changes: number;
+  /** "committed", "pushed" or "pr_created". */
+  done?: string;
+  commit?: string;
+  message?: string;
+  url?: string;
+}
+
 /** Agentman's living summary of one agent. */
 export interface Brief {
   sessionId: string;
   name: string;
   summary: string;
+  /** What it did, a line each: "42 tests pass". */
+  done?: string[];
   /** What the agent set out to do, and what it is doing now: the Board's
    *  cards say them (absent from daemons that predate them). */
   goal?: string;
@@ -1206,10 +1236,13 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
     "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
-    "limits", "search",
+    "limits", "search", "git",
   ] as const)) return null;
 
   switch (value.type) {
+    case "git":
+      if (!isRecord(value.git)) return null;
+      break;
     case "sessions":
       // An older Mac leaves an empty list out entirely. That is an empty
       // board, not a malformed frame: dropping it kept ended sessions on screen.

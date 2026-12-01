@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { actionLabel, approvalActions, askHeadline, askShort, commandOf, isApproval } from "./ask-words.ts";
+import { actionLabel, alwaysAllows, approvalActions, askHeadline, askShort, commandOf, isApproval } from "./ask-words.ts";
 import type { Question } from "./protocol.ts";
 
 const permission: Question = {
@@ -77,6 +77,8 @@ test("long labels become short buttons; questions keep theirs", () => {
   const [yes, always, no] = permission.options;
   assert.equal(actionLabel(yes, true), "Allow");
   assert.equal(actionLabel(always, true), "Always allow npm");
+  assert.equal(alwaysAllows(always), "npm install", "in full where there is room");
+  assert.equal(alwaysAllows(yes), null);
   assert.equal(actionLabel(no, true), "Deny");
   assert.equal(actionLabel({ key: "x", label: "Yes, and always allow access to /tmp from this project" }, true), "Always allow here");
   assert.equal(actionLabel(asked.options[0], false), "PNG, at 2× for sharp screens");

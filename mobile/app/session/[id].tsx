@@ -82,7 +82,11 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { PendingSend, useStore } from "../../lib/store";
 import { projectFolder, projectName, when } from "../../lib/today";
 import { AskBody } from "../../components/home/AskBody";
+import { askHeadline } from "../../lib/ask-words";
 import { GlassButton } from "../../components/home/Glass";
+import type { ChangeTotals } from "../../components/home/changeTotals";
+import { useGitState } from "../../components/home/gitState";
+import { TopFade } from "../../components/home/TopFade";
 import { markSeen } from "../../lib/seen";
 import { addSpoken } from "../../lib/voice";
 import { edged, eyebrow, heading } from "../../components/Brand";
@@ -332,6 +336,11 @@ function SessionScreen() {
   const sheetScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   // How tall the docked question sheet is: the gap the conversation keeps.
   const [questionDock, setQuestionDock] = useState(0);
+  // The docked question put away (its ×) to read the conversation: a bar
+  // that brings it back stays. A new question docks in full again.
+  const [askAway, setAskAway] = useState(false);
+  const askKey = session?.question ? (session.question.id ?? session.question.prompt) : "";
+  useEffect(() => setAskAway(false), [askKey]);
   useEffect(() => {
     if (Platform.OS === "web") return;
     const shown = Keyboard.addListener("keyboardDidShow", () => {
@@ -516,25 +525,34 @@ function SessionScreen() {
   const settledState = session?.state;
   useEffect(() => {
     if (!sessionId || !store.daemonOnline) {
-      setChangedFiles(null);
+      setChanges(null);
       return;
     }
     let current = true;
     void store
       .workspace(sessionId, "list_changes")
       .then((result) => {
-        if (current) setChangedFiles(result.changes?.length ?? 0);
+        const list = result.changes ?? [];
+        if (current) {
+          setChanges({
+            files: list.length,
+            added: list.reduce((sum, change) => sum + (change.added ?? 0), 0),
+            removed: list.reduce((sum, change) => sum + (change.removed ?? 0), 0),
+          });
+        }
       })
       .catch(() => {
         // A session outside a repository, or a Mac that went away. Either way
         // there is nothing to review, and saying so loudly helps nobody.
-        if (current) setChangedFiles(null);
+        if (current) setChanges(null);
       });
     return () => {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, settledState, store.daemonOnline]);
+  // Its branch, for the header, read again as it settles.
+  const { git } = useGitState(store, sessionId, settledState);
 
   const submit = useCallback(async () => {
     const text = draft.trim();
@@ -678,7 +696,8 @@ function SessionScreen() {
   }, [resuming]);
   // null until asked, so the bar is absent rather than flickering in and out
   // while the answer is in flight.
-  const [changedFiles, setChangedFiles] = useState<number | null>(null);
+  const [changes, setChanges] = useState<ChangeTotals | null>(null);
+  const changedFiles = changes?.files ?? null;
   const menuServers = session?.servers?.length ?? 0;
 
   // Moving a session between Agentman and a terminal on the Mac. The thread
@@ -1077,7 +1096,9 @@ function SessionScreen() {
       {/* Measured, not assumed: the chip row makes the header taller than
           the constant it replaced, and menus anchored to the constant opened
           on top of the very chips that opened them. */}
-      <View onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}>
+      {/* Over the conversation, so the glass buttons' shadows fall on it
+          rather than stopping in a line where it starts. */}
+      <View style={{ zIndex: 2 }} onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}>
         <ContentColumn style={styles.header}>
           <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={() => router.back()} />
           <View style={styles.headerBody}>
@@ -1087,12 +1108,19 @@ function SessionScreen() {
               {session?.name ?? "Session"}
             </Text>
             {session ? (
-              // Its project, then what it is doing, as Projects says it.
+              // As the board has it: its project, its branch and what it has
+              // changed. How it stands is said where it shows (the question
+              // docked, "Working for" at the foot), so the header says it only
+              // when that can't be seen: scrolled up while it works, ended,
+              // out of usage.
               <View style={styles.subtitleRow}>
                 <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
-                  {projectName(projectFolder(session))}
+                  {[projectName(projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
+                  {changes && (changes.added > 0 || changes.removed > 0) ? " ·" : ""}
+                  {changes && changes.added > 0 ? <Text style={{ color: color.added }}>{` +${changes.added}`}</Text> : null}
+                  {changes && changes.removed > 0 ? <Text style={{ color: color.removed }}>{` −${changes.removed}`}</Text> : null}
                 </Text>
-                  {displayState === "busy" && atLatest ? null : (
+                  {(displayState === "busy" && !atLatest) || displayState === "ended" || state.label === "Out of usage" ? (
                     <Animated.View
                       key={displayState}
                       entering={STATE_IN}
@@ -1102,17 +1130,13 @@ function SessionScreen() {
                       accessibilityRole="text"
                       accessibilityLabel={state.label}
                     >
-                      <Text style={[styles.subtitle, styles.subtitleModel]}>{"  ·  "}</Text>
-                      {displayState === "busy" ? (
-                        <Loader size={10} />
-                      ) : (
-                        <View style={[styles.stateDotSmall, { backgroundColor: state.color }]} />
-                      )}
+                      <Text style={[styles.subtitle, styles.subtitleModel]}>{" · "}</Text>
+                      {displayState === "busy" ? <Loader size={10} /> : null}
                       <Text style={[styles.subtitle, styles.subtitleModel, { color: state.text }]}>
                         {state.label}
                       </Text>
                     </Animated.View>
-                  )}
+                  ) : null}
               </View>
             ) : (
               <Text style={styles.subtitle} numberOfLines={1}>
@@ -1619,19 +1643,37 @@ function SessionScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
+      {headerHeight > 0 ? <TopFade top={insets.top + headerHeight} height={28} /> : null}
 
       {session?.question ? (
         <QuestionSheet
+          card={dockable(session.question)}
           dockedHeight={Math.max(260, Math.min(520, viewportHeight * 0.62))}
-          bottomPadding={(keyboardVisible ? 0 : insets.bottom) + space.md}
-          resetKey={session.question.id ?? session.question.prompt}
+          bottomPadding={dockable(session.question) ? 12 : (keyboardVisible ? 0 : insets.bottom) + space.md}
+          resetKey={`${session.question.id ?? session.question.prompt}${askAway ? ":away" : ""}`}
           scrollRef={sheetScroll}
           onDockHeight={setQuestionDock}
         >
           <ContentColumn>
-            {dockable(session.question) ? (
+            {dockable(session.question) && askAway ? (
+              // Put away: who is waiting, on what, and the way back.
+              <MotionPressable
+                onPress={() => setAskAway(false)}
+                pressedScale={0.98}
+                style={styles.dockAway}
+                accessibilityRole="button"
+                accessibilityLabel={`${agentLabel(session.kind).name} is waiting: ${askHeadline(session.question)}. Show`}
+              >
+                <View style={styles.dockAwayDot} />
+                <Text style={styles.dockAwayText} numberOfLines={1}>
+                  {askHeadline(session.question)}
+                </Text>
+                <Text style={styles.dockAwayShow}>Answer</Text>
+                <Feather name="chevron-up" size={16} color={color.text} />
+              </MotionPressable>
+            ) : dockable(session.question) ? (
               // As the board docks it: who is waiting and for how long, then
-              // the ask and its numbered choices.
+              // the ask and its numbered choices; × puts it away.
               <View style={styles.dock}>
                 <View style={styles.dockTop}>
                   <Text style={styles.dockWho} numberOfLines={1}>
@@ -1641,14 +1683,24 @@ function SessionScreen() {
                     <MotionPressable
                       onPress={() => void store.closeQuestion(sessionId)}
                       hitSlop={10}
-                      pressedScale={0.9}
-                      style={styles.dockClose}
+                      pressedScale={0.94}
+                      style={styles.dockSkip}
                       accessibilityRole="button"
-                      accessibilityLabel="Close the question unanswered"
+                      accessibilityLabel="Skip: close the question unanswered"
                     >
-                      <Feather name="x" size={14} color={color.subtle} />
+                      <Text style={styles.dockSkipText}>Skip</Text>
                     </MotionPressable>
                   ) : null}
+                  <MotionPressable
+                    onPress={() => setAskAway(true)}
+                    hitSlop={10}
+                    pressedScale={0.9}
+                    style={styles.dockClose}
+                    accessibilityRole="button"
+                    accessibilityLabel="Put the question away to read the conversation"
+                  >
+                    <Feather name="x" size={14} color={color.subtle} />
+                  </MotionPressable>
                 </View>
                 <AskBody
                   docked
@@ -3353,7 +3405,7 @@ const makeRedesignStyles = (c: Palette) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 10,
-      paddingHorizontal: 16,
+      paddingHorizontal: 14,
       paddingTop: 6,
       paddingBottom: 8,
     },
@@ -3376,10 +3428,16 @@ const makeRedesignStyles = (c: Palette) =>
     glassBadgeAsk: { backgroundColor: c.needsYou },
     glassBadgeServer: { backgroundColor: c.ok },
     glassBadgeText: { ...font.sansBold, fontSize: scaled(10), color: c.onPrimary },
-    dock: { gap: 10 },
+    dock: { gap: 10, paddingTop: 4 },
     dockTop: { flexDirection: "row", alignItems: "center", gap: 8 },
     dockWho: { ...font.sans, fontSize: scaled(12.5), color: c.quiet, flex: 1 },
-    dockClose: { width: 28, height: 28, borderRadius: 14, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
+    dockClose: { width: 30, height: 30, borderRadius: 15, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
+    dockSkip: { height: 30, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: c.outline, justifyContent: "center" },
+    dockSkipText: { ...font.sansMedium, fontSize: scaled(13), color: c.text },
+    dockAway: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40, paddingHorizontal: 4 },
+    dockAwayDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.needsYou },
+    dockAwayText: { ...font.sansBold, fontSize: scaled(14.5), color: c.text, flex: 1 },
+    dockAwayShow: { ...font.sansMedium, fontSize: scaled(13.5), color: c.subtle },
   });
 
 const makeStyles = (c: Palette): Styles =>

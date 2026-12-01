@@ -5,7 +5,7 @@ import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from "
 
 import { questionSnapshotIdentity } from "../../lib/action-state";
 import { useStyles, useTheme } from "../../lib/appearance";
-import { actionLabel, approvalActions, askHeadline, commandOf, isApproval } from "../../lib/ask-words";
+import { actionLabel, alwaysAllows, approvalActions, askHeadline, commandOf, isApproval } from "../../lib/ask-words";
 import type { Question, QuestionAnswer, QuestionOption, SendStatus } from "../../lib/protocol";
 import { noteAnswer, submitAnswer, tapAnswer } from "../../lib/question-answer";
 import { font, type Palette, scaled } from "../../lib/theme";
@@ -142,13 +142,28 @@ export function AskBody({
                   )}
                 </View>
                 <View style={styles.optionBody}>
-                  <Text style={[styles.optionLabel, on && styles.optionLabelOn]}>{approval ? actionLabel(option, true) : option.label}</Text>
+                  <Text style={[styles.optionLabel, on && styles.optionLabelOn]}>
+                    {approval && alwaysAllows(option) ? (
+                      // A list has the room to say which commands, in full.
+                      <>
+                        Always allow <Text style={styles.optionCode}>{alwaysAllows(option)}</Text>
+                      </>
+                    ) : approval ? (
+                      actionLabel(option, true)
+                    ) : (
+                      option.label
+                    )}
+                  </Text>
                   {option.description ? (
                     <Text style={[styles.optionDetail, on && styles.optionDetailOn]} numberOfLines={2}>
                       {option.description}
                     </Text>
                   ) : null}
                 </View>
+                {/* The way on, marked as the one Return would take. */}
+                {docked && on && !question.multiple ? (
+                  <Feather name="corner-down-left" size={14} color={color.quiet} />
+                ) : null}
               </MotionPressable>
             );
           })}
@@ -329,23 +344,24 @@ const makeStyles = (c: Palette) =>
     denyText: { ...font.sansMedium, fontSize: scaled(14), color: c.quiet },
     options: { gap: 6 },
     option: {
-      minHeight: 40,
-      borderRadius: 12,
+      minHeight: 42,
+      borderRadius: 13,
       paddingHorizontal: 12,
       paddingVertical: 8,
       flexDirection: "row",
       alignItems: "center",
-      gap: 11,
+      gap: 12,
     },
     optionOff: { borderWidth: 1, borderColor: c.cardEdge },
     optionOn: { backgroundColor: c.primary },
-    number: { width: 22, height: 22, borderRadius: 7, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
+    number: { width: 24, height: 24, borderRadius: 7, backgroundColor: c.tile, alignItems: "center", justifyContent: "center" },
     numberOn: { backgroundColor: c.onPrimary },
     numberText: { ...font.sansBold, fontSize: scaled(12), color: c.quiet },
     numberTextOn: { color: c.primary },
     optionBody: { flex: 1, gap: 1 },
     optionLabel: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
     optionLabelOn: { ...font.sansBold, color: c.onPrimary },
+    optionCode: { ...font.mono, fontSize: scaled(13.5) },
     optionDetail: { ...font.sans, fontSize: scaled(12), color: c.quiet },
     optionDetailOn: { color: c.onPrimary, opacity: 0.7 },
     customInput: { ...font.sans, flex: 1, fontSize: scaled(14), color: c.text, paddingVertical: 0 },

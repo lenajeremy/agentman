@@ -76,6 +76,13 @@ export function approvalActions(question: Question): {
 }
 
 /** An option's label as a button: short where the agent's is a sentence. */
+/** The commands an "always allow" choice covers ("npm install"), or null
+ *  for any other choice: where there is room, it is said in full. */
+export function alwaysAllows(option: QuestionOption): string | null {
+  const command = /^yes, and don'?t ask again for (.+?) commands?\b/i.exec(option.label.trim());
+  return command ? command[1].trim() : null;
+}
+
 export function actionLabel(option: QuestionOption, approval: boolean): string {
   const label = option.label.trim();
   if (!approval) return label;
