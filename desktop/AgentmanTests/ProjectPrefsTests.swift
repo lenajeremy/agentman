@@ -68,6 +68,36 @@ final class ProjectPrefsTests: XCTestCase {
         XCTAssertEqual(RepositoryRoots.real("/nonexistent/folder"), "/nonexistent/folder")
     }
 
+    func testAPictureGoesOverATilesSizeWithoutLosingDetail() throws {
+        func pixels(_ data: Data?) throws -> (Int, Int) {
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(data)))
+            return (rep.pixelsWide, rep.pixelsHigh)
+        }
+        // A drawing a few points across, as an app's SVG logo is: drawn a
+        // tile's size, not 22 pixels blown up on the phone.
+        let svg = FileManager.default.temporaryDirectory.appendingPathComponent("logo-\(UUID().uuidString).svg")
+        try Data(##"<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><rect width="22" height="22" rx="5" fill="#131D3B"/></svg>"##.utf8).write(to: svg)
+        defer { try? FileManager.default.removeItem(at: svg) }
+        let drawn = try pixels(ProjectPrefs.tilePNG(try XCTUnwrap(NSImage(contentsOf: svg))))
+        XCTAssertEqual(drawn.0, 256)
+        XCTAssertEqual(drawn.1, 256)
+        // A bitmap keeps its own pixels, though it says it is half as many
+        // points; a large one comes down to a tile's.
+        let small = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 180, pixelsHigh: 180, bitsPerSample: 8, samplesPerPixel: 4,
+                                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        small.size = NSSize(width: 90, height: 90)
+        let retina = NSImage(size: small.size)
+        retina.addRepresentation(small)
+        XCTAssertEqual(try pixels(ProjectPrefs.tilePNG(retina)).0, 180)
+        let large = NSImage(size: NSSize(width: 1024, height: 512), flipped: false) { rect in NSColor.red.setFill(); rect.fill(); return true }
+        let big = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(large.tiffRepresentation)))
+        let photo = NSImage(size: NSSize(width: 1024, height: 512))
+        photo.addRepresentation(big)
+        let shrunk = try pixels(ProjectPrefs.tilePNG(photo))
+        XCTAssertEqual(shrunk.0, 256)
+        XCTAssertEqual(shrunk.1, 128)
+    }
+
     func testHidingIsKept() {
         let prefs = ProjectPrefs.shared
         prefs.setHidden(Self.shop, true)

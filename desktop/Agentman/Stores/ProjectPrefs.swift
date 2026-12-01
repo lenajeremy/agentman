@@ -256,10 +256,16 @@ final class ProjectPrefs {
     }
 
     /// A picture as a tile shows it: PNG, no more than side pixels across.
+    /// A bitmap keeps the pixels it has (a point may be two of them); a
+    /// drawing (SVG, PDF) has none of its own, and is drawn side across.
     nonisolated static func tilePNG(_ image: NSImage, side: CGFloat = 256) -> Data? {
         let size = image.size
         guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, side / max(size.width, size.height))
+        let pixels = image.representations
+            .compactMap { $0 as? NSBitmapImageRep }
+            .map { CGFloat(max($0.pixelsWide, $0.pixelsHigh)) }
+            .max()
+        let scale = min(pixels ?? side, side) / max(size.width, size.height)
         let width = max(1, Int((size.width * scale).rounded())), height = max(1, Int((size.height * scale).rounded()))
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
