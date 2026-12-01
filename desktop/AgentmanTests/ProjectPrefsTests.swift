@@ -55,6 +55,19 @@ final class ProjectPrefsTests: XCTestCase {
         XCTAssertEqual(RepositoryRoots.checkout(ofWorktree: folder.path), "/Users/someone/code/storefront")
     }
 
+    func testAProjectReachedThroughALinkIsOneProject() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("link-" + UUID().uuidString)
+        let repo = base.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let link = base.appendingPathComponent("code")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: repo)
+        // As the daemon names it for the phones: by its real path.
+        XCTAssertEqual(RepositoryRoots.root(link.path), RepositoryRoots.root(repo.path))
+        XCTAssertFalse(RepositoryRoots.root(repo.path).hasPrefix("/var/"), "The temporary folder's own link is followed too")
+        XCTAssertEqual(RepositoryRoots.real("/nonexistent/folder"), "/nonexistent/folder")
+    }
+
     func testHidingIsKept() {
         let prefs = ProjectPrefs.shared
         prefs.setHidden(Self.shop, true)
