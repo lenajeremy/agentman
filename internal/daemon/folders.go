@@ -113,10 +113,72 @@ func (d *Daemon) directorySessions(ctx context.Context, raw string) ([]protocol.
 	if sessions == nil && err != nil {
 		return nil, "", err
 	}
+	// One folder by other names. A project is named by its real path (one
+	// project however it was reached), the agents in it by the path each
+	// was started in: /var for /private/var, a link to the code folder.
+	// What ran there under those names ran in the project too.
+	if others := d.otherSpellings(dir); len(others) > 0 {
+		seen := make(map[string]bool, len(sessions))
+		for _, session := range sessions {
+			seen[session.ID] = true
+		}
+		for _, other := range others {
+			more, _ := d.registry.InDirectory(ctx, other, source.DefaultPastLimit)
+			for _, session := range more {
+				if !seen[session.ID] {
+					seen[session.ID] = true
+					sessions = append(sessions, session)
+				}
+			}
+		}
+		source.SortSessions(sessions)
+		if len(sessions) > source.DefaultPastLimit {
+			sessions = sessions[:source.DefaultPastLimit]
+		}
+	}
 	// Held to the same bounds as the board: the app refuses a whole list
 	// over one session's out-of-range field.
 	for i := range sessions {
 		normalizeSessionStatus(&sessions[i])
 	}
 	return sessions, dir, nil
+}
+
+// otherSpellings is a project's folder as its live agents write it, where
+// that differs: each agent's own path, up to the part it shares with the
+// project. Only for a folder that is a live agent's project, so nothing the
+// phone names is looked up on disk.
+func (d *Daemon) otherSpellings(dir string) []string {
+	seen := map[string]bool{dir: true}
+	var out []string
+	for _, session := range d.snapshot() {
+		if session.Project != dir {
+			continue
+		}
+		if spelled := spelledAs(dir, session.Cwd); spelled != "" && !seen[spelled] {
+			seen[spelled] = true
+			out = append(out, spelled)
+		}
+	}
+	return out
+}
+
+// spelledAs is folder written the way cwd writes the part they share: from
+// the nearest folder over cwd that is, on disk, folder or a folder over it.
+// "" when they share none (the root alone is nothing shared).
+func spelledAs(folder, cwd string) string {
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return ""
+	}
+	for dir := filepath.Clean(cwd); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		if r, err := filepath.EvalSymlinks(dir); err == nil && (r == real || strings.HasPrefix(real, r+string(filepath.Separator))) {
+			return filepath.Join(dir, strings.TrimPrefix(real, r))
+		}
+		dir = parent
+	}
 }
