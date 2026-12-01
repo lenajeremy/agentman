@@ -31,7 +31,7 @@ export default function Projects() {
   const fleet = useFleet();
   const bottom = useTabBarSpace();
   const open = useOpenAgent();
-  const { rows: every, multiDevice } = useFleetRows();
+  const { rows: every, multiDevice, anyOnline } = useFleetRows();
   // One Mac's projects, when the filter picks one.
   const rows = useMemo(
     () => (fleet.filter ? every.filter((row) => row.host.id === fleet.filter) : every),
@@ -160,12 +160,24 @@ export default function Projects() {
           })}
           {groups.length === 0 ? (
             <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>{filtered ? `Nothing on ${filtered}` : "No projects yet"}</Text>
-              <Text style={styles.emptyDetail}>
-                {filtered
-                  ? "No agent is at work on this Mac. Every Mac's are under the filter."
-                  : "A project shows here once an agent works in it. Tap + to start one."}
-              </Text>
+              {/* Nothing heard from the Mac isn't "no projects". */}
+              {(filtered ? !fleet.hosts[filterIndex].store.daemonOnline : !anyOnline) ? (
+                <>
+                  <Text style={styles.emptyTitle}>
+                    {filtered ? `${filtered} is offline` : multiDevice ? "Your Macs are offline" : "Your Mac is offline"}
+                  </Text>
+                  <Text style={styles.emptyDetail}>Your projects show here when it reconnects.</Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.emptyTitle}>{filtered ? `Nothing on ${filtered}` : "No projects yet"}</Text>
+                  <Text style={styles.emptyDetail}>
+                    {filtered
+                      ? "No agent is at work on this Mac. Every Mac's are under the filter."
+                      : "A project shows here once an agent works in it. Tap + to start one."}
+                  </Text>
+                </>
+              )}
             </View>
           ) : null}
         </View>
