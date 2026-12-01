@@ -13,7 +13,7 @@ import { Popover, type PopoverItem } from "../components/Popover";
 import { ProjectMark } from "../components/home/ProjectTile";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
-import { findFiles, mentionAt, type MentionAt, splitPath, withMention } from "../lib/mentions";
+import { findFiles, mentionAt, type MentionAt, mentionSpans, splitPath, withMention } from "../lib/mentions";
 import { takePickedFolder } from "../lib/picked-folder";
 import type { Worktree } from "../lib/protocol";
 import { useStore } from "../lib/store";
@@ -288,7 +288,6 @@ export default function NewTask() {
         </View>
         <TextInput
           selectionColor={color.needsYou}
-          value={text}
           onChangeText={(next) => {
             setText(next);
             setSelection(undefined);
@@ -302,7 +301,13 @@ export default function NewTask() {
           style={styles.input}
           editable={!starting}
           accessibilityLabel="What the agent should do"
-        />
+        >
+          {/* The text as it is, each @mention on its chip, as the board
+              draws it. */}
+          {mentionSpans(text).map((span, index) =>
+            span.mention ? <Text key={index} style={styles.mention}>{span.text}</Text> : span.text,
+          )}
+        </TextInput>
         {mention && files.length > 0 ? (
           <View style={styles.files}>
             <Text style={styles.filesTitle}>Files in {name}</Text>
@@ -407,6 +412,8 @@ const makeStyles = (c: Palette) =>
     start: { height: 36, minWidth: 66, paddingHorizontal: 18, borderRadius: 18, backgroundColor: c.primary, alignItems: "center", justifyContent: "center" },
     startText: { ...font.sansBold, fontSize: scaled(14.5), color: c.onPrimary },
     dim: { opacity: 0.45 },
+    // A file named with @, on its chip.
+    mention: { backgroundColor: c.fillStrong, color: c.text },
     input: {
       ...font.sans,
       fontSize: scaled(17),

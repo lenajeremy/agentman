@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { findFiles, mentionAt, splitPath, withMention } from "./mentions.ts";
+import { findFiles, mentionAt, splitPath, withMention, mentionSpans } from "./mentions.ts";
 import type { DaemonEvent, Request } from "./protocol.ts";
 
 test("a mention is the @word the caret ends", () => {
@@ -37,4 +37,22 @@ test("files are asked of the Mac for the session", async () => {
 test("a path reads as its name and its folder", () => {
   assert.deepEqual(splitPath("app/session/[id].tsx"), { name: "[id].tsx", folder: "app/session" });
   assert.deepEqual(splitPath("README.md"), { name: "README.md", folder: "" });
+});
+
+test("a box's @mentions are told apart from its words, to draw as chips", () => {
+  assert.deepEqual(mentionSpans("Read it from @site/release.json now"), [
+    { text: "Read it from ", mention: false },
+    { text: "@site/release.json", mention: true },
+    { text: " now", mention: false },
+  ]);
+  assert.deepEqual(mentionSpans("@a and @b"), [
+    { text: "@a", mention: true },
+    { text: " and ", mention: false },
+    { text: "@b", mention: true },
+  ]);
+  // An address is no mention.
+  assert.deepEqual(mentionSpans("mail me@example.com"), [{ text: "mail me@example.com", mention: false }]);
+  assert.deepEqual(mentionSpans(""), []);
+  // Typing the @ alone is a mention already.
+  assert.deepEqual(mentionSpans("from @"), [{ text: "from ", mention: false }, { text: "@", mention: true }]);
 });
