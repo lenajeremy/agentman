@@ -148,3 +148,30 @@ func TestOnlyAgentmansWorktreesCanBeRemoved(t *testing.T) {
 		t.Error("a path out of home was accepted")
 	}
 }
+
+// A worktree is named by its real path, and home may be reached through a
+// link (macOS's /var is /private/var): its launch path is found either way.
+func TestAWorktreesLaunchPathThroughALinkedHome(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "real-home")
+	if err := os.MkdirAll(filepath.Join(real, "code", "site"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "home")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", link)
+	if got := worktreeLaunchPath(filepath.Join(real, "code", "site")); got != "code/site" {
+		t.Fatalf("through the link: %q", got)
+	}
+	if got := worktreeLaunchPath(filepath.Join(link, "code", "site")); got != "code/site" {
+		t.Fatalf("by the link: %q", got)
+	}
+	if got := worktreeLaunchPath(filepath.Join(base, "elsewhere")); got != "" {
+		t.Fatalf("outside home: %q", got)
+	}
+}

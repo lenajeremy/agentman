@@ -216,11 +216,19 @@ func worktreeLaunchPath(path string) string {
 	if err != nil {
 		return ""
 	}
-	rel, err := filepath.Rel(home, path)
-	if err != nil || validateLaunchPath(rel, false) != nil {
-		return ""
+	// git names a worktree by its real path; home may be reached through a
+	// link (macOS's /var is /private/var), so it is tried as it really is
+	// too.
+	homes := []string{home}
+	if real, err := filepath.EvalSymlinks(home); err == nil && real != home {
+		homes = append(homes, real)
 	}
-	return rel
+	for _, base := range homes {
+		if rel, err := filepath.Rel(base, path); err == nil && validateLaunchPath(rel, false) == nil {
+			return rel
+		}
+	}
+	return ""
 }
 
 // listWorktrees lists a repository's worktrees, its own folder first.
