@@ -131,7 +131,9 @@ export default function Project() {
       .changePrefs({ project, hidden })
       .catch((error) => failed(hidden ? `Couldn't hide ${name}` : `Couldn't show ${name}`, error));
   };
-  const menu: MenuChoice[][] = root
+  // A Mac too old to keep names and pictures for every app has nothing to
+  // offer here.
+  const menu: MenuChoice[][] = root && !host.store.prefsOutdated
     ? [[
         { key: "rename", label: "Rename…", symbol: "pencil", icon: "edit-2", onPress: () => rename(root) },
         {
