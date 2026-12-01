@@ -10,6 +10,7 @@ import { AgentLine } from "../components/home/AgentLine";
 import { AgentTile } from "../components/home/AgentTile";
 import { Glass } from "../components/home/Glass";
 import { CardList, Row, SectionHeading, useFleetRows, type FleetRow } from "../components/home/Rows";
+import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { draftNamespace } from "../lib/draft-policy";
 import { useFleet } from "../lib/fleet";
@@ -35,13 +36,15 @@ export default function Search() {
   const { rows, multiDevice } = useFleetRows();
   const { isNews } = useSeen();
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState<{ query: string; hits: Found[]; indexing: boolean } | null>(null);
+  const [found, setFound] = useState<{ query: string; hits: Found[]; indexing: boolean; offline: boolean } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const trimmed = query.trim();
 
   // What was said, a moment after typing stops: over the relay a search per
   // key would queue up behind itself.
-  const hostsKey = fleet.hosts.map((host) => host.id).join("\0");
+  // Which Macs there are and which are connected: one that comes back is
+  // searched again.
+  const hostsKey = fleet.hosts.map((host) => `${host.id}${host.store.daemonOnline ? "+" : "-"}`).join("\0");
   useEffect(() => {
     setProblem(null);
     if (!searchable(trimmed)) {
@@ -51,6 +54,10 @@ export default function Search() {
     let current = true;
     const timer = setTimeout(() => {
       const targets = fleet.hosts.filter((host) => host.store.daemonOnline);
+      if (targets.length === 0) {
+        setFound({ query: trimmed, hits: [], indexing: false, offline: true });
+        return;
+      }
       void Promise.allSettled(
         targets.map(async (host) => ({ host, results: await host.store.search(trimmed) })),
       ).then((settled) => {
@@ -78,7 +85,7 @@ export default function Search() {
           setProblem(failure);
           return;
         }
-        setFound({ query: trimmed, hits, indexing });
+        setFound({ query: trimmed, hits, indexing, offline: false });
       });
     }, 300);
     return () => {
@@ -129,11 +136,15 @@ export default function Search() {
   const statusLine = problem ??
     (pending
       ? "Searching conversations…"
+      : found?.offline
+        ? fleet.hosts.length > 1
+          ? "Your Macs aren't connected, so conversations weren't searched."
+          : "Your Mac isn't connected, so conversations weren't searched."
       : found?.indexing
         ? "Your Mac is still reading older conversations, so more may turn up."
         : tasks.length + said.length === 0 && searchable(trimmed)
           ? "Nothing matches."
-          : !searchable(trimmed) && tasks.length === 0
+          : !searchable(trimmed)
             ? "Type a little more to search conversations."
             : "");
 
@@ -141,13 +152,14 @@ export default function Search() {
     <View style={[styles.page, { paddingTop: insets.top }]}>
       <View style={styles.bar}>
         <Glass style={styles.field}>
-          <Feather name="search" size={16} color={color.quiet} />
+          <Feather name="search" size={15} color={color.quiet} />
           <TextInput
             value={query}
             onChangeText={setQuery}
             autoFocus
             placeholder="Search tasks and conversations"
             placeholderTextColor={color.hint}
+            selectionColor={color.needsYou}
             style={styles.input}
             returnKeyType="search"
             autoCorrect={false}
@@ -171,6 +183,7 @@ export default function Search() {
         contentContainerStyle={[styles.feed, { paddingBottom: insets.bottom + 24 }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        automaticallyAdjustKeyboardInsets
       >
         {!trimmed ? (
           <Text style={styles.hint}>Find a task by its name or project, or anything said in a conversation.</Text>
@@ -238,31 +251,35 @@ export default function Search() {
           </View>
         ) : null}
       </ScrollView>
+      <TopFade top={insets.top + BAR} />
     </View>
   );
 }
 
+/** The search bar's height below the clock: its gap, then the field. */
+const BAR = 6 + 42;
+
 const makeStyles = (c: Palette) =>
   StyleSheet.create({
     page: { flex: 1, backgroundColor: c.page },
-    bar: { flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 },
+    bar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingTop: 6 },
     field: {
       flex: 1,
-      height: 46,
-      borderRadius: 23,
+      height: 42,
+      borderRadius: 21,
       flexDirection: "row",
       alignItems: "center",
       gap: 9,
-      paddingHorizontal: 15,
+      paddingHorizontal: 14,
     },
     input: { ...font.sans, flex: 1, fontSize: scaled(15), color: c.text, paddingVertical: 0 },
-    clear: { width: 18, height: 18, borderRadius: 9, backgroundColor: c.quiet, alignItems: "center", justifyContent: "center" },
-    cancel: { ...font.sansBold, fontSize: scaled(15), color: c.text },
+    clear: { width: 18, height: 18, borderRadius: 9, backgroundColor: c.hint, alignItems: "center", justifyContent: "center" },
+    cancel: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
     feed: { paddingHorizontal: 16 },
     hint: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.quiet, paddingHorizontal: 4, paddingTop: 20 },
-    hit: { paddingHorizontal: 16, paddingVertical: 12, gap: 6 },
+    hit: { paddingHorizontal: 16, paddingVertical: 12, gap: 5 },
     hitTop: { flexDirection: "row", alignItems: "center", gap: 8 },
-    hitName: { ...font.sansBold, fontSize: scaled(13.5), color: c.text, flex: 1 },
+    hitName: { ...font.sansMedium, fontSize: scaled(13), color: c.subtle, flex: 1 },
     hitWhen: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
     snippet: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.subtle },
     who: { color: c.quiet },
