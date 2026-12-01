@@ -17,7 +17,7 @@ import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
-import { agentOrder, colourIndex, projectFolder, projectName } from "../lib/today";
+import { agentOrder, colourIndex, projectFolder, projectName, when } from "../lib/today";
 
 /**
  * A project: its agents at work now, and those that worked in it before,
@@ -150,7 +150,8 @@ export default function Project() {
                   key={row.key}
                   tile={<AgentTile session={{ ...row.session, state: "ended" }} />}
                   title={row.session.name}
-                  detail={<AgentLine session={{ ...row.session, state: "ended" }} news={false} />}
+                  // Everything here has ended: when is all there is to say.
+                  detail={when(row.session.lastActivityAt)}
                   trailing={<Feather name="chevron-right" size={18} color={color.quiet} />}
                   onPress={() => {
                     if (!host.store.sessions.some((live) => live.id === row.session.id)) host.store.rememberSession(row.session);
