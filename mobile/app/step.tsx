@@ -16,6 +16,9 @@ import { SheetButton, stepsOf } from "./steps";
  *  thousands of lines would stall the sheet. */
 const MAX_LINES = 400;
 
+/** Code's tabs as four spaces: a tab in a line of text is barely a space. */
+const untab = (text: string) => text.replace(/\t/g, "    ");
+
 /**
  * One step of an agent's, full height, over its run's sheet: what it ran,
  * what came back (a search's finds by file), and the steps either side.
@@ -96,7 +99,7 @@ export default function Step() {
       </View>
       {ranSaysMore(call, cwd) ? (
         <View style={styles.well}>
-          <Text style={styles.wellText} selectable>{ran}</Text>
+          <Text style={styles.wellText} selectable>{untab(ran)}</Text>
         </View>
       ) : null}
       {finds.length > 0 ? (
@@ -119,13 +122,13 @@ export default function Step() {
           {numbered.map((line) => (
             <Text key={line.n} style={styles.codeLine} selectable>
               <Text style={styles.lineNo}>{`${String(line.n).padStart(width, " ")}  `}</Text>
-              {line.text}
+              {untab(line.text)}
             </Text>
           ))}
         </View>
       ) : output ? (
         <View style={[styles.card, styles.output, failed && styles.outputFailed]}>
-          <Text style={[styles.codeLine, failed && styles.failed]} selectable>{shown}</Text>
+          <Text style={[styles.codeLine, failed && styles.failed]} selectable>{untab(shown)}</Text>
         </View>
       ) : running ? (
         <View style={styles.running}>

@@ -47,6 +47,10 @@ test("how long a run took", () => {
 test("a read's numbered lines, and when the raw command says more", () => {
   assert.deepEqual(numberedLines("     1\timport x\n     2\t"), [{ n: 1, text: "import x" }, { n: 2, text: "" }]);
   assert.deepEqual(numberedLines("  12→const a = 1;"), [{ n: 12, text: "const a = 1;" }]);
+  assert.deepEqual(numberedLines("     1\tpackage relay\n     2\n     3\timport x"),
+    [{ n: 1, text: "package relay" }, { n: 2, text: "" }, { n: 3, text: "import x" }], "an empty line's tab trimmed");
+  assert.equal(numberedLines("42"), null, "a count is not a file");
+  assert.equal(numberedLines("3\n5"), null);
   assert.equal(numberedLines("plain output\nmore"), null);
   const read = step("Read", { title: "Read e2e.ts", summary: "/Users/me/app/lib/e2e.ts" });
   assert.equal(ranSaysMore(read, "/Users/me/app"), false, "the title names the file");

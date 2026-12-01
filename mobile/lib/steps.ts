@@ -92,16 +92,19 @@ export function stepIcon(name: string): FeatherName {
 }
 
 /** A file's lines as a read gave them, numbered ("   12→text" or
- *  "    12\ttext"), or null when the output isn't numbered lines. */
+ *  "    12\ttext"; an empty line may come as its number alone, its tab
+ *  trimmed), or null when the output isn't numbered lines. */
 export function numberedLines(output: string): { n: number; text: string }[] | null {
   const lines = output.split("\n");
   const parsed: { n: number; text: string }[] = [];
   for (const line of lines) {
-    const match = /^\s*(\d+)(?:→|\t)(.*)$/.exec(line);
+    const match = /^\s*(\d+)(?:(?:→|\t)(.*))?$/.exec(line);
     if (!match) return null;
-    parsed.push({ n: Number(match[1]), text: match[2] });
+    parsed.push({ n: Number(match[1]), text: match[2] ?? "" });
   }
-  return parsed.length > 0 ? parsed : null;
+  // A number alone is a line only among lines that are numbered: "42" on
+  // its own is a command's answer.
+  return parsed.some((line, i) => /^\s*\d+(?:→|\t)/.test(lines[i])) ? parsed : null;
 }
 
 /** Whether a step's raw command or path says more than its title does: a
