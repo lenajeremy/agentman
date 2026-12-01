@@ -287,6 +287,7 @@ export default function NewTask() {
           </MotionPressable>
         </View>
         <TextInput
+          selectionColor={color.needsYou}
           value={text}
           onChangeText={(next) => {
             setText(next);

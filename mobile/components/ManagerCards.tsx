@@ -99,6 +99,7 @@ function OpenCard({ card }: { card: ManagerCard }) {
         ) : (
           <View style={styles.replyField}>
             <TextInput
+              selectionColor={color.needsYou}
               style={styles.replyInput}
               value={reply}
               onChangeText={setReply}
@@ -173,9 +174,9 @@ function NoteSuggestion({ card }: { card: ManagerCard }) {
       </View>
       {editing ? (
         <>
-          <TextInput style={styles.noteTitleInput} value={title} onChangeText={setTitle} placeholder="Title"
+          <TextInput selectionColor={color.needsYou} style={styles.noteTitleInput} value={title} onChangeText={setTitle} placeholder="Title"
             placeholderTextColor={color.faint} />
-          <TextInput style={styles.noteBodyInput} value={body} onChangeText={setBody} multiline
+          <TextInput selectionColor={color.needsYou} style={styles.noteBodyInput} value={body} onChangeText={setBody} multiline
             placeholder="The note" placeholderTextColor={color.faint} />
         </>
       ) : (

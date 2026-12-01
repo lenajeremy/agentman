@@ -272,6 +272,7 @@ function AgentmanScreen() {
               accessibilityLabel={images.clipboardReady && !pasteTakesImages ? "Hold to paste the image on the clipboard" : undefined}
             >
               <TextInput
+                selectionColor={color.needsYou}
                 style={styles.input}
                 value={draft}
                 onChangeText={setDraft}

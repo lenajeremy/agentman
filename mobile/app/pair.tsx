@@ -89,6 +89,7 @@ export default function Pair() {
     <View style={[styles.field, (Boolean(token) || Boolean(store.credentials)) && styles.nameFieldSpaced]}>
       <Text style={styles.fieldLabel}>Device name (optional)</Text>
       <TextInput
+        selectionColor={color.needsYou}
         value={name}
         onChangeText={setName}
         onFocus={() => setNameFocused(true)}
@@ -140,6 +141,7 @@ export default function Pair() {
         <View style={styles.field}>
           <Text style={styles.fieldLabel}>Pairing code</Text>
           <TextInput
+            selectionColor={color.needsYou}
             style={[
               styles.input,
               styles.codeInput,

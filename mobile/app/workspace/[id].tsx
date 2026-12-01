@@ -472,6 +472,7 @@ export default function WorkspaceScreen() {
                       </Text>
                     ) : null}
                     <TextInput
+                      selectionColor={color.needsYou}
                       value={filter}
                       onChangeText={setFilter}
                       style={styles.searchInput}

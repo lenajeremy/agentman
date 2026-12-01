@@ -195,6 +195,7 @@ export function ReviewActions({
     <View style={styles.actions}>
       {writing ? (
         <TextInput
+          selectionColor={color.needsYou}
           value={message}
           onChangeText={onMessage}
           placeholder="Say what changed, in a line"

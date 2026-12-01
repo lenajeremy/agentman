@@ -1516,6 +1516,7 @@ function SessionScreen() {
                   }
                 >
                   <TextInput
+                    selectionColor={color.needsYou}
                     ref={inputRef}
                     style={styles.input}
                     value={draft}
@@ -1903,6 +1904,7 @@ function RenameNote({
   return (
     <View style={[styles.note, styles.switchConfirm]} accessibilityLiveRegion="polite">
       <TextInput
+        selectionColor={color.needsYou}
         style={styles.renameInput}
         value={value}
         onChangeText={onChange}
@@ -2268,6 +2270,7 @@ function FindBar({
     <ContentColumn style={styles.findBar}>
       <Feather name="search" size={15} color={color.muted} />
       <TextInput
+        selectionColor={color.needsYou}
         value={finding.query}
         onChangeText={onChange}
         placeholder="Find in conversation"

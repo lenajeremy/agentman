@@ -271,6 +271,7 @@ function ReviewPanel({
 
       {composing ? (
         <TextInput
+          selectionColor={color.needsYou}
           style={styles.input}
           value={comment}
           onChangeText={onComment}

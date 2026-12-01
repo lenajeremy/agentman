@@ -173,6 +173,7 @@ export function AskBody({
                 <Text style={styles.numberText}>{question.options.length + 1}</Text>
               </View>
               <TextInput
+                selectionColor={color.needsYou}
                 value={custom}
                 onChangeText={setCustom}
                 editable={!busy}
@@ -202,6 +203,7 @@ export function AskBody({
                 <Text style={styles.numberText}>{question.options.length + 1}</Text>
               </View>
               <TextInput
+                selectionColor={color.needsYou}
                 value={note}
                 onChangeText={setNote}
                 editable={!busy}
