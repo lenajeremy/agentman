@@ -23,6 +23,10 @@ const Modifiers: typeof import("@expo/ui/swift-ui/modifiers") | null = native ? 
 /** What a regular glass button adds around its label, each way. */
 const GLASS_PADDING = 14;
 
+/** Room around a glass button for its shadow, which its host would cut
+ *  off square; the layout takes it back. */
+const SHADOW_ROOM = 10;
+
 /** The SF Symbol for each icon a glass button shows. */
 const SYMBOLS: Record<string, string> = {
   search: "magnifyingglass",
@@ -97,7 +101,7 @@ export function GlassButton({
     // iOS's own: it squishes, shimmers and reads as glass the way the
     // system's buttons do.
     return (
-      <SwiftUI.Host matchContents colorScheme={scheme}>
+      <SwiftUI.Host matchContents colorScheme={scheme} style={{ margin: -SHADOW_ROOM }}>
         <SwiftUI.Button
           onPress={onPress}
           modifiers={[
@@ -106,6 +110,7 @@ export function GlassButton({
             Modifiers.controlSize("regular"),
             Modifiers.disabled(Boolean(disabled)),
             Modifiers.accessibilityLabel(label),
+            Modifiers.padding({ all: SHADOW_ROOM }),
           ]}
         >
           {/* Every symbol in the same frame, so every circle is one size
@@ -189,7 +194,7 @@ export function GlassMenu({
     // carries one; activating it taps the menu, which opens it.
     return (
       <View accessible accessibilityRole="button" accessibilityLabel={label}>
-        <SwiftUI.Host matchContents colorScheme={scheme}>
+        <SwiftUI.Host matchContents colorScheme={scheme} style={{ margin: -SHADOW_ROOM }}>
           <SwiftUI.Menu
             label={
               <SwiftUI.Image
@@ -205,6 +210,7 @@ export function GlassMenu({
               Modifiers.buttonStyle("glass"),
               Modifiers.buttonBorderShape("circle"),
               Modifiers.controlSize("regular"),
+              Modifiers.padding({ all: SHADOW_ROOM }),
             ]}
           >
             {shown.map((group, index) => (
