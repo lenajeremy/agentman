@@ -60,8 +60,8 @@ function StatusTile({ status, name }: { status?: string; name: string }) {
     <View style={[styles.tile, failed && styles.tileFailed]}>
       <Feather
         name={failed ? "x" : toolIcon(name)}
-        size={12}
-        color={failed ? color.errorText : color.muted}
+        size={13}
+        color={failed ? color.errorText : color.quiet}
       />
     </View>
   );
@@ -87,6 +87,13 @@ function Chevron({ expanded }: { expanded: boolean }) {
   }));
 
   return <Animated.Text style={[styles.chevron, style]}>›</Animated.Text>;
+}
+
+/** A step on its own opens in a sheet: the chevron a run's pill has. */
+function ChevronRight() {
+  const styles = useStyles(makeStyles);
+  const { color } = useTheme();
+  return <Feather name="chevron-right" size={14} color={color.faint} style={styles.chevronAlone} />;
 }
 
 /**
@@ -404,7 +411,7 @@ export function ToolRow({
           // A pill is one line, or it turns into a lozenge: the whole title
           // shows once the step is opened into a card.
           <Text
-            style={[styles.title, failed && styles.nameFailed]}
+            style={[styles.title, standalone && styles.titleAlone, failed && styles.nameFailed]}
             numberOfLines={standalone ? (expanded ? undefined : 1) : 2}
           >
             {title}
@@ -421,7 +428,13 @@ export function ToolRow({
             )}
           </>
         )}
-        {canOpen ? <Chevron expanded={expanded} /> : null}
+        {canOpen ? (
+          standalone ? (
+            <ChevronRight />
+          ) : (
+            <Chevron expanded={expanded} />
+          )
+        ) : null}
       </MotionPressable>
 
       {expanded ? (
@@ -461,20 +474,22 @@ const makeStyles = (c: Palette) =>
   StyleSheet.create({
     row: { marginHorizontal: -space.xs },
     withPicture: { gap: space.sm },
-    // On its own in the feed, a step sits in a soft grey pill: the agent's
-    // prose runs full width, and the work it did is set apart from it at a
-    // glance. The pill holds its words rather than spanning the screen, and
-    // pills in a row sit closer to each other than to the prose around them.
+    // On its own in the feed, a step sits in the outlined pill a run of
+    // steps has (ToolGroup's), as the board draws them: the agent's prose
+    // runs full width, and the work it did is set apart at a glance. The
+    // pill holds its words rather than spanning the screen.
     card: {
       alignSelf: "flex-start",
       maxWidth: "100%",
       marginHorizontal: 0,
-      marginVertical: -4,
-      paddingLeft: 4,
-      paddingRight: 10,
-      paddingVertical: 1,
-      borderRadius: 16,
-      backgroundColor: c.toolCard,
+      marginVertical: -2,
+      paddingLeft: 6,
+      paddingRight: 12,
+      paddingVertical: 2,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: c.outline,
+      backgroundColor: c.card,
     },
     // Opened, it widens to the column to hold what the step did.
     cardOpen: {
@@ -532,6 +547,8 @@ const makeStyles = (c: Palette) =>
       lineHeight: LINE,
       color: c.textSecondary,
     },
+    // On its own, its words as a run's are.
+    titleAlone: { fontSize: size.caption, lineHeight: scaled(20) },
     spacer: { flex: 1 },
     // flex lets a long target truncate instead of pushing the chevron off.
     target: {
@@ -543,6 +560,7 @@ const makeStyles = (c: Palette) =>
     },
     targetDim: { color: c.faint },
     chevron: { ...font.mono, fontSize: size.body, lineHeight: LINE, color: c.faint },
+    chevronAlone: { marginTop: 3, marginLeft: -4 },
 
     body: {
       marginLeft: TILE + 8 + space.xs,

@@ -123,10 +123,9 @@ export function ToolGroup({
 
 const makeStyles = (c: Palette) =>
   StyleSheet.create({
-    // The same soft grey pill as a single step: it holds its words, and
-    // widens to the column when opened to show the steps.
-    // An outlined pill, as the board draws it: what the run did, and a
-    // chevron that opens its steps in a sheet.
+    // An outlined pill, as the board draws it, the same as a single step's
+    // (ToolRow's): what the run did, and a chevron that opens its steps in a
+    // sheet.
     group: {
       alignSelf: "flex-start",
       maxWidth: "100%",
