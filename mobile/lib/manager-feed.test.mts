@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyDelta, cardQuestion, chatItems, isNews, prependOlder, unreadCount, upsertEntry } from "./manager-feed.ts";
+import { applyDelta, cardQuestion, chatItems, isNews, prependOlder, QUIET_SPELL, unreadCount, upsertEntry } from "./manager-feed.ts";
 import type { ManagerEntry } from "./protocol.ts";
 
 const entry = (id: string, role: string, text = "", extra: Partial<ManagerEntry> = {}): ManagerEntry =>
@@ -48,7 +48,7 @@ test("activity folds into runs, images and gone cards stand apart", () => {
     entry("a6", "assistant", "All quiet."),
   ]);
   assert.deepEqual(items.map((item) => item.kind === "activities" ? `run ${item.entries.length}` : `${item.kind} ${item.key}`),
-    ["entry u1", "run 2", "image x4", "entry a6"]);
+    ["time time-u1", "entry u1", "run 2", "image x4", "entry a6"]);
 });
 
 test("a question card becomes the agent's question; a key card asks to give the key", () => {
@@ -64,8 +64,15 @@ test("a question card becomes the agent's question; a key card asks to give the 
 test("what the user closed is left out of the conversation and isn't unread", () => {
   const closed = { ...entry("b1", "brief", "site finished."), closed: true };
   assert.deepEqual(
-    chatItems([entry("u1", "user", "hi"), closed, entry("a1", "assistant", "Done.")]).map((item) => item.key),
+    chatItems([entry("u1", "user", "hi"), closed, entry("a1", "assistant", "Done.")]).filter((item) => item.kind !== "time").map((item) => item.key),
     ["u1", "a1"],
   );
   assert.equal(unreadCount([closed], 0), 0);
+});
+
+test("the conversation says when it picked up: first, and after a quiet spell", () => {
+  const at = (id: string, ts: number) => ({ ...entry(id, "user", "x"), ts });
+  const kinds = chatItems([at("u1", 1_000), at("u2", 1_000 + QUIET_SPELL - 1), at("u3", 1_000 + 2 * QUIET_SPELL)])
+    .map((item) => (item.kind === "time" ? `time ${item.at}` : item.key));
+  assert.deepEqual(kinds, ["time 1000", "u1", "u2", `time ${1_000 + 2 * QUIET_SPELL}`, "u3"]);
 });
