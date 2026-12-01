@@ -2,11 +2,12 @@ import Feather from "@expo/vector-icons/Feather";
 import { requireOptionalNativeModule } from "expo";
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useTheme } from "../../lib/appearance";
 import { MotionPressable } from "../MotionPressable";
+import { Popover } from "../Popover";
 
 /** Liquid Glass, where iOS 26 has it. */
 const liquid = Platform.OS === "ios" && isLiquidGlassAvailable();
@@ -132,6 +133,108 @@ export function GlassButton({
         <Feather name={icon} size={iconSize} color={disabled ? color.faint : color.text} />
       </Glass>
     </MotionPressable>
+  );
+}
+
+/** A choice in a glass button's menu. */
+export type MenuChoice = {
+  key: string;
+  label: string;
+  /** Said after it, quieter: "2 active". */
+  detail?: string;
+  /** The one in effect now, ticked. */
+  checked?: boolean;
+  /** Its SF Symbol, when it isn't ticked. */
+  symbol?: string;
+  /** Its Feather mark in the menu drawn without SwiftUI. */
+  icon?: ComponentProps<typeof Feather>["name"];
+  onPress(): void;
+};
+
+/**
+ * A round glass button that opens a menu: iOS's own menu where the app has
+ * SwiftUI through Expo UI, the app's popover otherwise. Choices come in
+ * groups, divided, the first under a title saying what choosing does.
+ */
+export function GlassMenu({
+  icon,
+  label,
+  title,
+  groups,
+  top = 0,
+}: {
+  icon: ComponentProps<typeof Feather>["name"];
+  label: string;
+  title?: string;
+  groups: MenuChoice[][];
+  /** Where the popover opens without SwiftUI, from the top of the screen. */
+  top?: number;
+}) {
+  const { color, scheme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const symbol = SYMBOLS[icon];
+  const shown = groups.filter((group) => group.length > 0);
+  if (SwiftUI && Modifiers && symbol) {
+    const choice = (item: MenuChoice) => (
+      <SwiftUI.Button
+        key={item.key}
+        onPress={item.onPress}
+        systemImage={(item.checked ? "checkmark" : item.symbol) as never}
+        label={item.detail ? undefined : item.label}
+      >
+        {item.detail ? [<SwiftUI.Text key="label">{item.label}</SwiftUI.Text>, <SwiftUI.Text key="detail">{item.detail}</SwiftUI.Text>] : undefined}
+      </SwiftUI.Button>
+    );
+    // The menu doesn't pass a label to VoiceOver, so the view around it
+    // carries one; activating it taps the menu, which opens it.
+    return (
+      <View accessible accessibilityRole="button" accessibilityLabel={label}>
+        <SwiftUI.Host matchContents colorScheme={scheme}>
+          <SwiftUI.Menu
+            label={
+              <SwiftUI.Image
+                systemName={symbol as never}
+                size={18}
+                color={color.text}
+                modifiers={[
+                  Modifiers.frame({ width: 44 - GLASS_PADDING, height: 44 - GLASS_PADDING }),
+                ]}
+              />
+            }
+            modifiers={[
+              Modifiers.buttonStyle("glass"),
+              Modifiers.buttonBorderShape("circle"),
+              Modifiers.controlSize("regular"),
+            ]}
+          >
+            {shown.map((group, index) => (
+              <SwiftUI.Section key={index} title={index === 0 ? title : undefined}>
+                {group.map(choice)}
+              </SwiftUI.Section>
+            ))}
+          </SwiftUI.Menu>
+        </SwiftUI.Host>
+      </View>
+    );
+  }
+  return (
+    <>
+      <GlassButton icon={icon} label={label} onPress={() => setOpen(true)} />
+      <Popover
+        visible={open}
+        onDismiss={() => setOpen(false)}
+        top={top}
+        title={title}
+        items={shown.flat().map((item) => ({
+          key: item.key,
+          label: item.label,
+          detail: item.detail,
+          checked: item.checked,
+          icon: item.checked ? undefined : item.icon,
+          onPress: item.onPress,
+        }))}
+      />
+    </>
   );
 }
 

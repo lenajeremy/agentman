@@ -34,6 +34,19 @@ export function askHeadline(question: Question): string {
   return question.prompt || title || "Asks you something";
 }
 
+/** What an agent is asking for, in a few words after "Needs you ·":
+ *  "wants to run a command", "asks a question"; "wants your OK" for a
+ *  prompt of a kind not named here. */
+export function askShort(question: Question | undefined): string {
+  if (!question) return "waiting on you";
+  if (!isApproval(question)) return "asks a question";
+  const title = question.title?.trim() ?? "";
+  for (const [pattern, words] of HEADLINES) {
+    if (pattern.test(title)) return words.charAt(0).toLowerCase() + words.slice(1);
+  }
+  return "wants your OK";
+}
+
 /** A Bash approval's command, on its own, for the `$` line; the rest of its
  *  detail is what the agent said it's for. */
 export function commandOf(question: Question): { command: string; about: string } | null {

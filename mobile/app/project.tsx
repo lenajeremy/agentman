@@ -8,6 +8,7 @@ import { Loader } from "../components/Loader";
 import { MotionPressable } from "../components/MotionPressable";
 import { AgentLine } from "../components/home/AgentLine";
 import { AgentTile } from "../components/home/AgentTile";
+import { useChangeTotals } from "../components/home/changeTotals";
 import { GlassButton } from "../components/home/Glass";
 import { ProjectMark } from "../components/home/ProjectTile";
 import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../components/home/Rows";
@@ -15,7 +16,7 @@ import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
-import { projectFolder, projectName } from "../lib/today";
+import { colourIndex, projectFolder, projectName } from "../lib/today";
 
 /**
  * A project: its agents at work now, and those that worked in it before,
@@ -55,6 +56,7 @@ export default function Project() {
     return [...live, ...before].map((session) => ({ key: `${host.id}:${session.id}`, host, deviceName, session }));
   }, [host, index, folder]);
 
+  const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
   if (!host || !folder) return <Redirect href="/projects" />;
 
   const now = rows
@@ -64,8 +66,11 @@ export default function Project() {
   const earlier = rows
     .filter((row) => !nowIds.has(row.session.id))
     .sort((a, b) => b.session.lastActivityAt - a.session.lastActivityAt);
-  const name = projectName(folder);
-  const home = folder.replace(/^\/Users\/[^/]+/, "~");
+  // A folder chosen while browsing comes relative to the Mac's home; the
+  // Mac says where that is once it has read it.
+  const root = folder.startsWith("/") ? folder : host.store.folderFilter === folder ? host.store.folderRoot : null;
+  const name = projectName(root ?? folder);
+  const home = root ? root.replace(/^\/Users\/[^/]+/, "~") : `~/${folder}`;
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
@@ -75,7 +80,7 @@ export default function Project() {
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}>
         <View style={styles.head}>
           <View style={styles.titleRow}>
-            <ProjectMark name={name} colour={Number(colour) || 0} size={30} session={rows.find((row) => row.session.folderIcon)?.session} />
+            <ProjectMark name={name} colour={colour !== undefined ? Number(colour) || 0 : colourIndex(root ?? folder)} size={30} session={rows.find((row) => row.session.folderIcon)?.session} />
             <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
               {name}
             </Text>
@@ -94,7 +99,14 @@ export default function Project() {
                     key={row.key}
                     tile={<AgentTile session={row.session} />}
                     title={row.session.name}
-                    detail={<AgentLine session={row.session} news={isNews(host.id, row.session)} />}
+                    detail={
+                      <AgentLine
+                        session={row.session}
+                        news={isNews(host.id, row.session)}
+                        doing={host.manager.briefs[row.session.id]?.now}
+                        totals={totals(row)}
+                      />
+                    }
                     trailing={<Feather name="chevron-right" size={18} color={color.quiet} />}
                     onPress={() => open(row)}
                     label={row.session.name}

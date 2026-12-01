@@ -6,11 +6,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AgentLine } from "../../components/home/AgentLine";
 import { AgentTile } from "../../components/home/AgentTile";
+import { useChangeTotals } from "../../components/home/changeTotals";
+import { GlassMenu, type MenuChoice } from "../../components/home/Glass";
 import { ProjectMark } from "../../components/home/ProjectTile";
 import { CardList, Row, ScreenHeader, SectionHeading, useFleetRows, useOpenAgent } from "../../components/home/Rows";
 import { useTabBarSpace } from "../../components/home/tabSpace";
 import { useStyles, useTheme } from "../../lib/appearance";
-import { useFleet } from "../../lib/fleet";
+import { hostName, useFleet } from "../../lib/fleet";
 import { useSeen } from "../../lib/seen";
 import { font, type Palette, scaled } from "../../lib/theme";
 import { projectGroups } from "../../lib/today";
@@ -28,7 +30,12 @@ export default function Projects() {
   const fleet = useFleet();
   const bottom = useTabBarSpace();
   const open = useOpenAgent();
-  const { rows, multiDevice } = useFleetRows();
+  const { rows: every, multiDevice } = useFleetRows();
+  // One Mac's projects, when the filter picks one.
+  const rows = useMemo(
+    () => (fleet.filter ? every.filter((row) => row.host.id === fleet.filter) : every),
+    [every, fleet.filter],
+  );
   const { isNews } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
 
@@ -37,6 +44,48 @@ export default function Projects() {
     () => projectGroups(rows.filter((row) => row.session.state !== "ended"), (row) => row.host.id),
     [rows],
   );
+  const filterIndex = fleet.hosts.findIndex((host) => host.id === fleet.filter);
+  const filtered = filterIndex >= 0 ? hostName(fleet.hosts[filterIndex], filterIndex) : "";
+  const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
+  const openProject = (group: (typeof groups)[number]) =>
+    router.push({
+      pathname: "/project",
+      params: { device: group.rows[0].host.id, folder: group.folder, colour: String(group.colour) },
+    });
+
+  // The Mac's filter, as the phone has it: every project (this page), one
+  // of them (its page), a folder no agent is in now; and, with several
+  // Macs, one Mac's.
+  const menu: MenuChoice[][] = [
+    [
+      { key: "all", label: "All projects", checked: true, onPress: () => {} },
+      ...groups.map((group) => ({
+        key: group.key,
+        label: group.name,
+        detail: multiDevice
+          ? `${group.rows.length} active · ${group.rows[0].deviceName}`
+          : `${group.rows.length} active`,
+        symbol: "folder",
+        icon: "folder" as const,
+        onPress: () => openProject(group),
+      })),
+    ],
+    multiDevice
+      ? [
+          { key: "every-mac", label: "Every Mac", checked: !fleet.filter, onPress: () => fleet.setFilter(null) },
+          ...fleet.hosts.map((host, index) => ({
+            key: `mac:${host.id}`,
+            label: hostName(host, index),
+            detail: host.store.daemonOnline ? undefined : "Offline",
+            checked: fleet.filter === host.id,
+            symbol: "laptopcomputer",
+            icon: "monitor" as const,
+            onPress: () => fleet.setFilter(host.id),
+          })),
+        ]
+      : [],
+    [{ key: "folder", label: "Choose a folder…", symbol: "folder.badge.plus", icon: "folder-plus", onPress: () => router.push("/folders") }],
+  ];
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
@@ -56,11 +105,11 @@ export default function Projects() {
       >
         <ScreenHeader
           title="Projects"
+          menu={<GlassMenu icon="filter" label="Show the agents in" title="Show the agents in" groups={menu} top={64} />}
           actions={[{ icon: "search", label: "Search", onPress: () => router.push("/search") }]}
         />
         <View style={styles.feed}>
           {groups.map((group, index) => {
-            const host = group.rows[0].host;
             const device = multiDevice ? group.rows[0].deviceName : undefined;
             return (
               <View key={group.key}>
@@ -75,12 +124,7 @@ export default function Projects() {
                       session={group.rows.find((row) => row.session.folderIcon)?.session}
                     />
                   }
-                  onPress={() =>
-                    router.push({
-                      pathname: "/project",
-                      params: { device: host.id, folder: group.folder, colour: String(group.colour) },
-                    })
-                  }
+                  onPress={() => openProject(group)}
                 />
                 {device ? <Text style={styles.device}>{device}</Text> : null}
                 <CardList>
@@ -89,7 +133,14 @@ export default function Projects() {
                       key={row.key}
                       tile={<AgentTile session={row.session} />}
                       title={row.session.name}
-                      detail={<AgentLine session={row.session} news={isNews(row.host.id, row.session)} />}
+                      detail={
+                        <AgentLine
+                          session={row.session}
+                          news={isNews(row.host.id, row.session)}
+                          doing={row.host.manager.briefs[row.session.id]?.now}
+                          totals={totals(row)}
+                        />
+                      }
                       trailing={<Feather name="chevron-right" size={18} color={color.quiet} />}
                       onPress={() => open(row)}
                       label={row.session.name}
@@ -101,9 +152,11 @@ export default function Projects() {
           })}
           {groups.length === 0 ? (
             <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>No projects yet</Text>
+              <Text style={styles.emptyTitle}>{filtered ? `Nothing on ${filtered}` : "No projects yet"}</Text>
               <Text style={styles.emptyDetail}>
-                A project shows here once an agent works in it. Tap + to start one.
+                {filtered
+                  ? "No agent is at work on this Mac. Every Mac's are under the filter."
+                  : "A project shows here once an agent works in it. Tap + to start one."}
               </Text>
             </View>
           ) : null}

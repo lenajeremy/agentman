@@ -70,10 +70,13 @@ export function ScreenHeader({
   title,
   subtitle,
   actions,
+  menu,
 }: {
   title: string;
   subtitle?: string;
   actions?: { icon: Parameters<typeof GlassButton>[0]["icon"]; label: string; onPress(): void }[];
+  /** A glass button with a menu, before the others. */
+  menu?: ReactNode;
 }) {
   const styles = useStyles(makeStyles);
   return (
@@ -89,6 +92,7 @@ export function ScreenHeader({
         ) : null}
       </View>
       <View style={styles.actions}>
+        {menu}
         {actions?.map((action) => (
           <GlassButton key={action.label} icon={action.icon} label={action.label} onPress={action.onPress} />
         ))}
@@ -105,12 +109,15 @@ export function SectionHeading({
   first,
   onPress,
   leading,
+  trailing,
 }: {
   title: string;
   count?: number;
   first?: boolean;
   onPress?(): void;
   leading?: ReactNode;
+  /** At the heading's end: a total, a link. */
+  trailing?: ReactNode;
 }) {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
@@ -121,6 +128,12 @@ export function SectionHeading({
         {title}
       </Text>
       {count !== undefined ? <Text style={styles.sectionCount}>{count}</Text> : null}
+      {trailing ? (
+        <>
+          <View style={{ flex: 1 }} />
+          {trailing}
+        </>
+      ) : null}
       {onPress ? (
         <>
           <View style={{ flex: 1 }} />
