@@ -273,6 +273,8 @@ export type RequestType =
   | "list_changes"
   | "file_diff"
   | "read_seen_file"
+  | "undo_change"
+  | "change_titles"
   | "tools_title"
   | "read_file_chunk"
   | "read_seen_file_chunk"
@@ -339,6 +341,9 @@ export interface Request {
   sessionId?: string;
   /** The files a git_commit commits. */
   paths?: string[];
+  /** The change an undo_change puts back: where its lines start now, the
+   *  lines it made (with those around them), and those it replaced. */
+  undo?: { newStart: number; newLines: string[]; oldLines: string[] };
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
@@ -488,6 +493,8 @@ export type EventType =
   | "session_gone"
   | "messages"
   | "page"
+  | "change_undone"
+  | "change_titles"
   | "tools_title"
   | "turn_complete"
   | "send_result"
@@ -762,6 +769,9 @@ export interface DaemonEvent {
   sessionId?: string;
   /** A task's branch as it stands, after a git action, on git. */
   git?: GitState;
+  /** A sentence over each change in a file, on change_titles ("" for one
+   *  Agentman couldn't title). */
+  titles?: string[];
   /** What a recording said, on transcript. */
   transcript?: Transcript;
   /** The Mac's Celery sign-in, on voice_account. */
@@ -1236,12 +1246,19 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
     "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
-    "limits", "search", "git",
+    "limits", "search", "git", "change_undone", "change_titles",
   ] as const)) return null;
 
   switch (value.type) {
     case "git":
       if (!isRecord(value.git)) return null;
+      break;
+    case "change_undone":
+      if (!optionalBoundedString(value.path, 4096)) return null;
+      break;
+    case "change_titles":
+      if (!Array.isArray(value.titles) || value.titles.length > 1000) return null;
+      value.titles = value.titles.map((title) => (typeof title === "string" ? title.slice(0, 400) : ""));
       break;
     case "sessions":
       // An older Mac leaves an empty list out entirely. That is an empty

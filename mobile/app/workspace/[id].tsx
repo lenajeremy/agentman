@@ -621,7 +621,9 @@ export default function WorkspaceScreen() {
               loading={loading}
               brief={brief}
               git={git}
-              onOpen={(change) => openFile(change.path, "diff")}
+              onOpen={(change) =>
+                router.push({ pathname: "/change", params: { session: sessionId, path: change.path } })
+              }
             />
           ) : null}
 
