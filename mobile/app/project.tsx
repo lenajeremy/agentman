@@ -9,14 +9,12 @@ import { MotionPressable } from "../components/MotionPressable";
 import { AgentLine } from "../components/home/AgentLine";
 import { AgentTile } from "../components/home/AgentTile";
 import { useChangeTotals } from "../components/home/changeTotals";
-import { FolderPicture } from "../components/FolderBadge";
 import { GlassButton, GlassMenu, type MenuChoice } from "../components/home/Glass";
-import { keepProjectPicture, ProjectMark } from "../components/home/ProjectTile";
+import { ProjectMark } from "../components/home/ProjectTile";
 import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../components/home/Rows";
 import { TopFade } from "../components/home/TopFade";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
-import { pickProjectPicture } from "../lib/imagesource";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
 import { agentOrder, colourIndex, projectFolder, projectName, projectTitle, when } from "../lib/today";
@@ -81,8 +79,6 @@ export default function Project() {
   }, [host, index, folder]);
 
   const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
-  // A picture chosen here, shown while it goes to the Mac.
-  const [sending, setSending] = useState<string | null>(null);
   if (!host || !folder) return <Redirect href="/projects" />;
 
   const now = rows
@@ -125,21 +121,6 @@ export default function Project() {
       "plain-text",
       name,
     );
-  const choosePicture = async (project: string) => {
-    let picked: Awaited<ReturnType<typeof pickProjectPicture>> = null;
-    try {
-      picked = await pickProjectPicture();
-      if (!picked) return;
-      setSending(picked.uri);
-      const next = await host.store.changePrefs({ project, picture: { data: picked.data, type: picked.type } });
-      const kept = next.projects?.[project]?.picture;
-      if (kept) keepProjectPicture(host.store, project, kept, picked.uri);
-    } catch (error) {
-      failed("Couldn't change the picture", error);
-    } finally {
-      setSending(null);
-    }
-  };
   const menu: MenuChoice[][] = root
     ? [[
         { key: "rename", label: "Rename…", symbol: "pencil", icon: "edit-2", onPress: () => rename(root) },
@@ -148,7 +129,8 @@ export default function Project() {
           label: "Choose Picture…",
           symbol: "photo",
           icon: "image",
-          onPress: () => void choosePicture(root),
+          // From the Mac's own files, as the Mac's Choose Picture… is.
+          onPress: () => router.push({ pathname: "/project-picture", params: { device: host.id, project: root, name } }),
         },
         ...(own?.picture
           ? [{
@@ -175,18 +157,14 @@ export default function Project() {
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}>
         <View style={styles.head}>
           <View style={styles.titleRow}>
-            {sending ? (
-              <FolderPicture uri={sending} size={30} />
-            ) : (
-              <ProjectMark
-                name={name}
-                colour={colour !== undefined ? Number(colour) || 0 : colourIndex(root ?? folder)}
-                size={30}
-                session={rows.find((row) => row.session.folderIcon)?.session}
-                store={host.store}
-                project={root ?? folder}
-              />
-            )}
+            <ProjectMark
+              name={name}
+              colour={colour !== undefined ? Number(colour) || 0 : colourIndex(root ?? folder)}
+              size={30}
+              session={rows.find((row) => row.session.folderIcon)?.session}
+              store={host.store}
+              project={root ?? folder}
+            />
             <Text style={styles.title} numberOfLines={1} accessibilityRole="header">
               {name}
             </Text>

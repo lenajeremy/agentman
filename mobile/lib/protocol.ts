@@ -337,7 +337,8 @@ export type RequestType =
   | "search"
   | "prefs"
   | "change_prefs"
-  | "project_picture";
+  | "project_picture"
+  | "read_picture";
 
 export interface Request {
   type: RequestType;
@@ -349,6 +350,10 @@ export interface Request {
   undo?: { newStart: number; newLines: string[]; oldLines: string[] };
   /** A change_prefs's change; a project_picture's project. */
   change?: PrefsChange;
+  /** A list_directories wants the folder's pictures too. */
+  withPictures?: boolean;
+  /** How many pixels across a read_picture's picture is wanted. */
+  size?: number;
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
@@ -495,6 +500,7 @@ export type EventType =
   | "git"
   | "prefs"
   | "project_picture"
+  | "picture"
   | "sessions"
   | "session_update"
   | "session_gone"
@@ -816,6 +822,10 @@ export interface DaemonEvent {
   prefs?: Prefs;
   /** A project's picture, on project_picture. */
   projectPicture?: ProjectPicture;
+  /** The pictures in a folder, on directories asked withPictures. */
+  pictures?: string[];
+  /** A picture from the Mac's files, on picture: base64 and its type. */
+  picture?: { data: string; type: string };
   /** A task's branch as it stands, after a git action, on git. */
   git?: GitState;
   /** A sentence over each change in a file, on change_titles ("" for one
@@ -1317,7 +1327,7 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
     "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
-    "limits", "search", "git", "change_undone", "change_titles", "prefs", "project_picture",
+    "limits", "search", "git", "change_undone", "change_titles", "prefs", "project_picture", "picture",
   ] as const)) return null;
 
   switch (value.type) {
@@ -1531,6 +1541,15 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
             !boundedArray(value.directories, 200, (name): name is string =>
               boundedString(name, 256, true))) ||
           !optionalFolders(value.folders)) return null;
+      if (value.pictures !== undefined &&
+          !boundedArray(value.pictures, 200, (name): name is string => boundedString(name, 256, true))) return null;
+      break;
+    case "picture":
+      if (
+        !isRecord(value.picture) ||
+        !boundedString(value.picture.data, 6_000_000, true) ||
+        !isOneOf(value.picture.type, ["png", "jpeg", "gif", "webp", "heic"] as const)
+      ) return null;
       break;
     case "folders":
       if (!optionalFolders(value.folders)) return null;

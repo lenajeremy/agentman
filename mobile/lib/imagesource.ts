@@ -54,22 +54,18 @@ const PROJECT_PICTURE_SIZE = 256;
 const PROJECT_PICTURE_BUDGET = 60_000;
 
 /**
- * A picture for a project, chosen and cropped square in the photo library
- * and shrunk to a tile's size; null when none was chosen. iOS's picker runs
- * apart from the app and hands over only the one chosen, so the library
- * itself isn't asked for.
+ * A picture for a project, from the Mac's files, as it is sent back: a
+ * tile's size at most, and small enough for the relay. The Mac sends it a
+ * tile's size already, so one small enough goes back as it came.
  */
-export async function pickProjectPicture(): Promise<{ data: string; type: "png" | "jpeg"; uri: string } | null> {
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ["images"],
-    allowsEditing: true,
-    aspect: [1, 1],
-    quality: 1,
-  });
-  const asset = result.canceled ? undefined : result.assets?.[0];
-  if (!asset) return null;
-  const context = ImageManipulator.ImageManipulator.manipulate(asset.uri);
-  context.resize(asset.width >= asset.height ? { height: PROJECT_PICTURE_SIZE } : { width: PROJECT_PICTURE_SIZE });
+export async function fitProjectPicture(picture: { data: string; type: string }): Promise<{ data: string; type: string; uri: string }> {
+  const uri = `data:image/${picture.type};base64,${picture.data}`;
+  if (picture.data.length <= PROJECT_PICTURE_BUDGET) return { ...picture, uri };
+  const context = ImageManipulator.ImageManipulator.manipulate(uri);
+  const first = await context.renderAsync();
+  if (Math.max(first.width, first.height) > PROJECT_PICTURE_SIZE) {
+    context.resize(first.width >= first.height ? { width: PROJECT_PICTURE_SIZE } : { height: PROJECT_PICTURE_SIZE });
+  }
   const rendered = await context.renderAsync();
   // PNG keeps a logo's see-through corners; a photo too big for it goes as
   // JPEG, less finely if it must.
@@ -85,7 +81,7 @@ export async function pickProjectPicture(): Promise<{ data: string; type: "png" 
       return { data: saved.base64, type: each.type, uri: `data:image/${each.type};base64,${saved.base64}` };
     }
   }
-  throw new Error("That picture has too much detail to send from your phone. Try a simpler one.");
+  throw new Error("That picture has too much detail to use. Try a simpler one.");
 }
 
 /**
