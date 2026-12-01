@@ -11,13 +11,28 @@ import * as ImageManipulator from "expo-image-manipulator";
 /** Pictures are kept this many pixels across: the header's 38pt tile on a
  *  3x screen. */
 const KEPT_SIZE = 128;
-const STORE_PREFIX = "agentman.folderIcon.v2:";
+// v3: kept in proportion; v2 squeezed a logo that isn't square.
+const STORE_PREFIX = "agentman.folderIcon.v3:";
 
 export function folderIconKey(device: string, cwd: string, path: string): string {
   return `${STORE_PREFIX}${device}:${cwd}\u0000${path}`;
 }
 
 const memory = new Map<string, string>();
+
+// Pictures kept the old way, squeezed square, let go of once.
+let forgotten = false;
+function forgetSqueezed(): void {
+  if (forgotten) return;
+  forgotten = true;
+  void AsyncStorage.getAllKeys()
+    .then((keys) =>
+      AsyncStorage.multiRemove(
+        keys.filter((key) => key.startsWith("agentman.folderIcon.v2:") || key.startsWith("agentman.projectPicture.v1:")),
+      ),
+    )
+    .catch(() => {});
+}
 const loading = new Map<string, Promise<string | null>>();
 
 /** Keep a picture the phone already has under its key, so it isn't fetched
@@ -41,6 +56,7 @@ export function loadFolderIcon(
   key: string,
   read: () => Promise<{ image?: string; mime?: string }>,
 ): Promise<string | null> {
+  forgetSqueezed();
   const known = memory.get(key);
   if (known) return Promise.resolve(known);
   const running = loading.get(key);
@@ -80,8 +96,14 @@ export function loadFolderIcon(
 
 async function shrink(uri: string): Promise<string | null> {
   try {
+    // Shrunk in proportion, its shorter side to the size kept: a tile
+    // fills with it and crops the rest, as the Mac's does, rather than
+    // squeezing a logo that isn't square.
     const context = ImageManipulator.ImageManipulator.manipulate(uri);
-    context.resize({ width: KEPT_SIZE, height: KEPT_SIZE });
+    const first = await context.renderAsync();
+    if (Math.min(first.width, first.height) > KEPT_SIZE) {
+      context.resize(first.width <= first.height ? { width: KEPT_SIZE } : { height: KEPT_SIZE });
+    }
     const rendered = await context.renderAsync();
     const saved = await rendered.saveAsync({ format: ImageManipulator.SaveFormat.PNG, base64: true });
     return saved.base64 ? `data:image/png;base64,${saved.base64}` : null;

@@ -62,14 +62,15 @@ export function ProjectMark({ name, colour, size = 22, session, store, project }
 }) {
   const picture = useProjectPicture(store, project);
   const logo = useFolderIcon(session?.id ?? "", session?.cwd ?? "", session?.folderIcon);
-  if (picture) return <FolderPicture uri={picture} size={size} />;
-  if (logo) return <FolderPicture uri={logo} size={size} />;
+  // Rounded as the Mac's tile is, and as the letter's is.
+  if (picture) return <FolderPicture uri={picture} size={size} corner={0.28} />;
+  if (logo) return <FolderPicture uri={logo} size={size} corner={0.28} />;
   return <ProjectTile name={name} colour={colour} size={size} />;
 }
 
 function pictureKey(store: Store, project: string, picture: string): string | null {
   if (!store.credentials) return null;
-  return `agentman.projectPicture.v1:${draftNamespace(store.credentials)}:${project}\u0000${picture}`;
+  return `agentman.projectPicture.v2:${draftNamespace(store.credentials)}:${project}\u0000${picture}`;
 }
 
 /** A picture just chosen on this phone, kept as the one the Mac now has. */
