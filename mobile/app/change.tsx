@@ -279,7 +279,13 @@ function ChangeHead({
     store
       .ask({ type: "undo_change", sessionId, path, undo: undoOf(change) }, 20_000)
       .then(() => onUndone())
-      .catch((reason: Error) => setProblem(reason.message.charAt(0).toUpperCase() + reason.message.slice(1)))
+      .catch((reason: Error) =>
+        setProblem(
+          /unsupported request/i.test(reason.message)
+            ? "Update Agentman on your Mac to undo changes from here."
+            : reason.message.charAt(0).toUpperCase() + reason.message.slice(1),
+        ),
+      )
       .finally(() => setState("idle"));
   };
 
