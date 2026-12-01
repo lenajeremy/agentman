@@ -8,19 +8,23 @@ final class ProjectPrefsTests: XCTestCase {
     private var saved: [String: Any?] = [:]
 
     override func setUp() async throws {
-        for key in [ProjectPrefs.namesKey, ProjectPrefs.iconsKey, ProjectPrefs.hiddenKey] {
+        // The sidebar's choices too: pinning in a test keeps them.
+        for key in [ProjectPrefs.namesKey, ProjectPrefs.iconsKey, ProjectPrefs.hiddenKey, "sidebarChoices"] {
             saved[key] = UserDefaults.standard.object(forKey: key)
         }
     }
 
     override func tearDown() async throws {
         let prefs = ProjectPrefs.shared
+        prefs.forgetDaemon()
         prefs.rename(Self.shop, to: "")
         prefs.setHidden(Self.shop, false)
         prefs.removePicture(of: Self.shop)
         for (key, value) in saved {
             if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         }
+        prefs.forgetDaemon()
+        try? FileManager.default.removeItem(at: ProjectPrefs.pictures.appendingPathComponent(FakePrefsDaemon.picture))
     }
 
     /// A project's key: its repository's folder.
@@ -60,6 +64,85 @@ final class ProjectPrefsTests: XCTestCase {
         XCTAssertFalse(prefs.hidden.contains(Self.shop))
     }
 
+    // MARK: - Kept by the daemon, for the phones too
+
+    private func daemon(_ fake: FakePrefsDaemon) -> DaemonClient {
+        let client = DaemonClient(socketPath: "/nonexistent/agentman-prefs.sock")
+        client.answer = { fake.answer($0) }
+        ProjectPrefs.shared.attach(client)
+        return client
+    }
+
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<100 where !condition() {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func testThisMacsOwnGoOverOnceAndThenTheDaemonsShow() async throws {
+        let prefs = ProjectPrefs.shared
+        prefs.rename(Self.shop, to: "Shop")
+        prefs.setHidden(Self.shop, true)
+        let fake = FakePrefsDaemon()
+        _ = daemon(fake)
+        await prefs.connected(choices: SidebarSections.Choices(pinned: ["claude:a"], archived: ["claude:b": Date(timeIntervalSince1970: 2)]))
+        let seed = try XCTUnwrap(fake.sent(.seedPrefs).first?.seed)
+        XCTAssertEqual(seed.prefs.projects?[Self.shop]?.name, "Shop")
+        XCTAssertEqual(seed.prefs.projects?[Self.shop]?.hidden, true)
+        XCTAssertEqual(seed.prefs.pinned, ["claude:a"])
+        XCTAssertEqual(seed.prefs.archived?["claude:b"], 2000, "In milliseconds, as the daemon keeps them")
+        XCTAssertTrue(prefs.daemonKeeps)
+        XCTAssertEqual(prefs.names[Self.shop], "Shop")
+        XCTAssertTrue(prefs.hidden.contains(Self.shop))
+
+        // Connected again: not brought over twice.
+        await prefs.connected(choices: SidebarSections.Choices())
+        XCTAssertEqual(fake.sent(.seedPrefs).count, 1)
+    }
+
+    func testChangesGoToTheDaemonAndWhatItSendsShows() async throws {
+        let prefs = ProjectPrefs.shared
+        let fake = FakePrefsDaemon(seeded: true)
+        _ = daemon(fake)
+        await prefs.connected(choices: SidebarSections.Choices())
+        XCTAssertTrue(prefs.daemonKeeps)
+
+        prefs.rename(Self.shop, to: "Storefront")
+        XCTAssertEqual(prefs.names[Self.shop], "Storefront", "Shown at once")
+        await until { fake.sent(.changePrefs).count == 1 }
+        XCTAssertEqual(fake.sent(.changePrefs).first?.change?.name, "Storefront")
+        XCTAssertEqual(fake.sent(.changePrefs).first?.change?.project, Self.shop)
+
+        // Renamed on a phone: the daemon tells every app.
+        var event = DaemonEvent(type: "prefs")
+        event.prefs = Prefs(projects: [Self.shop: ProjectPref(name: "From the phone", picture: FakePrefsDaemon.picture)], seeded: true)
+        let store = AgentsStore(client: DaemonClient(socketPath: "/nonexistent/agentman-prefs-2.sock"))
+        prefs.attach(daemon(fake))
+        store.apply(event)
+        XCTAssertEqual(ProjectGroups.project(of: Self.shop, root: { $0 }).name, "From the phone")
+        // Its picture, chosen on the phone, is fetched once and kept.
+        XCTAssertNil(prefs.picture(for: Self.shop))
+        await until { prefs.picture(for: Self.shop) != nil }
+        XCTAssertNotNil(prefs.picture(for: Self.shop))
+        XCTAssertEqual(fake.sent(.projectPicture).count, 1)
+
+        // Pins and archives go over too.
+        store.pin("claude:x")
+        store.archive("claude:y")
+        XCTAssertEqual(fake.sent(.changePrefs).compactMap { $0.change?.choice }, ["pin", "archive"])
+    }
+
+    func testADaemonTooOldLeavesThemToThisMac() async {
+        let prefs = ProjectPrefs.shared
+        let fake = FakePrefsDaemon(old: true)
+        _ = daemon(fake)
+        await prefs.connected(choices: SidebarSections.Choices())
+        XCTAssertFalse(prefs.daemonKeeps)
+        prefs.rename(Self.shop, to: "Shop")
+        XCTAssertEqual(prefs.names[Self.shop], "Shop")
+        XCTAssertTrue(fake.sent(.changePrefs).isEmpty)
+    }
+
     func testAPictureIsACopyOfTheFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("logo-\(UUID().uuidString).png")
         let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in NSColor.orange.setFill(); rect.fill(); return true }
@@ -74,6 +157,68 @@ final class ProjectPrefsTests: XCTestCase {
         XCTAssertNil(prefs.picture(for: Self.shop))
         XCTAssertFalse(FileManager.default.fileExists(atPath: ProjectPrefs.pictures.appendingPathComponent(kept).path), "Its copy goes with it")
         XCTAssertFalse(prefs.setPicture(from: URL(fileURLWithPath: "/nonexistent.png"), for: Self.shop))
+    }
+}
+
+/// A daemon keeping prefs as am serve does, for the tests.
+final class FakePrefsDaemon: @unchecked Sendable {
+    static let picture = "fakefake00000001.png"
+    private let lock = NSLock()
+    private var requests: [DaemonRequest] = []
+    private var prefs: Prefs
+    private let old: Bool
+
+    init(seeded: Bool = false, old: Bool = false) {
+        prefs = Prefs(projects: [:], seeded: seeded)
+        self.old = old
+    }
+
+    func sent(_ type: RequestType) -> [DaemonRequest] {
+        lock.lock()
+        defer { lock.unlock() }
+        return requests.filter { $0.type == type }
+    }
+
+    func answer(_ request: DaemonRequest) -> DaemonEvent? {
+        lock.lock()
+        defer { lock.unlock() }
+        requests.append(request)
+        if old {
+            var error = DaemonEvent(type: "error")
+            error.error = "unsupported request: \(request.type.rawValue)"
+            return error
+        }
+        switch request.type {
+        case .prefs:
+            break
+        case .seedPrefs:
+            if prefs.seeded != true, let seed = request.seed {
+                prefs.projects = seed.prefs.projects
+                prefs.pinned = seed.prefs.pinned
+                prefs.seeded = true
+            }
+        case .changePrefs:
+            guard let change = request.change else { return nil }
+            if let project = change.project {
+                var pref = prefs.projects?[project] ?? ProjectPref()
+                if let name = change.name { pref.name = name.isEmpty ? nil : name }
+                if let hidden = change.hidden { pref.hidden = hidden }
+                if change.clearPicture == true { pref.picture = nil }
+                if change.picture != nil { pref.picture = Self.picture }
+                prefs.projects = (prefs.projects ?? [:]).merging([project: pref]) { $1 }
+            }
+        case .projectPicture:
+            let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in NSColor.blue.setFill(); rect.fill(); return true }
+            let png = ProjectPrefs.tilePNG(image) ?? Data()
+            var event = DaemonEvent(type: "project_picture")
+            event.projectPicture = ProjectPicture(project: request.change?.project ?? "", picture: Self.picture, data: png.base64EncodedString(), type: "png")
+            return event
+        default:
+            return nil
+        }
+        var event = DaemonEvent(type: "prefs")
+        event.prefs = prefs
+        return event
     }
 }
 
