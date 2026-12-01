@@ -10,6 +10,7 @@ import {
   CardList, Notice, Row, RowButton, ScreenHeader, SectionHeading,
   useFleetRows, useOpenAgent, type FleetRow,
 } from "../../components/home/Rows";
+import { useChangeTotals, type ChangeTotals } from "../../components/home/changeTotals";
 import { useTabBarSpace } from "../../components/home/tabSpace";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
@@ -50,6 +51,7 @@ export default function Today() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, seen],
   );
+  const totals = useChangeTotals(parts.ready);
 
   // A newer app or Mac is offered here once per version: not before the
   // list has drawn, and not twice in one launch.
@@ -75,11 +77,22 @@ export default function Today() {
     return multiDevice ? `${project} · ${row.deviceName}` : project;
   };
   const nothing = parts.needsYou.length + parts.ready.length + parts.working.length === 0;
+  // Working, what it is doing now, as its Mac's Agentman says it (the Mac's
+  // line); else its project.
+  const doing = (row: FleetRow) => {
+    const now = row.host.manager.briefs[row.session.id]?.now?.trim();
+    const at = when(row.session.lastActivityAt);
+    return [now || where(row), now && multiDevice ? row.deviceName : "", at === "now" ? "" : at].filter(Boolean).join(" · ");
+  };
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
       <ScrollView
         contentContainerStyle={{ paddingBottom: bottom }}
+        // An answer typed in a card stays above the keyboard, and its send
+        // button takes the first tap rather than only closing the keyboard.
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -114,7 +127,7 @@ export default function Today() {
           ) : !anyOnline && removed.length < fleet.hosts.length ? (
             <Notice
               icon="wifi-off"
-              title={`${multiDevice ? "Your Macs are" : "Your Mac is"} offline${lastSeenAt ? ` · last seen ${ago(lastSeenAt)} ago` : ""}`}
+              title={`${multiDevice ? "Your Macs are" : "Your Mac is"} offline${lastSeen(lastSeenAt)}`}
               detail="Your agents show here when it reconnects."
             />
           ) : null}
@@ -139,7 +152,7 @@ export default function Today() {
                     key={row.key}
                     tile={<AgentTile session={row.session} />}
                     title={row.session.name}
-                    detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
+                    detail={<Changed where={where(row)} totals={totals(row)} at={row.session.lastActivityAt} />}
                     trailing={<RowButton title="Review" onPress={() => open(row)} />}
                     onPress={() => open(row)}
                     label={`${row.session.name}, ready to review`}
@@ -158,7 +171,7 @@ export default function Today() {
                     key={row.key}
                     tile={<AgentTile session={row.session} />}
                     title={row.session.name}
-                    detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
+                    detail={doing(row)}
                     onPress={() => open(row)}
                     label={`${row.session.name}, working`}
                   />
@@ -167,10 +180,11 @@ export default function Today() {
             </>
           ) : null}
 
-          {nothing ? (
+          {/* With no Mac to ask, the notice above says it all: nothing here
+              could say whether anything needs you. */}
+          {nothing && anyOnline ? (
             <Calm
               agents={rows.length}
-              online={anyOnline}
               onProjects={() => router.navigate("/projects")}
               onStart={() => {
                 const target = fleet.hosts.find((host) => host.id === fleet.active && host.store.daemonOnline) ??
@@ -240,25 +254,42 @@ function AskCard({ row, where, onOpen }: { row: FleetRow; where?: string; onOpen
   );
 }
 
+/** A finished task's line: its project and what it changed, "site · 2 files
+ *  +18 −6", or when it finished while that isn't known or it changed none. */
+function Changed({ where, totals, at }: { where: string; totals?: ChangeTotals; at: number }) {
+  const { color } = useTheme();
+  if (!totals || totals.files === 0) return <>{`${where} · ${when(at)}`}</>;
+  return (
+    <>
+      {`${where} · ${totals.files === 1 ? "1 file" : `${totals.files} files`}`}
+      {totals.added > 0 ? <Text style={{ color: color.added }}>{` +${totals.added}`}</Text> : null}
+      {totals.removed > 0 ? <Text style={{ color: color.removed }}>{` −${totals.removed}`}</Text> : null}
+    </>
+  );
+}
+
+/** " · last seen 5m ago", " · last seen just now"; nothing when never. */
+function lastSeen(at: number | null): string {
+  if (!at) return "";
+  const since = ago(at);
+  return since === "now" ? " · last seen just now" : ` · last seen ${since} ago`;
+}
+
 /** Nothing needs you: said plainly, with the way on. */
-function Calm({ agents, online, onProjects, onStart }: { agents: number; online: boolean; onProjects(): void; onStart(): void }) {
+function Calm({ agents, onProjects, onStart }: { agents: number; onProjects(): void; onStart(): void }) {
   const styles = useStyles(makeStyles);
   return (
     <View style={styles.calm}>
       <Text style={styles.calmTitle}>Nothing needs you</Text>
       <Text style={styles.calmDetail}>
-        {!online
-          ? "Your agents show here when your Mac is back."
-          : agents === 0
-            ? "No agents are running. Start a task and it shows here while it works."
-            : "No agent is working or waiting on you. I'll tell you when one is."}
+        {agents === 0
+          ? "No agents are running. Start a task and it shows here while it works."
+          : "No agent is working or waiting on you. I'll tell you when one is."}
       </Text>
       <View style={styles.calmActions}>
-        {online ? (
-          <MotionPressable onPress={onStart} pressedScale={0.95} style={styles.calmPrimary} accessibilityRole="button">
-            <Text style={styles.calmPrimaryText}>New task</Text>
-          </MotionPressable>
-        ) : null}
+        <MotionPressable onPress={onStart} pressedScale={0.95} style={styles.calmPrimary} accessibilityRole="button">
+          <Text style={styles.calmPrimaryText}>New task</Text>
+        </MotionPressable>
         {agents > 0 ? (
           <MotionPressable onPress={onProjects} pressedScale={0.95} style={styles.calmSecondary} accessibilityRole="button">
             <Text style={styles.calmSecondaryText}>See projects</Text>

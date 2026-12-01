@@ -72,6 +72,14 @@ export function AskBody({
   const approval = isApproval(question);
   const command = commandOf(question);
   const elaborate = (question.steps?.length ?? 0) > 1 || question.options.some((option) => option.preview);
+  // The way on, lit as the board draws it: a permission prompt's Allow, a
+  // question's recommended choice (the agent puts it first). Not for a
+  // question of several answers, where lit means chosen.
+  const lead = approval
+    ? approvalActions(question).primary?.key
+    : question.multiple
+      ? undefined
+      : (question.options.find((option) => /\(recommended\)/i.test(option.label)) ?? question.options[0])?.key;
 
   return (
     <View style={styles.body}>
@@ -102,8 +110,10 @@ export function AskBody({
       ) : (
         <View style={styles.options}>
           {question.options.map((option, index) => {
+            // Typing an answer of your own puts the lit choice out: that is
+            // what gets sent.
             const on = selected.includes(option.key) ||
-              (approval && selected.length === 0 && option.key === approvalActions(question).primary?.key);
+              (selected.length === 0 && !custom.trim() && !note.trim() && option.key === lead);
             return (
               <MotionPressable
                 key={option.key}
@@ -121,7 +131,8 @@ export function AskBody({
                 style={[styles.option, on ? styles.optionOn : styles.optionOff, busy && !on && styles.dim]}
                 accessibilityRole={question.multiple ? "checkbox" : "button"}
                 accessibilityState={{ checked: question.multiple ? on : undefined, disabled: busy }}
-                accessibilityLabel={option.description ? `${option.label}. ${option.description}` : option.label}
+                accessibilityLabel={[approval ? actionLabel(option, true) : option.label, option.description].filter(Boolean).join(". ")}
+                accessibilityHint={approval && actionLabel(option, true) !== option.label ? option.label : undefined}
               >
                 <View style={[styles.number, on && styles.numberOn]}>
                   {question.multiple && on ? (
@@ -231,13 +242,13 @@ function Approval({ question, busy, onChoose, onOpen }: {
     <View style={styles.actions}>
       {primary ? (
         <MotionPressable onPress={() => onChoose(primary)} disabled={busy} pressedScale={0.96}
-          style={[styles.pill, styles.pillPrimary, busy && styles.dim]} accessibilityRole="button" accessibilityLabel={primary.label}>
+          style={[styles.pill, styles.pillPrimary, busy && styles.dim]} accessibilityRole="button" {...spoken(primary)}>
           <Text style={styles.pillPrimaryText} numberOfLines={1}>{actionLabel(primary, true)}</Text>
         </MotionPressable>
       ) : null}
       {secondary ? (
         <MotionPressable onPress={() => onChoose(secondary)} disabled={busy} pressedScale={0.96}
-          style={[styles.pill, styles.pillOutline, styles.shrink, busy && styles.dim]} accessibilityRole="button" accessibilityLabel={secondary.label}>
+          style={[styles.pill, styles.pillOutline, styles.shrink, busy && styles.dim]} accessibilityRole="button" {...spoken(secondary)}>
           <Text style={styles.pillOutlineText} numberOfLines={1}>{actionLabel(secondary, true)}</Text>
         </MotionPressable>
       ) : null}
@@ -250,12 +261,19 @@ function Approval({ question, busy, onChoose, onOpen }: {
       <View style={{ flex: 1 }} />
       {negative ? (
         <MotionPressable onPress={() => onChoose(negative)} disabled={busy} pressedScale={0.94} hitSlop={10}
-          style={[styles.deny, busy && styles.dim]} accessibilityRole="button" accessibilityLabel={negative.label}>
+          style={[styles.deny, busy && styles.dim]} accessibilityRole="button" {...spoken(negative)}>
           <Text style={styles.denyText}>{actionLabel(negative, true)}</Text>
         </MotionPressable>
       ) : null}
     </View>
   );
+}
+
+/** A choice is read out as it is shown ("Always allow npm"); the agent's
+ *  own words, which say exactly what it covers, follow as the hint. */
+function spoken(option: QuestionOption) {
+  const shown = actionLabel(option, true);
+  return { accessibilityLabel: shown, accessibilityHint: shown === option.label ? undefined : option.label };
 }
 
 /** Sending, sent, failed, or no Mac to send to. */

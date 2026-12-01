@@ -39,7 +39,8 @@ export default function TabsLayout() {
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Icon sf={{ default: "tray", selected: "tray.fill" }} />
         <NativeTabs.Trigger.Label>Today</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Badge hidden={asking === 0}>{asking > 99 ? "99+" : String(asking)}</NativeTabs.Trigger.Badge>
+        {/* No count when none: the tab takes any text, even "0", as a badge. */}
+        <NativeTabs.Trigger.Badge hidden={asking === 0}>{asking === 0 ? undefined : asking > 99 ? "99+" : String(asking)}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="projects">
         <NativeTabs.Trigger.Icon sf={{ default: "folder", selected: "folder.fill" }} />
