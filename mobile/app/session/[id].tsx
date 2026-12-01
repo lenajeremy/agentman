@@ -83,6 +83,7 @@ import { PendingSend, useStore } from "../../lib/store";
 import { projectFolder, projectName, when } from "../../lib/today";
 import { AskBody } from "../../components/home/AskBody";
 import { askHeadline } from "../../lib/ask-words";
+import { takeCompose } from "../../lib/compose";
 import { GlassButton } from "../../components/home/Glass";
 import type { ChangeTotals } from "../../components/home/changeTotals";
 import { useGitState } from "../../components/home/gitState";
@@ -201,6 +202,13 @@ function SessionScreen() {
     null,
   );
   const [inputFocused, setInputFocused] = useState(false);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Back from Review's "Ask for changes": the message box, ready to write in.
+  useFocusEffect(useCallback(() => {
+    if (!takeCompose(sessionId)) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 350);
+    return () => clearTimeout(timer);
+  }, [sessionId]));
   // The text box, measured when the model menu opens so the menu sits on it.
   const fieldRef = useRef<ComponentRef<typeof View>>(null);
   const [modelMenuBottom, setModelMenuBottom] = useState<number | null>(null);
@@ -1508,6 +1516,7 @@ function SessionScreen() {
                   }
                 >
                   <TextInput
+                    ref={inputRef}
                     style={styles.input}
                     value={draft}
                     onChangeText={(text) => {

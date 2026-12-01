@@ -37,6 +37,11 @@ export default function Today() {
   const activeStore = useStore();
   const bottom = useTabBarSpace();
   const open = useOpenAgent();
+  // Its Review: what it changed, to look over and commit.
+  const review = (row: FleetRow) => {
+    fleet.select(row.host.id);
+    router.push(`/workspace/${encodeURIComponent(row.session.id)}?tab=review`);
+  };
   const { rows, multiDevice, anyOnline, incompatible, removed, allUnconfirmed, lastSeenAt } = useFleetRows();
   const { isNews, seen } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
@@ -154,7 +159,7 @@ export default function Today() {
                     tile={<AgentTile session={row.session} />}
                     title={row.session.name}
                     detail={<Changed where={where(row)} totals={totals(row)} at={row.session.lastActivityAt} />}
-                    trailing={<RowButton title="Review" onPress={() => open(row)} />}
+                    trailing={<RowButton title="Review" onPress={() => review(row)} />}
                     onPress={() => open(row)}
                     label={`${row.session.name}, ready to review`}
                   />
