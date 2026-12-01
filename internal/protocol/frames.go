@@ -116,7 +116,11 @@ const (
 	// A paired phone can browse launchable folders beneath the Mac user's home
 	// and start a new local agent process in one of them.
 	ReqListDirectories RequestType = "list_directories"
-	ReqStartSession    RequestType = "start_session"
+	// ReqReadPicture asks for a picture in a folder ReqListDirectories may
+	// browse (Path), shrunk to Size pixels across, for choosing a project's
+	// picture from the Mac's files. Answered with an EvtPicture.
+	ReqReadPicture  RequestType = "read_picture"
+	ReqStartSession RequestType = "start_session"
 	// ReqListFolders names every directory an agent has ever run in, with a
 	// count. It is what the folder filter's Recent list shows, and the only
 	// route to a directory the browser cannot reach: that one skips
@@ -312,6 +316,10 @@ type Request struct {
 	// or relative to the Mac user's home for launch directory requests. It is
 	// never an absolute path supplied by the phone.
 	Path string `json:"path,omitempty"`
+	// WithPictures asks ReqListDirectories for the folder's pictures too.
+	WithPictures bool `json:"withPictures,omitempty"`
+	// Size is how many pixels across ReqReadPicture's picture is wanted.
+	Size int `json:"size,omitempty"`
 	// Offset is where a chunk request starts reading, in bytes.
 	Offset int64 `json:"offset,omitempty"`
 	// UploadIDs names images the phone left with the relay, to be collected by
@@ -393,6 +401,7 @@ const (
 	EvtWorktree       EventType = "worktree"
 	EvtWorktrees      EventType = "worktrees"
 	EvtDirectories    EventType = "directories"
+	EvtPicture        EventType = "picture"
 	EvtSessionStarted EventType = "session_started"
 	// EvtFolders answers ReqListFolders.
 	EvtFolders EventType = "folders"
@@ -471,7 +480,13 @@ type Event struct {
 	Closed bool `json:"closed,omitempty"`
 	// Directory names only; the app never needs the Mac's absolute home path.
 	Directories []string `json:"directories,omitempty"`
-	Path        string   `json:"path,omitempty"`
+	// Pictures are the pictures in the folder, on an EvtDirectories asked
+	// WithPictures: [] for none, so a phone can tell a Mac too old to list
+	// them, which leaves it out.
+	Pictures []string `json:"pictures,omitzero"`
+	// Picture answers ReqReadPicture.
+	Picture *PictureContent `json:"picture,omitempty"`
+	Path    string          `json:"path,omitempty"`
 	// Folders carries agent counts. On EvtFolders it is the whole answer; on
 	// EvtDirectories it rides alongside Directories, one entry per browsable
 	// child that has agents under it, so a phone too old to know the field

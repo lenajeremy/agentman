@@ -1167,10 +1167,24 @@ func (d *Daemon) HandleFrom(
 		if err != nil {
 			return protocol.Event{Type: protocol.EvtError, Error: err.Error()}
 		}
-		return protocol.Event{
+		event := protocol.Event{
 			Type: protocol.EvtDirectories, Path: req.Path, Directories: names,
 			Folders: d.annotateDirectories(ctx, req.Path, names),
 		}
+		// Choosing a project's picture: the pictures beside the folders.
+		if req.WithPictures {
+			if event.Pictures, _ = listLaunchPictures(req.Path); event.Pictures == nil {
+				event.Pictures = []string{}
+			}
+		}
+		return event
+
+	case protocol.ReqReadPicture:
+		picture, err := readLaunchPicture(ctx, req.Path, req.Size)
+		if err != nil {
+			return protocol.Event{Type: protocol.EvtError, Path: req.Path, Error: err.Error()}
+		}
+		return protocol.Event{Type: protocol.EvtPicture, Path: req.Path, Picture: &picture}
 
 	case protocol.ReqListFolders:
 		folders, err := d.listFolders(ctx)
@@ -1601,6 +1615,8 @@ func validateRequest(req protocol.Request) error {
 		return nil
 	case protocol.ReqListDirectories:
 		return validateLaunchPath(req.Path, true)
+	case protocol.ReqReadPicture:
+		return validatePicturePath(req.Path, req.Size)
 	case protocol.ReqCreateDirectory:
 		return validateLaunchPath(req.Path, false)
 	case protocol.ReqListFolders:
