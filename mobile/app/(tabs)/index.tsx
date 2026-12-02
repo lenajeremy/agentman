@@ -1,9 +1,11 @@
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AccessibilityInfo, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { Appear } from "../../components/Appear";
 import { MotionPressable } from "../../components/MotionPressable";
+import { SwipeToDismiss } from "../../components/SwipeToDismiss";
 import { AskBody } from "../../components/home/AskBody";
 import { AgentTile } from "../../components/home/AgentTile";
 import {
@@ -46,6 +48,16 @@ export default function Today() {
   const { rows, multiDevice, anyOnline, incompatible, removed, allUnconfirmed, lastSeenAt } = useFleetRows();
   const { isNews, seen } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
+  // Swiped away and on their way to being archived: out of the list
+  // already, back in it if the Mac says no.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
+  // What a swipe did, with Undo; or that it couldn't.
+  const [note, setNote] = useState<Note | null>(null);
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => setNote((current) => (current === note ? null : current)), note.undo ? 5000 : 4000);
+    return () => clearTimeout(timer);
+  }, [note]);
   const [, tick] = useState(0);
   useFocusEffect(useCallback(() => {
     // "now" turns into "1m" about when it should while the tab is open.
@@ -69,7 +81,7 @@ export default function Today() {
   );
   const totals = useChangeTotals(parts.ready);
   // Pinned on any app: first among the idle, as in the Mac's sidebar.
-  const idle = pinnedFirst(parts.idle, (row) => row.host.store.prefs);
+  const idle = pinnedFirst(parts.idle, (row) => row.host.store.prefs).filter((row) => !leaving.has(row.key));
 
   // A newer app or Mac is offered here once per version: not before the
   // list has drawn, and not twice in one launch.
@@ -95,6 +107,40 @@ export default function Today() {
     return multiDevice ? `${project} · ${row.deviceName}` : project;
   };
   const nothing = parts.needsYou.length + parts.ready.length + parts.working.length === 0;
+  // Archived as from its menu, here and on the Mac: out of Today until it
+  // works or asks again, in its project's Earlier meanwhile. Only with a
+  // Mac to ask, and one new enough to keep it.
+  const canArchive = (row: FleetRow) =>
+    row.host.store.daemonOnline && Boolean(row.host.store.prefs) && !row.host.store.prefsOutdated;
+  const archive = (row: FleetRow) => {
+    const { host, session, key } = row;
+    const name = session.name;
+    setLeaving((current) => new Set(current).add(key));
+    // Archiving unpins it, as on the Mac; pinning brings it back too, so
+    // Undo pins a pinned one again.
+    const pinned = host.store.prefs?.pinned?.includes(session.id) === true;
+    const undo = () => {
+      setNote(null);
+      host.store
+        .changePrefs({ sessionId: session.id, choice: pinned ? "pin" : "unarchive" })
+        .catch((error: unknown) => setNote({ text: `Couldn't bring back ${name}. ${reason(error)}` }));
+    };
+    setNote({ text: `Archived ${name}`, undo });
+    AccessibilityInfo.announceForAccessibility(`Archived ${name}`);
+    host.store
+      .changePrefs({ sessionId: session.id, choice: "archive" })
+      .catch((error: unknown) => {
+        setNote({ text: `Couldn't archive ${name}. ${reason(error)}` });
+      })
+      // Archived, the Mac's answer leaves it out; not, it comes back.
+      .finally(() =>
+        setLeaving((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        }),
+      );
+  };
   // Working, what it is doing now, as its Mac's Agentman says it (the Mac's
   // line); else its project.
   const doing = (row: FleetRow) => {
@@ -221,14 +267,23 @@ export default function Today() {
               <SectionHeading title="Idle" count={idle.length} first={nothing} />
               <CardList>
                 {idle.map((row) => (
-                  <Row
+                  <SwipeToDismiss
                     key={row.key}
-                    tile={<AgentTile session={row.session} />}
-                    title={row.session.name}
-                    detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
-                    onPress={() => open(row)}
-                    label={`${row.session.name}, idle`}
-                  />
+                    inCard
+                    action="Archive"
+                    icon="archive"
+                    enabled={canArchive(row)}
+                    onDismiss={() => archive(row)}
+                  >
+                    <Row
+                      tile={<AgentTile session={row.session} />}
+                      title={row.session.name}
+                      detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
+                      onPress={() => open(row)}
+                      label={`${row.session.name}, idle`}
+                      actions={canArchive(row) ? [{ name: "archive", label: "Archive", run: () => archive(row) }] : undefined}
+                    />
+                  </SwipeToDismiss>
                 ))}
               </CardList>
             </>
@@ -236,8 +291,33 @@ export default function Today() {
         </View>
       </ScrollView>
       <TopFade top={insets.top} />
+      {/* Just over the tab bar: the screen's own safe area ends at it. */}
+      <SafeAreaView edges={["bottom"]} style={styles.noteDock} pointerEvents="box-none">
+        {note ? (
+          <Appear key={note.text} style={styles.note} offset={8}>
+            <Text style={styles.noteText} numberOfLines={note.undo ? 1 : 2}>
+              {note.text}
+            </Text>
+            {note.undo ? (
+              <MotionPressable hitSlop={10} style={styles.noteButton} pressedScale={0.94} onPress={note.undo} accessibilityRole="button">
+                <Text style={styles.noteAction}>Undo</Text>
+              </MotionPressable>
+            ) : null}
+          </Appear>
+        ) : null}
+      </SafeAreaView>
     </View>
   );
+}
+
+/** What a swipe did, and the way back; or what went wrong. */
+type Note = { text: string; undo?: () => void };
+
+/** Why the Mac said no, as a sentence. */
+function reason(error: unknown): string {
+  const said = error instanceof Error ? error.message.trim() : "";
+  if (!said) return "Try again.";
+  return /[.!?]$/.test(said) ? said : `${said}.`;
 }
 
 /** An agent that needs you: which, how long it has waited, and the
@@ -347,4 +427,26 @@ const makeStyles = (c: Palette) =>
     calmPrimaryText: { ...font.sansBold, fontSize: scaled(14), color: c.onPrimary },
     calmSecondary: { height: 36, paddingHorizontal: 16, borderRadius: 18, borderWidth: 1, borderColor: c.outline, justifyContent: "center" },
     calmSecondaryText: { ...font.sansMedium, fontSize: scaled(14), color: c.text },
+    // As wide as the cards over it.
+    noteDock: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center", paddingHorizontal: 16, paddingBottom: 12 },
+    note: {
+      width: "100%",
+      maxWidth: 520,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingVertical: 12,
+      paddingHorizontal: 18,
+      // Not a pill: a reason can take two lines.
+      borderRadius: 20,
+      backgroundColor: c.inverse,
+      shadowColor: c.shadow,
+      shadowOpacity: 0.2,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 10 },
+      elevation: 6,
+    },
+    noteText: { flex: 1, ...font.sans, fontSize: scaled(14), color: c.onInverse },
+    noteAction: { ...font.sansBold, fontSize: scaled(14), color: c.inverseAccent },
+    noteButton: { paddingVertical: 4, paddingHorizontal: 6 },
   });
