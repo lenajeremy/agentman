@@ -184,6 +184,7 @@ export function Row({
   label,
   dimmed,
   marks,
+  actions,
 }: {
   tile: ReactNode;
   title: string;
@@ -194,10 +195,15 @@ export function Row({
   onPress(): void;
   label: string;
   dimmed?: boolean;
+  /** What a screen reader offers besides opening it: a swipe's, which it
+   *  cannot make. */
+  actions?: { name: string; label: string; run(): void }[];
 }) {
   const styles = useStyles(makeStyles);
   return (
-    <MotionPressable onPress={onPress} pressedScale={0.985} style={styles.row} accessibilityRole="button" accessibilityLabel={label}>
+    <MotionPressable onPress={onPress} pressedScale={0.985} style={styles.row} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityActions={actions?.map(({ name, label: said }) => ({ name, label: said }))}
+      onAccessibilityAction={(event) => actions?.find(({ name }) => name === event.nativeEvent.actionName)?.run()}>
       {tile}
       <View style={styles.rowBody}>
         <Text style={[styles.rowTitle, dimmed && styles.rowTitleDimmed]} numberOfLines={1}>
