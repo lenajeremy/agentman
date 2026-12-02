@@ -2,6 +2,16 @@
   "url": "https://testflight.apple.com/join/UcJvsjED",
   "builds": [
     {
+      "build": 52,
+      "version": "0.24.0",
+      "date": "2026-12-02T12:25:45.470Z",
+      "changes": [
+        "What your phone and Mac say to each other is now end-to-end encrypted: the relay between them can't read it.",
+        "Settings › Privacy can require Face ID to open Agentman, so only you can reach your agents from this phone.",
+        "A phone removed from the Mac's Settings › Devices now says so instead of showing offline, with how to pair it again."
+      ]
+    },
+    {
       "build": 51,
       "version": "0.23.1",
       "date": "2026-12-02T12:25:41.925Z",
@@ -115,14 +125,6 @@
         "The app's colours match Agentman for Mac: neutral greys, and true black in dark mode.",
         "Phone: font faces as style fragments",
         "Phone: a simulator can start in light or dark"
-      ]
-    },
-    {
-      "build": 42,
-      "version": "0.15.0",
-      "date": "2026-11-04T20:02:20.215Z",
-      "changes": [
-        "Mobile: Expo SDK 58"
       ]
     }
   ]
