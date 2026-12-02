@@ -63,6 +63,16 @@ export default function Projects() {
     Boolean(group.rows[0].host.store.prefs?.projects?.[group.folder]?.hidden);
   const shown = groups.filter((group) => !isHidden(group));
   const hidden = groups.filter(isHidden);
+  // Projects whose agents are all archived or ended: not listed, but in
+  // the filter, to open (their agents are in its Earlier), as on the Mac.
+  const shelved = useMemo(() => {
+    const listed = new Set(groups.map((group) => group.key));
+    return projectGroups(
+      rows.filter((row) => row.session.state === "ended" || isArchived(row.session, row.host.store.prefs)),
+      (row) => row.host.id,
+      (row, folder) => projectTitle(row.host.store.prefs, folder),
+    ).filter((group) => !listed.has(group.key));
+  }, [rows, groups]);
   const filterIndex = fleet.hosts.findIndex((host) => host.id === fleet.filter);
   const filtered = filterIndex >= 0 ? hostName(fleet.hosts[filterIndex], filterIndex) : "";
   const totals = useChangeTotals(rows.filter((row) => isNews(row.host.id, row.session)));
@@ -88,6 +98,14 @@ export default function Projects() {
         icon: "folder" as const,
         onPress: () => openProject(group),
       })),
+      ...shelved.filter((group) => !isHidden(group)).map((group) => ({
+        key: group.key,
+        label: group.name,
+        detail: multiDevice ? `Archived · ${group.rows[0].deviceName}` : "Archived",
+        symbol: "folder",
+        icon: "folder" as const,
+        onPress: () => openProject(group),
+      })),
     ],
     hidden.map((group) => ({
       key: group.key,
@@ -96,7 +114,14 @@ export default function Projects() {
       symbol: "eye.slash",
       icon: "eye-off" as const,
       onPress: () => openProject(group),
-    })),
+    })).concat(shelved.filter(isHidden).map((group) => ({
+      key: group.key,
+      label: group.name,
+      detail: "Hidden",
+      symbol: "eye.slash",
+      icon: "eye-off" as const,
+      onPress: () => openProject(group),
+    }))),
     multiDevice
       ? [
           { key: "every-mac", label: "Every Mac", checked: !fleet.filter, onPress: () => fleet.setFilter(null) },
@@ -194,6 +219,11 @@ export default function Projects() {
                     {filtered ? `${filtered} is offline` : multiDevice ? "Your Macs are offline" : "Your Mac is offline"}
                   </Text>
                   <Text style={styles.emptyDetail}>Your projects show here when it reconnects.</Text>
+                </>
+              ) : shelved.length > 0 ? (
+                <>
+                  <Text style={styles.emptyTitle}>No agent at work</Text>
+                  <Text style={styles.emptyDetail}>Projects whose agents are archived are in the filter above.</Text>
                 </>
               ) : (
                 <>
