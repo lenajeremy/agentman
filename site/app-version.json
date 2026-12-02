@@ -2,6 +2,18 @@
   "url": "https://testflight.apple.com/join/UcJvsjED",
   "builds": [
     {
+      "build": 48,
+      "version": "0.21.0",
+      "date": "2026-12-02T12:25:30.916Z",
+      "changes": [
+        "End a session from the phone, for any agent the Mac can end. It asks first and says what ending it does.",
+        "Pairing this phone again keeps it as one device in your Mac's Settings › Devices.",
+        "Questions warn you when saying yes will bring up a macOS permission dialog on your Mac.",
+        "The note setting now reads \"Every agent follows this\": a ticked note reaches every agent, including ones already running.",
+        "After Muse compacts a chat, its earlier messages no longer show twice or out of order."
+      ]
+    },
+    {
       "build": 47,
       "version": "0.20.0",
       "date": "2026-12-02T12:25:27.434Z",
@@ -101,14 +113,6 @@
       "date": "2026-11-01T03:47:38.079Z",
       "changes": [
         "Antigravity chats get the \"/\" menu: its commands, workflows (/goal, /plan, /schedule...) and your skills, with /usage, /context, /tasks and /mcp shown in a panel. Pictures you send to Antigravity show on your message."
-      ]
-    },
-    {
-      "build": 38,
-      "version": "0.12.1",
-      "date": "2026-11-01T03:47:35.276Z",
-      "changes": [
-        "Coming back to the app on an agent's screen now shows the messages that arrived while you were away, without leaving and reopening it."
       ]
     }
   ]
