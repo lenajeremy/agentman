@@ -2,6 +2,21 @@
   "url": "https://testflight.apple.com/join/UcJvsjED",
   "builds": [
     {
+      "build": 46,
+      "version": "0.19.0",
+      "date": "2026-12-02T12:25:23.693Z",
+      "changes": [
+        "Try the new look: Settings › Theme › New, with the website's fonts, colours and animated stickers. Classic stays the default.",
+        "Phone: Antigravity on the Limits tab",
+        "The usage page now counts Kiro (in credits) and Muse, and OpenCode's usage since its 2.0 update.",
+        "Muse: reopen an old session from the apps",
+        "Phone: a simulator can open a session's menu, for screenshots",
+        "Move a Kiro chat between Agentman and a terminal on your Mac from the \"…\" menu: Open in terminal, or Take over a chat running in one.",
+        "Phone: the \"/\" menu for OpenCode through its server",
+        "Apps: the \"/\" menu for Kiro run through ACP"
+      ]
+    },
+    {
       "build": 45,
       "version": "0.18.0",
       "date": "2026-11-04T20:02:31.630Z",
@@ -93,14 +108,6 @@
       "date": "2026-11-01T03:47:32.340Z",
       "changes": [
         "Type \"/\" in a Codex agent's message box to run its commands (/compact, /review, /init, /status, /diff…) or \"$\" to use one of its skills, as you can for Claude."
-      ]
-    },
-    {
-      "build": 36,
-      "version": "0.11.0",
-      "date": "2026-11-01T03:47:29.153Z",
-      "changes": [
-        "Pictures you paste into Codex now show in the conversation, and an agent's edits open to a coloured diff of what changed, each file named."
       ]
     }
   ]
