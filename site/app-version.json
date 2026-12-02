@@ -2,6 +2,24 @@
   "url": "https://testflight.apple.com/join/UcJvsjED",
   "builds": [
     {
+      "build": 49,
+      "version": "0.22.0",
+      "date": "2026-12-02T12:25:34.586Z",
+      "changes": [
+        "An agent's usage limit is no longer shown in red once it has reset.",
+        "Phone: a thread's header says when its agent is out of usage",
+        "Phone: show when an agent is out of usage",
+        "Phone: an agent can be renamed",
+        "Phone: a search result's link keeps its route type",
+        "Phone: a form of several questions moves back and on, and a question closes",
+        "Web app: how long the agent worked, between turns and under the conversation",
+        "Shared protocol: folder trust and what Agentman approved",
+        "Shared protocol: Agentman's autopilot settings",
+        "Shared protocol: the Board's checks, teams, shipping and tonight's work",
+        "Web app: the Board, Agentman's page"
+      ]
+    },
+    {
       "build": 48,
       "version": "0.21.0",
       "date": "2026-12-02T12:25:30.916Z",
@@ -105,14 +123,6 @@
       "date": "2026-11-01T03:47:41.235Z",
       "changes": [
         "Markdown files in a project open rendered, as on GitHub: pictures, badges and links to the project's files work, with the raw text a tab away."
-      ]
-    },
-    {
-      "build": 39,
-      "version": "0.13.0",
-      "date": "2026-11-01T03:47:38.079Z",
-      "changes": [
-        "Antigravity chats get the \"/\" menu: its commands, workflows (/goal, /plan, /schedule...) and your skills, with /usage, /context, /tasks and /mcp shown in a panel. Pictures you send to Antigravity show on your message."
       ]
     }
   ]
