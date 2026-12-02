@@ -2,6 +2,24 @@
   "url": "https://testflight.apple.com/join/UcJvsjED",
   "builds": [
     {
+      "build": 53,
+      "version": "0.25.0",
+      "date": "2026-12-02T12:25:49.273Z",
+      "changes": [
+        "The phone app, redesigned.",
+        "Three tabs: Today, Projects and Agentman, with a round + for a new task.",
+        "Today shows what needs you first. Answer an agent right there: allow, deny or pick an answer.",
+        "A task's page docks its question at the bottom and keeps its steps in a sheet.",
+        "Review an agent's work: what changed, each file's changes with a line per change, Undo for one change, then commit and push.",
+        "New task: one box, @ to name a file, and chips for the project, the agent and a new worktree.",
+        "Search finds tasks and anything said in them.",
+        "Rename a project, give it a picture from your Mac's files, or hide it. Your Mac shows the same.",
+        "Pin and archive agents, as on the Mac.",
+        "Settings, Usage and pairing are redone. You can name this phone for your Mac's list of devices.",
+        "Some of this needs the newest Agentman on your Mac (project names and pictures, pins and archives, Undo). With an older one, the app says so."
+      ]
+    },
+    {
       "build": 52,
       "version": "0.24.0",
       "date": "2026-12-02T12:25:45.470Z",
@@ -106,25 +124,6 @@
       "date": "2026-11-04T20:02:27.896Z",
       "changes": [
         "Search the Agents list for anything you or an agent said, in any conversation on your Mac, and open it right at that message with the words marked. \"Find in conversation\" is in each conversation's menu."
-      ]
-    },
-    {
-      "build": 43,
-      "version": "0.16.0",
-      "date": "2026-11-04T20:02:24.405Z",
-      "changes": [
-        "Nothing new to try here: a fix to that screenshot helper.",
-        "Nothing new to try here: this only helps us take screenshots of long settings pages.",
-        "New: Settings › Usage shows what your agents spent: the total, each agent's share, a chart you can touch to read out any day, and each model's part, from the past 24 hours to all time, in cost or tokens.",
-        "Agentman for Mac's new Devices page can tell which phone this is.",
-        "Phone: a folder's logo in the thread header",
-        "Phone: Working shows once, in the header or at the foot",
-        "Phone: no development warnings over screenshots",
-        "A thread's header shows its folder and what the agent is doing, and the message box looks like the Mac's.",
-        "A working agent shows the Mac's blue and pink ring.",
-        "The app's colours match Agentman for Mac: neutral greys, and true black in dark mode.",
-        "Phone: font faces as style fragments",
-        "Phone: a simulator can start in light or dark"
       ]
     }
   ]
