@@ -2,6 +2,14 @@
   "url": "https://testflight.apple.com/join/UcJvsjED",
   "builds": [
     {
+      "build": 50,
+      "version": "0.23.0",
+      "date": "2026-12-02T12:25:38.649Z",
+      "changes": [
+        "Pair multiple computers and view all their agents together with a device filter beside folders and status; add, rename, or unpair computers in Settings > Devices; start sessions in existing or new git worktrees; fixed long model names pushing the send button past the edge of the message box."
+      ]
+    },
+    {
       "build": 49,
       "version": "0.22.0",
       "date": "2026-12-02T12:25:34.586Z",
@@ -115,14 +123,6 @@
       "date": "2026-11-01T03:47:44.166Z",
       "changes": [
         "Picking a command from the \"/\" menu now puts it in the message box and closes the menu, so you can send it straight away."
-      ]
-    },
-    {
-      "build": 40,
-      "version": "0.14.0",
-      "date": "2026-11-01T03:47:41.235Z",
-      "changes": [
-        "Markdown files in a project open rendered, as on GitHub: pictures, badges and links to the project's files work, with the raw text a tab away."
       ]
     }
   ]
