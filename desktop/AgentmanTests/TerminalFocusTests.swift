@@ -88,8 +88,7 @@ extension SiteShotsTests {
         var report: [String] = []
         TerminalSession.testCommand = ["/bin/sleep", "600"]
         defer { TerminalSession.testCommand = nil }
-        // Under the conversation, where the task screen keeps its terminal.
-        for dock in ["bottom"] {
+        for dock in ["bottom", "side"] {
             let world = try world(fresh: true)
             let session = try XCTUnwrap(world.store.session("a"))
             let editor = EditorRegistry.shared.store(for: session.cwd)
@@ -187,8 +186,7 @@ extension SiteShotsTests {
         var report: [String] = []
         TerminalSession.testCommand = ["/bin/sleep", "600"]
         defer { TerminalSession.testCommand = nil }
-        // Under the conversation: the task screen has no side terminal now.
-        for dock in ["bottom"] {
+        for dock in ["bottom", "side"] {
             let world = try world(fresh: true)
             let session = try XCTUnwrap(world.store.session("a"))
             let editor = EditorRegistry.shared.store(for: session.cwd)
@@ -225,6 +223,64 @@ extension SiteShotsTests {
             UserDefaults.standard.set(false, forKey: "rightPanelOpen")
         }
         XCTAssertTrue(report.isEmpty, "\n" + report.joined(separator: "\n"))
+    }
+
+    /// Running `exit` (or otherwise ending a shell) closes its tab automatically,
+    /// hides the terminal panel when it was the last shell, and unsplits cleanly
+    /// when one half of a split tab ends.
+    func testShellExitClosesTabAndUnsplitsCleanly() throws {
+        let world = try world(fresh: true)
+        let session = try XCTUnwrap(world.store.session("a"))
+        let editor = EditorRegistry.shared.store(for: session.cwd)
+        editors.append(editor)
+        defer { TerminalSession.testCommand = nil }
+
+        // Single shell exiting closes its tab and hides the panel.
+        TerminalSession.testCommand = ["/bin/sh", "-c", "exit 0"]
+        editor.newTerminal()
+        XCTAssertEqual(editor.terminals.count, 1)
+        XCTAssertTrue(editor.showTerminal)
+        let closedSingle = waitUntil(timeout: 5.0) { editor.terminals.isEmpty }
+        XCTAssertTrue(closedSingle, "Exiting shell should auto-close its tab")
+        XCTAssertFalse(editor.showTerminal, "Last shell exiting should hide the terminal panel")
+        XCTAssertNil(editor.activeTerminalID)
+
+        // Right half of a split exiting keeps the left shell open and unsplit.
+        TerminalSession.testCommand = ["/bin/sleep", "600"]
+        editor.newTerminal()
+        let left = try XCTUnwrap(editor.activeTerminal)
+        TerminalSession.testCommand = ["/bin/sh", "-c", "exit 0"]
+        editor.splitTerminal()
+        XCTAssertEqual(editor.terminals.count, 2)
+        XCTAssertNotNil(editor.splitPartner(of: left.id))
+        let unsplitRight = waitUntil(timeout: 5.0) { editor.terminals.count == 1 }
+        XCTAssertTrue(unsplitRight, "Exiting right split shell should close only that half")
+        XCTAssertEqual(editor.terminals.map(\.id), [left.id])
+        XCTAssertEqual(editor.activeTerminalID, left.id)
+        XCTAssertNil(editor.splitPartner(of: left.id))
+        XCTAssertTrue(editor.showTerminal)
+
+        // Left half of a split exiting promotes the right shell to be the tab.
+        TerminalSession.testCommand = ["/bin/sh", "-c", "sleep 0.2; exit 0"]
+        editor.newTerminal()
+        let shortLeft = try XCTUnwrap(editor.activeTerminal)
+        TerminalSession.testCommand = ["/bin/sleep", "600"]
+        editor.splitTerminal()
+        let rightSurvivor = try XCTUnwrap(editor.splitPartner(of: shortLeft.id))
+        let unsplitLeft = waitUntil(timeout: 5.0) { !editor.terminals.contains { $0.id == shortLeft.id } }
+        XCTAssertTrue(unsplitLeft, "Exiting left split shell should promote its partner")
+        XCTAssertEqual(editor.activeTerminalID, rightSurvivor.id)
+        XCTAssertFalse(editor.isSplitHalf(rightSurvivor.id))
+        XCTAssertEqual(Set(editor.terminals.map(\.id)), [left.id, rightSurvivor.id])
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        return condition()
     }
 
     /// Nil when the window's keyboard goes to the shell in front, else what

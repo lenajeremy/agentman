@@ -21,6 +21,8 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     /// What runs instead of a plain shell: an agent's terminal, attached to
     /// the tmux session it runs in. Closing this leaves the agent running.
     let command: [String]?
+    /// Fired when the shell process exits on its own (e.g. `exit` or Ctrl+D).
+    @ObservationIgnored var onExit: (() -> Void)?
 
     init(folder: URL, number: Int, command: [String]? = nil, title: String? = nil) {
         self.folder = folder
@@ -105,9 +107,15 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
+        guard !exited else { return }
         exited = true
         self.exitCode = exitCode
-        view.feed(text: "\r\n\u{1b}[2m[The shell ended\(exitCode.map { $0 == 0 ? "" : " with code \($0)" } ?? ""). Restart it from the panel.]\u{1b}[0m\r\n")
+        if let onExit {
+            self.onExit = nil
+            DispatchQueue.main.async { onExit() }
+        } else {
+            view.feed(text: "\r\n\u{1b}[2m[The shell ended\(exitCode.map { $0 == 0 ? "" : " with code \($0)" } ?? ""). Restart it from the panel.]\u{1b}[0m\r\n")
+        }
     }
 }
 

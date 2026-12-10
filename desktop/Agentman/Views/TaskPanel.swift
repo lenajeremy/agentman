@@ -22,13 +22,14 @@ struct TaskPanel: View {
     @State private var pushing = false
     @State private var scope: DiffScope = .uncommitted
 
-    enum Shown: Hashable { case review, files, history }
+    enum Shown: Hashable { case review, files, history, terminal }
 
     private var shown: Shown {
         switch tab {
         case .files: .files
         case .history: .history
-        case .diff, .terminal: .review
+        case .terminal: .terminal
+        case .diff: .review
         }
     }
 
@@ -86,6 +87,13 @@ struct TaskPanel: View {
                 case .files:
                     FilesPanel(folder: session.cwd).equatable().id(session.cwd)
                 case .history: history
+                case .terminal:
+                    FolderTerminal(folder: session.cwd, move: .toBottom, topLine: false) {
+                        tab = .diff
+                        close()
+                    }
+                    .equatable()
+                    .id(session.cwd)
                 }
             }
         }
@@ -100,6 +108,9 @@ struct TaskPanel: View {
         .background(
             BranchScopeWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, active: scope == .branch, work: work)
         )
+        .onChange(of: tab) { _, now in
+            if now == .terminal { route = nil }
+        }
     }
 
     private var pushMessage: String {
@@ -111,10 +122,11 @@ struct TaskPanel: View {
     // MARK: - Tabs
 
     private var tabs: some View {
-        HStack(alignment: .bottom, spacing: 20) {
+        HStack(alignment: .bottom, spacing: 18) {
             tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
             tabButton("Files", .files)
             tabButton("History", .history)
+            tabButton("Terminal", .terminal)
             Spacer(minLength: 8)
             ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          help: maximised ? "Restore the panel" : "Fill the window", active: maximised) {
@@ -128,8 +140,15 @@ struct TaskPanel: View {
     }
 
     private func tabButton(_ title: String, _ tab: RightPanelTab, mark: Bool = false) -> some View {
-        let selected = self.tab == tab || (tab == .diff && self.tab == .terminal)
-        return Button { self.tab = tab } label: {
+        let selected = self.tab == tab
+        return Button {
+            if tab == .terminal {
+                RightPanel.startTerminal(in: session.cwd)
+                RightPanel.dockTerminal(.side)
+            } else {
+                self.tab = tab
+            }
+        } label: {
             HStack(spacing: 6) {
                 Text(title)
                     .font(Fonts.sans(13.5, selected ? .semibold : .regular))

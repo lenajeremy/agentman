@@ -73,6 +73,9 @@ struct AgentThreadView: View {
     /// The terminal under the conversation shows while it is kept there and
     /// this folder has a shell open.
     private var bottomTerminalShows: Bool { Self.showsBottomTerminal(kept: bottomTerminal, folder: session.cwd) }
+    /// The terminal on the side shows while the task panel is open on Terminal.
+    private var sideTerminalShows: Bool { panelOpen && panelTab == .terminal }
+    private var terminalShows: Bool { bottomTerminalShows || sideTerminalShows }
 
     /// Shows the match before or after the one shown, round from the end.
     private func step(_ delta: Int) {
@@ -151,7 +154,7 @@ struct AgentThreadView: View {
                                         .padding(.vertical, -3)
                                         .zIndex(1)
                                         .transition(.opacity)
-                                    FolderTerminal(folder: session.cwd, hide: { bottomTerminal = false })
+                                    FolderTerminal(folder: session.cwd, hide: { bottomTerminal = false }, move: .toSide)
                                         .equatable()
                                         .id(session.cwd)
                                         .frame(height: min(max(bottomTerminalHeight, 120), tallest))
@@ -334,8 +337,18 @@ struct AgentThreadView: View {
             DropMenuRow("Agentman's editor", symbol: "chevron.left.forwardslash.chevron.right") {
                 EditorOpener.open(folder: session.cwd, with: openWindow)
             }
-            DropMenuRow(bottomTerminalShows ? "Hide the terminal" : "Terminal, under the conversation", symbol: "terminal", trailing: "⌃`") {
+            DropMenuRow(terminalShows ? "Hide the terminal" : "Terminal", symbol: "terminal", trailing: "⌃`") {
                 toggleTerminal()
+            }
+            if sideTerminalShows {
+                DropMenuRow("Move terminal under conversation", symbol: "rectangle.bottomhalf.inset.filled") {
+                    RightPanel.dockTerminal(.bottom)
+                }
+            } else {
+                DropMenuRow("Terminal, on the side", symbol: "rectangle.righthalf.inset.filled") {
+                    RightPanel.startTerminal(in: session.cwd)
+                    RightPanel.dockTerminal(.side)
+                }
             }
             DropMenuRow("Finder", symbol: "folder") {
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
@@ -360,6 +373,9 @@ struct AgentThreadView: View {
     private func toggleTerminal() {
         if bottomTerminalShows {
             bottomTerminal = false
+        } else if sideTerminalShows {
+            panelOpen = false
+            panelMaximised = false
         } else {
             RightPanel.showTerminal(in: session.cwd)
         }

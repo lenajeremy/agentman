@@ -3,7 +3,7 @@ import SwiftUI
 /// The sidebar folded (⌃⌘S, or dragged narrow): room for the window's
 /// buttons, then a column of tiles all one size: New task, Today with what
 /// waits on you, search; a tile for each project with how its agents
-/// stand; Settings at the foot. Resting the pointer on a project lists its
+/// stand; Usage and Settings at the foot. Resting the pointer on a project lists its
 /// agents beside it, drawn in the window (a popover's own window took the
 /// pointer from the tile, and it flickered shut and open again). Dragging
 /// the rail's edge out opens the sidebar again.
@@ -72,6 +72,11 @@ struct SidebarRail: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
+            RailTile(help: "Usage: what the agents spent", selected: store.selection == .usage) {
+                store.selection = .usage
+            } label: {
+                RailSymbol(name: "chart.xyaxis.line")
+            }
             RailTile(help: "Settings (⌘,)", selected: store.selection == .settings) { store.showSettings() } label: {
                 RailSymbol(name: "gearshape")
             }

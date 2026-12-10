@@ -747,10 +747,26 @@ final class EditorStore {
     /// Whether a shell is the right half of a split tab.
     func isSplitHalf(_ id: UUID) -> Bool { splits.values.contains(id) }
 
+    /// Closes the terminal tab automatically when its shell exits (e.g. `exit` or Ctrl+D).
+    private func bindExit(_ session: TerminalSession) {
+        if session.exited {
+            DispatchQueue.main.async { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.closeTerminal(session)
+            }
+            return
+        }
+        session.onExit = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.closeTerminal(session)
+        }
+    }
+
     /// A new shell beside the one in front, in the same tab.
     func splitTerminal() {
         guard let active = activeTerminal, splits[active.id] == nil else { return }
         let session = TerminalSession(folder: root, number: terminals.count + 1, command: TerminalSession.testCommand)
+        bindExit(session)
         terminals.append(session)
         splits[active.id] = session.id
     }
@@ -763,6 +779,7 @@ final class EditorStore {
     /// A new shell in the folder, in front.
     func newTerminal() {
         let session = TerminalSession(folder: root, number: terminals.count + 1, command: TerminalSession.testCommand)
+        bindExit(session)
         terminals.append(session)
         activeTerminalID = session.id
         if !showTerminal { showTerminal = true }
@@ -775,6 +792,7 @@ final class EditorStore {
             activeTerminalID = open.id
         } else {
             let session = TerminalSession(folder: root, number: terminals.count + 1, command: terminal.argv, title: title)
+            bindExit(session)
             terminals.append(session)
             activeTerminalID = session.id
         }
@@ -782,6 +800,7 @@ final class EditorStore {
     }
 
     func closeTerminal(_ session: TerminalSession) {
+        session.onExit = nil
         session.terminate()
         // The right half of a split goes back to being the tab's only shell;
         // a left half leaves its right one the tab.

@@ -535,10 +535,10 @@ final class RightPanelTests: XCTestCase {
         set([RightPanel.openKey: true, RightPanel.tabsKey: "diff", RightPanel.tabKey: "diff",
              RightPanel.widthKey: 620.0, Sidebar.hiddenKey: false, RightPanel.terminalDockKey: "side",
              RightPanel.bottomTerminalKey: false])
-        // As the Open in menu does it.
+        // Respects where the user last docked it: side opens the side Terminal tab.
         RightPanel.showTerminal(in: cwd)
-        XCTAssertTrue(UserDefaults.standard.bool(forKey: RightPanel.bottomTerminalKey), "Under the conversation")
-        XCTAssertEqual(UserDefaults.standard.string(forKey: RightPanel.tabKey), "diff", "The task's panel stays as it was")
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: RightPanel.bottomTerminalKey), "Docked on the side")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: RightPanel.tabKey), "terminal", "The side panel opens Terminal")
         let out = ProcessInfo.processInfo.environment["AGENTMAN_SHOTS"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)

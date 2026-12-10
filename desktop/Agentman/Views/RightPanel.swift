@@ -56,13 +56,12 @@ struct RightPanel: View {
     static let bottomTerminalKey = "bottomTerminalOpen"
 
     /// Opens a terminal in this folder where the user keeps it, under the
-    /// conversation unless they moved it into this panel, starting a shell
+    /// conversation unless they moved it into the side panel, starting a shell
     /// there if it has none.
-    /// A shell in the folder, under the conversation: the task's panel has
-    /// no terminal of its own.
     static func showTerminal(in folder: String) {
         startTerminal(in: folder)
-        dockTerminal(.bottom)
+        let saved = UserDefaults.standard.string(forKey: terminalDockKey)
+        dockTerminal(saved == TerminalDock.side.rawValue ? .side : .bottom)
     }
 
     /// A shell in the folder, unless one is open there already. Only asking
@@ -158,7 +157,11 @@ struct RightPanel: View {
                     .equatable()
                     .id("\(session.id)\0\(session.cwd)")
             case .terminal:
-                FolderTerminal(folder: session.cwd, move: .toBottom).equatable().id(session.cwd)
+                FolderTerminal(folder: session.cwd, move: .toBottom, topLine: false) {
+                    closeTab(.terminal)
+                }
+                .equatable()
+                .id(session.cwd)
             }
         }
         .background(Palette.paper)
@@ -1130,8 +1133,12 @@ struct FolderTerminal: View, Equatable {
     let folder: String
     var hide: (() -> Void)?
     var move: TerminalMove?
+    var topLine = true
+    /// Called when the last open shell in this folder closes/exits.
+    var onEmpty: (() -> Void)?
+    @State private var hadTerminals = false
 
-    nonisolated static func == (a: FolderTerminal, b: FolderTerminal) -> Bool { a.folder == b.folder }
+    nonisolated static func == (a: FolderTerminal, b: FolderTerminal) -> Bool { a.folder == b.folder && a.topLine == b.topLine }
 
     var body: some View {
         let store = EditorRegistry.shared.store(for: folder)
@@ -1148,7 +1155,16 @@ struct FolderTerminal: View, Equatable {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TerminalPanel(store: store, hide: hide, move: move)
+                TerminalPanel(store: store, hide: hide, move: move, topLine: topLine)
+            }
+        }
+        .onAppear { hadTerminals = !store.terminals.isEmpty }
+        .onChange(of: store.terminals.isEmpty) { _, empty in
+            if empty, hadTerminals {
+                hadTerminals = false
+                onEmpty?()
+            } else if !empty {
+                hadTerminals = true
             }
         }
     }
