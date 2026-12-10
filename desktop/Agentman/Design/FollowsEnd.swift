@@ -192,12 +192,19 @@ private final class ScrollViewportGuardView: NSView {
         }
     }
 
+    private weak var cachedScroll: NSScrollView?
+
     private func findScrollView() -> NSScrollView? {
         if let scroll = enclosingScrollView { return scroll }
+        if let cached = cachedScroll, cached.window === window, let window, cached.isDescendant(of: window.contentView ?? cached) {
+            return cached
+        }
         guard let root = window?.contentView else { return nil }
         let target = convert(bounds, to: nil)
         guard target.width > 1, target.height > 1 else { return nil }
-        return matchingScrollView(in: root, frameInWindow: target)
+        let found = matchingScrollView(in: root, frameInWindow: target)
+        cachedScroll = found
+        return found
     }
 
     /// Only matches the exact NSScrollView backing this FollowsEnd modifier

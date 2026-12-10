@@ -235,4 +235,27 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNil(TurnNotice.live(in: rows, limit: nil))
         XCTAssertNil(TurnNotice.live(in: [row("b")], limit: out))
     }
+
+    func testSessionEqualityTracksLiveCwd() throws {
+        let base = try JSONDecoder().decode(Session.self, from: Data("""
+        {"id":"claude:s1","kind":"claude","name":"repo","cwd":"/Users/me/repo","state":"idle"}
+        """.utf8))
+        let moved = try JSONDecoder().decode(Session.self, from: Data("""
+        {"id":"claude:s1","kind":"claude","name":"repo","cwd":"/Users/me/repo-wt","state":"idle"}
+        """.utf8))
+        XCTAssertNotEqual(base, moved, "Moving an agent into a worktree must invalidate SwiftUI views")
+    }
+
+    func testBranchDiffScopeEncodesAndBaseBranchDecodes() throws {
+        var request = DaemonRequest(.listChanges, sessionId: "claude:s1")
+        request.scope = "branch"
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
+        XCTAssertEqual(encoded?["scope"] as? String, "branch")
+
+        let reply = try JSONDecoder().decode(DaemonEvent.self, from: Data("""
+        {"type":"workspace","workspace":{"kind":"changes","sessionId":"claude:s1","branch":"feat/x","baseBranch":"main","changes":[{"path":"a.go","status":"M","added":3,"removed":1}]}}
+        """.utf8))
+        XCTAssertEqual(reply.workspace?.baseBranch, "main")
+        XCTAssertEqual(reply.workspace?.branch, "feat/x")
+    }
 }

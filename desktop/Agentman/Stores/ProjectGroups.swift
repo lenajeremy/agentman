@@ -138,11 +138,15 @@ enum RepositoryRoots {
     }
 
     /// The checkout a worktree came from, from its .git file
-    /// ("gitdir: /repo/.git/worktrees/name").
+    /// ("gitdir: /repo/.git/worktrees/name" or a relative path).
     static func checkout(ofWorktree path: String) -> String? {
         guard let text = try? String(contentsOfFile: path + "/.git", encoding: .utf8),
               let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") }) else { return nil }
-        let gitdir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        var gitdir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        if !gitdir.hasPrefix("/") {
+            gitdir = URL(fileURLWithPath: gitdir, relativeTo: URL(fileURLWithPath: path, isDirectory: true))
+                .standardizedFileURL.path
+        }
         guard let range = gitdir.range(of: "/.git/worktrees/") else { return nil }
         return String(gitdir[..<range.lowerBound])
     }

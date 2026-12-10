@@ -81,6 +81,7 @@ final class RightPanelTests: XCTestCase {
             switch request.type {
             case .listChanges, .commitFiles:
                 result["kind"] = "changes"
+                if request.scope == "branch" { result["baseBranch"] = "main" }
                 result["changes"] = try? JSONSerialization.jsonObject(with: Data(changes.utf8))
             case .fileDiff, .commitDiff:
                 result["kind"] = "diff"
@@ -171,6 +172,34 @@ final class RightPanelTests: XCTestCase {
         XCTAssertEqual(requests.count, 2)
         XCTAssertEqual(requests.last?.ignoreWhitespace, true, "The whitespace button reaches the daemon")
         XCTAssertEqual(model.diffs[path]?.items.isEmpty, true)
+    }
+
+    func testSwitchingScopeOrCwdResetsDiffModelAndSendsScope() async throws {
+        let asked = Asked()
+        let store = AgentsStore(client: Self.client(asked))
+        let model = DiffPanelModel()
+        let path = "docs/architecture.md"
+
+        await model.refresh(store: store, session: "a", cwd: "/repo", ignoreWhitespace: false, scope: .uncommitted)
+        await model.load(path, store: store, session: "a")
+        XCTAssertNil(asked.all.first { $0.type == .listChanges }?.scope)
+        XCTAssertNil(model.baseBranch)
+        XCTAssertEqual(asked.all.filter { $0.type == .fileDiff }.count, 1)
+
+        // Switching to branch scope clears cached diffs and passes scope="branch".
+        await model.refresh(store: store, session: "a", cwd: "/repo", ignoreWhitespace: false, scope: .branch)
+        XCTAssertEqual(model.baseBranch, "main")
+        XCTAssertNil(model.diffs[path], "Switching scope must clear previously loaded file diffs")
+        await model.load(path, store: store, session: "a")
+        XCTAssertEqual(asked.all.last { $0.type == .listChanges }?.scope, "branch")
+        XCTAssertEqual(asked.all.last { $0.type == .fileDiff }?.scope, "branch")
+        XCTAssertEqual(asked.all.filter { $0.type == .fileDiff }.count, 2)
+
+        // Moving the session to a sibling worktree resets cached diffs even with the same file paths.
+        await model.refresh(store: store, session: "a", cwd: "/repo-wt", ignoreWhitespace: false, scope: .branch)
+        XCTAssertNil(model.diffs[path], "Switching cwd must clear previously loaded file diffs")
+        await model.load(path, store: store, session: "a")
+        XCTAssertEqual(asked.all.filter { $0.type == .fileDiff }.count, 3)
     }
 
     func testHistoryPagesAndSwitchesBranchesWithoutCheckingOut() async {

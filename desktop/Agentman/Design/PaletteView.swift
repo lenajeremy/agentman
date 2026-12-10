@@ -50,7 +50,7 @@ struct PaletteView: View {
     /// ⌘Return: what was typed, used another way (a new task with it).
     var commandSubmit: ((String) -> Void)? = nil
     @State var query = ""
-    @State private var selected = 0
+    @State private var selection = PaletteSelection()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -71,14 +71,16 @@ struct PaletteView: View {
                         .focused($focused)
                         .onSubmit {
                             if submit?(query) == true { return }
-                            if items.indices.contains(selected) { choose(items[selected]) }
+                            if items.indices.contains(selection.index) { choose(items[selection.index]) }
                         }
                         .onKeyPress(.downArrow) {
-                            selected = min(selected + 1, max(items.count - 1, 0))
+                            selection.index = min(selection.index + 1, max(items.count - 1, 0))
+                            selection.scrollTick += 1
                             return .handled
                         }
                         .onKeyPress(.upArrow) {
-                            selected = max(selected - 1, 0)
+                            selection.index = max(selection.index - 1, 0)
+                            selection.scrollTick += 1
                             return .handled
                         }
                         .onKeyPress(.escape) {
@@ -101,7 +103,7 @@ struct PaletteView: View {
                     // in the list, or a new search would show the old rows.
                     ScrollViewReader { proxy in
                         ScrollView {
-                            VStack(spacing: 2) {
+                            LazyVStack(spacing: 2) {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     if let section = Self.heading(items, at: index) {
                                         Text(section)
@@ -111,17 +113,17 @@ struct PaletteView: View {
                                             .padding(.top, index == 0 ? 4 : 12)
                                             .padding(.bottom, 4)
                                     }
-                                    row(item, selected: index == selected)
-                                        .onTapGesture { choose(item) }
-                                        .onHover { if $0 { selected = index } }
+                                    PaletteRowSlot(selection: selection, index: index) { isSelected in
+                                        row(item, selected: isSelected)
+                                    }
+                                    .onTapGesture { choose(item) }
+                                    .onHover { if $0, selection.index != index { selection.index = index } }
                                 }
                             }
                             .padding(6)
                         }
                         .frame(height: min(Self.height(of: items) + 12, 420))
-                        .onChange(of: selected) { _, now in
-                            if items.indices.contains(now) { proxy.scrollTo(items[now].id) }
-                        }
+                        .background(PaletteScrollFollower(selection: selection, items: items, proxy: proxy))
                     }
                     // What it's doing, while it is: the keys need no telling,
                     // with ⏎ on the chosen row and esc in the box.
@@ -144,11 +146,16 @@ struct PaletteView: View {
                 }
             }
             .frame(width: 620)
-            .edged(14)
-            // The card's shadow, not every word's: without this each line
-            // cast a grey haze over the white.
-            .compositingGroup()
-            .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .hardShadowFill(Palette.surface, shadow: .clear, depth: 0)
+                    .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Palette.edge, lineWidth: Look.site ? 1.5 : 1)
+            )
             .padding(.top, 70)
         }
         .onAppear {
@@ -165,7 +172,8 @@ struct PaletteView: View {
             }
         }
         .onChange(of: query) {
-            selected = 0
+            selection.index = 0
+            selection.scrollTick += 1
             typed?(query)
         }
     }
@@ -319,5 +327,42 @@ private struct KeyCap: View {
                 RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// Kept apart from `PaletteView.body` so pointer hover as rows scroll past a
+/// stationary cursor updates row highlights without re-running `results(query)`
+/// or triggering `proxy.scrollTo`.
+@MainActor @Observable
+private final class PaletteSelection {
+    var index = 0
+    /// Incremented only on keyboard navigation or query changes, never hover.
+    var scrollTick = 0
+}
+
+private struct PaletteRowSlot<Content: View>: View {
+    let selection: PaletteSelection
+    let index: Int
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(selection.index == index)
+    }
+}
+
+private struct PaletteScrollFollower: View {
+    let selection: PaletteSelection
+    let items: [PaletteItem]
+    let proxy: ScrollViewProxy
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .onChange(of: selection.scrollTick) { _, _ in
+                if items.indices.contains(selection.index) {
+                    proxy.scrollTo(items[selection.index].id)
+                }
+            }
     }
 }

@@ -111,9 +111,15 @@ extension View {
     }
 
     /// A soft shadow that only the Classic theme has (the website's look
-    /// replaced it with a hard one).
+    /// replaced it with a hard one). Omitted entirely in New so SwiftUI does
+    /// not wrap scrolling subtrees in a no-op shadow layer.
+    @ViewBuilder
     func classicShadow(color: Color, radius: CGFloat, y: CGFloat) -> some View {
-        shadow(color: Look.site ? .clear : color, radius: radius, x: 0, y: y)
+        if Look.site {
+            self
+        } else {
+            shadow(color: color, radius: radius, x: 0, y: y)
+        }
     }
 
     /// One look or the other, where the website's look changes more than a

@@ -591,10 +591,11 @@ final class AgentsStore {
     /// conversation around them is not drawn again for a session that
     /// changed in nothing else, as a working agent's does every second.
     @ObservationIgnored private var activities: [String: AgentActivity] = [:]
+    @ObservationIgnored private var lastActivities: [String: Int64] = [:]
 
     func activity(_ sessionId: String) -> AgentActivity {
         if let known = activities[sessionId] { return known }
-        let made = AgentActivity(session(sessionId)?.lastActivityAt)
+        let made = AgentActivity(lastActivities[sessionId])
         activities[sessionId] = made
         return made
     }
@@ -1085,8 +1086,15 @@ final class AgentsStore {
         case "sessions":
             let before = sessions
             sessions = (event.sessions ?? []).sorted(by: Self.boardOrder)
-            for session in sessions { activities[session.id]?.update(session.lastActivityAt) }
-            sessionsLoaded = true
+            lastActivities.removeAll(keepingCapacity: true)
+            for session in sessions {
+                if let at = session.lastActivityAt { lastActivities[session.id] = at }
+                activities[session.id]?.update(session.lastActivityAt)
+                if case .agent(session.id) = selection, session.state == .idle {
+                    SeenAgents.shared.mark(session)
+                }
+            }
+            if !sessionsLoaded { sessionsLoaded = true }
             if let info = event.daemon {
                 daemonInfo = info
                 catchUp.daemonReported(info)
@@ -1123,7 +1131,13 @@ final class AgentsStore {
                 sessions.append(session)
             }
             sessions.sort(by: Self.boardOrder)
+            if let at = session.lastActivityAt { lastActivities[session.id] = at } else { lastActivities.removeValue(forKey: session.id) }
             activities[session.id]?.update(session.lastActivityAt)
+            // What the open agent finishes while on screen is seen as it lands,
+            // without rewriting UserDefaults on every busy activity tick.
+            if case .agent(session.id) = selection, session.state == .idle {
+                SeenAgents.shared.mark(session)
+            }
             followTakeovers()
             bringBackHiddenAgents()
         case "session_gone":

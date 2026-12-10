@@ -72,9 +72,11 @@ struct AskCard: View {
                     .overlay(Self.shape.strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
                     .padding(.bottom, 3)
             } classic: {
-                $0.background(Palette.surface, in: Self.shape)
+                $0.background(
+                    Self.shape.fill(Palette.surface)
+                        .shadow(color: .black.opacity(0.06), radius: 12, y: 3)
+                )
                     .overlay(Self.shape.strokeBorder(Palette.line))
-                    .shadow(color: .black.opacity(0.06), radius: 12, y: 3)
             }
             .focusable()
             .focused($focus, equals: .card)

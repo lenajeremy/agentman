@@ -162,6 +162,8 @@ struct DaemonRequest: Codable, Sendable {
     var commit: String?
     /// The branch list_commits reads; absent for the one checked out.
     var ref: String?
+    /// Which changes list_changes / file_diff show: "uncommitted" (default) or "branch".
+    var scope: String?
     /// Leaves changes to whitespace alone out of a file_diff or commit_diff.
     var ignoreWhitespace: Bool?
     /// Asks a commit_diff for the file as the commit left it as well.
@@ -745,6 +747,8 @@ struct WorkspaceResult: Codable, Sendable {
     var commits: [WorkspaceCommit]?
     /// The branch checked out; absent when detached.
     var branch: String?
+    /// The base branch a "branch" scope diff compares against (e.g. "main").
+    var baseBranch: String?
     var commit: WorkspaceCommit?
     var branches: [WorkspaceBranch]?
 }
@@ -1218,6 +1222,7 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.id == rhs.id && lhs.state == rhs.state && lhs.name == rhs.name &&
+            lhs.cwd == rhs.cwd &&
             lhs.lastActivityAt == rhs.lastActivityAt && lhs.question?.id == rhs.question?.id &&
             lhs.model == rhs.model && lhs.queued == rhs.queued && lhs.mode == rhs.mode &&
             lhs.modes == rhs.modes && lhs.models == rhs.models && lhs.originalName == rhs.originalName &&

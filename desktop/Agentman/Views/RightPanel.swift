@@ -150,13 +150,13 @@ struct RightPanel: View {
             case .diff:
                 DiffPanel(sessionID: session.id, cwd: session.cwd, state: session.state, activity: store.activity(session.id).at)
                     .equatable()
-                    .id(session.id)
+                    .id("\(session.id)\0\(session.cwd)")
             case .files:
                 FilesPanel(folder: session.cwd).equatable().id(session.cwd)
             case .history:
                 HistoryPanel(sessionID: session.id, cwd: session.cwd, state: session.state, activity: store.activity(session.id).at)
                     .equatable()
-                    .id(session.id)
+                    .id("\(session.id)\0\(session.cwd)")
             case .terminal:
                 FolderTerminal(folder: session.cwd, move: .toBottom).equatable().id(session.cwd)
             }
@@ -301,6 +301,9 @@ final class DiffPanelModel {
     private(set) var failures: [String: String] = [:]
     /// Goes up for a file each time its diff should be read again.
     private(set) var versions: [String: Int] = [:]
+    private(set) var scope: DiffScope = .uncommitted
+    private(set) var baseBranch: String?
+    private(set) var cwd = ""
     var collapsed: Set<String> = []
     /// When the list was last read.
     @ObservationIgnored private(set) var readAt: Date?
@@ -308,6 +311,7 @@ final class DiffPanelModel {
     @ObservationIgnored private var opened: [String: Set<Int>] = [:]
     @ObservationIgnored private var files: [String: [String]] = [:]
     @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private var generation = 0
 
     var added: Int { changes.reduce(0) { $0 + ($1.added ?? 0) } }
     var removed: Int { changes.reduce(0) { $0 + ($1.removed ?? 0) } }
@@ -316,19 +320,34 @@ final class DiffPanelModel {
 
     /// Reads the list again. A file whose entry changed is read again, and
     /// with `everything`, every file is.
-    func refresh(store: AgentsStore, session: String, ignoreWhitespace: Bool, everything: Bool = false, commit: String? = nil) async {
+    func refresh(store: AgentsStore, session: String, cwd: String = "", ignoreWhitespace: Bool, scope: DiffScope = .uncommitted, everything: Bool = false, commit: String? = nil) async {
         readAt = Date()
+        let reset = self.commit != commit || self.cwd != cwd || self.scope != scope
+        if reset {
+            generation += 1
+            diffs = [:]
+            failures = [:]
+            versions = [:]
+            readVersions = [:]
+            opened = [:]
+            files = [:]
+            loading = []
+            collapsed = []
+            changes = []
+            hidden = 0
+            baseBranch = nil
+            loaded = false
+        }
+        let gen = generation
+        if self.commit != commit { self.commit = commit }
+        if self.cwd != cwd { self.cwd = cwd }
+        if self.scope != scope { self.scope = scope }
         do {
-            let result = try await store.workspace(commit == nil ? .listChanges : .commitFiles, session: session, commit: commit)
-            if self.commit != commit {
-                diffs = [:]
-                readVersions = [:]
-                opened = [:]
-                files = [:]
-                collapsed = []
-            }
-            self.commit = commit
-            detail = result.commit
+            let result = try await store.workspace(commit == nil ? .listChanges : .commitFiles, session: session,
+                                                   commit: commit, scope: commit == nil ? scope : nil)
+            guard gen == generation else { return }
+            if detail != result.commit { detail = result.commit }
+            if baseBranch != result.baseBranch { baseBranch = result.baseBranch }
             let listed = (result.changes ?? []).sorted { ChangeStatus.treeOrder($0.path, $1.path) }
             let whitespace = ignoreWhitespace != self.ignoreWhitespace
             if whitespace {
@@ -336,7 +355,7 @@ final class DiffPanelModel {
                 opened = [:]
             }
             let before = Dictionary(changes.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-            for change in listed where everything || whitespace || before[change.path] != change {
+            for change in listed where reset || everything || whitespace || before[change.path] != change {
                 versions[change.path, default: 0] += 1
             }
             if listed != changes { changes = listed }
@@ -345,6 +364,7 @@ final class DiffPanelModel {
             let paths = Set(listed.map(\.path))
             if diffs.keys.contains(where: { !paths.contains($0) }) { diffs = diffs.filter { paths.contains($0.key) } }
         } catch {
+            guard gen == generation else { return }
             problem = error.localizedDescription
         }
         if !loaded { loaded = true }
@@ -352,22 +372,32 @@ final class DiffPanelModel {
 
     /// Reads a file's diff, unless it was read since it last changed.
     func load(_ path: String, store: AgentsStore, session: String) async {
+        let gen = generation
         let version = self.version(path)
         guard readVersions[path] != version, !loading.contains(path) else { return }
         loading.insert(path)
+        defer {
+            if gen == generation { loading.remove(path) }
+        }
         do {
-            let result = try await store.workspace(commit == nil ? .fileDiff : .commitDiff, session: session, path: path, commit: commit, ignoreWhitespace: ignoreWhitespace)
+            let result = try await store.workspace(commit == nil ? .fileDiff : .commitDiff, session: session, path: path,
+                                                   commit: commit, scope: commit == nil ? scope : nil, ignoreWhitespace: ignoreWhitespace)
+            guard gen == generation, !Task.isCancelled else { return }
             let text = result.diff ?? ""
             // The same diff as before changes nothing on screen.
             if text != diffs[path]?.text || diffs[path]?.truncated != (result.truncated == true) {
                 opened[path] = nil
                 files[path] = nil
-                diffs[path] = await Self.layout(path: path, text: text, truncated: result.truncated == true, opened: [], file: nil)
+                let laid = await Self.layout(path: path, text: text, truncated: result.truncated == true, opened: [], file: nil)
+                guard gen == generation, !Task.isCancelled else { return }
+                diffs[path] = laid
             }
             if failures[path] != nil { failures[path] = nil }
         } catch {
+            guard gen == generation, !Task.isCancelled else { return }
             failures[path] = error.localizedDescription
         }
+        guard gen == generation, !Task.isCancelled else { return }
         readVersions[path] = version
         loading.remove(path)
         // Changed again while it was being read.
@@ -443,6 +473,7 @@ struct DiffPanel: View, Equatable {
     @State private var scrollTo: String?
     /// The agent's state when the list was last read.
     @State private var seenState: SessionState?
+    @State private var scope: DiffScope = .uncommitted
 
     nonisolated static func == (a: DiffPanel, b: DiffPanel) -> Bool {
         a.sessionID == b.sessionID && a.cwd == b.cwd && a.state == b.state && a.activity == b.activity && a.commit == b.commit
@@ -453,9 +484,11 @@ struct DiffPanel: View, Equatable {
     static let every: TimeInterval = 2.5
 
     private struct Refresh: Equatable {
+        let cwd: String
         let state: SessionState
         let activity: Int64?
         let ignoreWhitespace: Bool
+        let scope: DiffScope
     }
 
     var body: some View {
@@ -479,17 +512,25 @@ struct DiffPanel: View, Equatable {
             content
         }
         // While the agent works, every few seconds; when a turn begins or
-        // ends, everything again, at once; at once for the whitespace button.
-        .task(id: Refresh(state: state, activity: activity, ignoreWhitespace: ignoreWhitespace)) {
+        // ends, everything again, at once; at once for scope/cwd/whitespace changes.
+        .task(id: Refresh(cwd: cwd, state: state, activity: activity, ignoreWhitespace: ignoreWhitespace, scope: scope)) {
             let turned = model.loaded && seenState != state
-            if model.loaded, model.ignoreWhitespace == ignoreWhitespace {
+            let instant = !model.loaded || model.ignoreWhitespace != ignoreWhitespace || model.cwd != cwd || model.scope != scope
+            if !instant {
                 let since = Date().timeIntervalSince(model.readAt ?? .distantPast)
                 try? await Task.sleep(for: .seconds(turned ? 0.3 : max(0.4, Self.every - since)))
             }
             guard !Task.isCancelled else { return }
             seenState = state
-            await model.refresh(store: store, session: sessionID, ignoreWhitespace: ignoreWhitespace, everything: turned, commit: commit?.hash)
+            await model.refresh(store: store, session: sessionID, cwd: cwd, ignoreWhitespace: ignoreWhitespace,
+                                scope: scope, everything: turned, commit: commit?.hash)
         }
+    }
+
+    private var scopeTitle: String {
+        guard scope == .branch else { return "Uncommitted" }
+        if let base = model.baseBranch, !base.isEmpty { return "Branch vs \(base)" }
+        return "Branch"
     }
 
     private var toolbar: some View {
@@ -502,9 +543,15 @@ struct DiffPanel: View, Equatable {
                     .help(commit.subject)
             } else {
                 Menu {
-                    Button { } label: { Label("Uncommitted", systemImage: "checkmark") }
+                    Button { scope = .uncommitted } label: {
+                        Label("Uncommitted", systemImage: scope == .uncommitted ? "checkmark" : "")
+                    }
+                    Button { scope = .branch } label: {
+                        Label(model.baseBranch.map { "Branch vs \($0)" } ?? "Branch changes",
+                              systemImage: scope == .branch ? "checkmark" : "")
+                    }
                 } label: {
-                    (Text("Uncommitted ") + Text(Image(systemName: "chevron.down")).font(.system(size: 8, weight: .semibold)))
+                    (Text("\(scopeTitle) ") + Text(Image(systemName: "chevron.down")).font(.system(size: 8, weight: .semibold)))
                         .font(TextStyle.captionMedium)
                 }
                 .menuStyle(.borderlessButton)
@@ -547,7 +594,9 @@ struct DiffPanel: View, Equatable {
         } else if let problem = model.problem {
             note(problem)
         } else if model.changes.isEmpty {
-            note(model.hidden > 0 ? "Only files holding secrets have changed; they aren't shown." : commit == nil ? "No uncommitted changes." : "No file changes in this commit.")
+            note(model.hidden > 0 ? "Only files holding secrets have changed; they aren't shown."
+                 : commit != nil ? "No file changes in this commit."
+                 : scope == .branch ? "No branch changes." : "No uncommitted changes.")
         } else {
             GeometryReader { geometry in
                 let tree = showTree && geometry.size.width >= 480
@@ -560,6 +609,7 @@ struct DiffPanel: View, Equatable {
                             model.collapsed.remove(path)
                             scrollTo = path
                         }
+                        .equatable()
                         .frame(width: Self.treeWidth)
                     }
                 }
@@ -914,21 +964,21 @@ private struct DiffFileHeader: View {
                 .lineLimit(1)
                 .truncationMode(.head)
                 .help(change.path)
-            if hovering || copied {
-                Button {
-                    Clipboard.copy(change.path)
-                    copied = true
-                    Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
-                } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Copy path")
+            Button {
+                Clipboard.copy(change.path)
+                copied = true
+                Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .opacity(hovering || copied ? 1 : 0)
+            .allowsHitTesting(hovering || copied)
+            .help("Copy path")
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 if let removed = change.removed, removed > 0 { Text("−\(removed)").foregroundStyle(Palette.errorText) }
@@ -959,12 +1009,16 @@ private struct DiffFileHeader: View {
 
 /// The changed files as a tree beside their diffs; a file picked scrolls
 /// its diff into view.
-private struct ChangedFilesTree: View {
+private struct ChangedFilesTree: View, Equatable {
     let changes: [WorkspaceChange]
     let picked: String?
     let hide: () -> Void
     let pick: (String) -> Void
     @State private var closed: Set<String> = []
+
+    nonisolated static func == (lhs: ChangedFilesTree, rhs: ChangedFilesTree) -> Bool {
+        lhs.changes == rhs.changes && lhs.picked == rhs.picked
+    }
 
     private struct Node: Identifiable {
         let id: String

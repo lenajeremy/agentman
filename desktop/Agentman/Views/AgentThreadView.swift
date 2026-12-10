@@ -58,8 +58,6 @@ struct AgentThreadView: View {
     @AppStorage(RightPanel.bottomTerminalKey) private var bottomTerminal = false
     @AppStorage("bottomTerminalHeight") private var bottomTerminalHeight = 260.0
     @State private var panelMaximised = false
-    /// How many files the agent has changed since the last commit.
-    @State private var changed = 0
     /// The agent's commands, for `/` in the box, where it takes them.
     @State private var slash: SlashCommands?
     /// The agent's folder's files, for `@`, where no editor is around.
@@ -113,13 +111,6 @@ struct AgentThreadView: View {
     nonisolated(unsafe) static var pictureMenu: String?
     #endif
 
-    /// What brings the task's branch and changes up to date.
-    private struct WorkRead: Equatable {
-        let state: SessionState
-        let activity: Int64?
-        let reread: Int
-    }
-
     /// "Ask for changes": the box, ready for what to change.
     private func askForChanges() {
         // Filling the window, the panel hides the conversation and its box.
@@ -138,12 +129,9 @@ struct AgentThreadView: View {
     var body: some View {
         if inPanel {
             thread
-                // What the agent changed, for the card over the box.
-                .task(id: WorkRead(state: session.state, activity: store.activity(session.id).at, reread: work.reread)) {
-                    if work.loaded { try? await Task.sleep(for: .seconds(1)) }
-                    guard !Task.isCancelled else { return }
-                    await work.read(store, session: session.id)
-                }
+                // Isolated watcher: reading activity.at here keeps 1 Hz ticks
+                // from redrawing the conversation body.
+                .background(TaskWorkWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, work: work))
         } else {
             GeometryReader { geometry in
                 let base = RightPanel.clamp(panelWidth, available: geometry.size.width, room: Self.threadRoom)
@@ -192,17 +180,11 @@ struct AgentThreadView: View {
                         }
                     }
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: panelOpen)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: panelRoute == nil)
             }
-            // What the task has done to its folder: again as it works (a turn
-            // changes files long before it ends), and after git does
-            // something. A burst of activity reads once, a second after.
-            .task(id: WorkRead(state: session.state, activity: store.activity(session.id).at, reread: work.reread)) {
-                if work.loaded { try? await Task.sleep(for: .seconds(1)) }
-                guard !Task.isCancelled else { return }
-                await work.read(store, session: session.id)
-            }
+            // Isolated watcher: reading activity.at and work.reread inside a
+            // child view keeps ~1 Hz busy ticks from invalidating the thread.
+            .background(TaskWorkWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, work: work))
+            .onChange(of: session.cwd) { _, _ in panelRoute = nil }
             .sheet(item: $committing) { then in
                 CommitSheet(state: work.state, changes: work.changes, hidden: work.hidden, then: then) { paths, message, push in
                     committing = nil
@@ -425,7 +407,12 @@ struct AgentThreadView: View {
                                 // A step still running at the end is the working
                                 // block's, under the rest: said once.
                                 let live = session.state == .busy ? Self.liveStep(items) : nil
-                                ForEach(items.filter { $0.id != live }) { item in
+                                let shownItems: [ThreadItem] = if let live {
+                                    items.last?.id == live ? Array(items.dropLast()) : items.filter { $0.id != live }
+                                } else {
+                                    items
+                                }
+                                ForEach(shownItems) { item in
                                     Group {
                                         switch item {
                                         case .message(let message):
@@ -558,19 +545,17 @@ struct AgentThreadView: View {
 
             VStack(spacing: 0) {
                 // In an editor's panel: the card the board draws there.
-                if inPanel, review == nil, session.state == .idle, session.question == nil, !work.changes.isEmpty {
-                    PanelReadyCard(work: work) {
+                // Wrapped in small slots so work.changes updates never
+                // re-evaluate the entire conversation ScrollView above.
+                if inPanel, review == nil, session.state == .idle, session.question == nil {
+                    PanelReadySlot(work: work) {
                         if let openChanges { openChanges() } else { RightPanel.show(.diff) }
                     }
-                    .padding(.bottom, 8)
-                    .transition(.opacity)
                 }
                 // A finished task's changes, while its panel is closed.
-                if !inPanel, !panelOpen, session.state == .idle, session.question == nil, !work.changes.isEmpty {
-                    ReadyToReviewBar(session: session, work: work, review: { panelTab = .diff; panelOpen = true },
-                                     commit: { committing = .commit })
-                        .padding(.bottom, 10)
-                        .transition(.opacity)
+                if !inPanel, !panelOpen, session.state == .idle, session.question == nil {
+                    ReadyToReviewSlot(session: session, work: work, review: { panelTab = .diff; panelOpen = true },
+                                      commit: { committing = .commit })
                 }
                 if let question = session.question {
                     // What the agent is blocked on takes the message box's
@@ -638,13 +623,6 @@ struct AgentThreadView: View {
             slash = SlashCommands(triggers: SlashCommands.triggers(for: session)) { [store] in await store.commands(for: id) }
             // Read now, for the skills the conversation's messages name.
             slash?.prefetch()
-        }
-        // The count is read when the thread opens and after each turn.
-        .task(id: session.state == .busy) {
-            guard session.state != .busy else { return }
-            if let result = try? await store.workspace(.listChanges, session: session.id) {
-                changed = result.changes?.count ?? 0
-            }
         }
         // Images dropped anywhere on the conversation wait in the box.
         .onDrop(of: [.fileURL, .image], isTargeted: Binding(get: { dropping }, set: { dropping = $0 && session.canReceive })) { providers in
@@ -786,6 +764,62 @@ struct AgentThreadView: View {
     private var isEmpty: Bool {
         (store.messages[session.id] ?? []).isEmpty && (session.queued ?? []).isEmpty &&
             (store.queued[session.id] ?? []).isEmpty && session.question == nil
+    }
+}
+
+/// Refreshes a task's branch and changes as the agent works, kept in its own
+/// tiny view so `activity.at` and `work.reread` never invalidate the thread.
+private struct TaskWorkWatcher: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+    let cwd: String
+    let state: SessionState
+    let work: TaskWork
+
+    private struct Key: Equatable {
+        let cwd: String
+        let state: SessionState
+        let activity: Int64?
+        let reread: Int
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .task(id: Key(cwd: cwd, state: state, activity: store.activity(sessionID).at, reread: work.reread)) {
+                if work.loaded, work.cwd == cwd { try? await Task.sleep(for: .seconds(1)) }
+                guard !Task.isCancelled else { return }
+                await work.read(store, session: sessionID, cwd: cwd)
+            }
+    }
+}
+
+private struct PanelReadySlot: View {
+    let work: TaskWork
+    let open: () -> Void
+
+    var body: some View {
+        if !work.changes.isEmpty {
+            PanelReadyCard(work: work, review: open)
+                .padding(.bottom, 8)
+                .transition(.opacity)
+        }
+    }
+}
+
+private struct ReadyToReviewSlot: View {
+    let session: Session
+    let work: TaskWork
+    let review: () -> Void
+    let commit: () -> Void
+
+    var body: some View {
+        if !work.changes.isEmpty {
+            ReadyToReviewBar(session: session, work: work, review: review, commit: commit)
+                .padding(.bottom, 10)
+                .transition(.opacity)
+        }
     }
 }
 
@@ -1027,7 +1061,7 @@ private struct ThreadTitle: View {
             }
             // The project's name (the user's, when they gave one), and the
             // copy's after it.
-            Text(ProjectGroups.project(of: session.cwd).name + (Worktrees.parts(of: session.cwd).map { " · " + $0.name } ?? ""))
+            Text(ProjectGroups.project(of: session.cwd).name + (Worktrees.worktreeName(of: session.cwd).map { " · " + $0 } ?? ""))
                 .font(Look.site ? Fonts.sans(12.5) : TextStyle.caption)
                 .foregroundStyle(Palette.faint)
                 .lineLimit(1)
@@ -2161,12 +2195,18 @@ enum ToolKind: Hashable {
         }
     }
 
+    private static let tmpClaudePattern = try? NSRegularExpression(
+        pattern: #"/(?:private/)?tmp/claude-\d+/[^/\s]+/[0-9a-f-]{36}/"#
+    )
+    private static let homeDirectory = NSHomeDirectory()
+
     /// A target made readable: home as ~, an agent's own temporary folder
     /// left out (scratchpad/…, tasks/…), and whitespace on one line.
     static func tidy(_ text: String) -> String {
-        var text = text.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        if let session = try? Regex(#"/(?:private/)?tmp/claude-\d+/[^/\s]+/[0-9a-f-]{36}/"#) {
-            text = text.replacing(session, with: "")
+        var text = text.replacingOccurrences(of: homeDirectory, with: "~")
+        if text.contains("tmp/claude-"), let regex = tmpClaudePattern {
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
         }
         return text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }

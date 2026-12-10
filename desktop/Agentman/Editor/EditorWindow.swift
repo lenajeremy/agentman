@@ -163,6 +163,8 @@ struct EditorWindow: View {
                         }
                         ZStack {
                             EditorPanes(store: store)
+                                .opacity(store.reviewPath == nil ? 1 : 0)
+                                .allowsHitTesting(store.reviewPath == nil)
                             if let document = store.active, document.kind != .text {
                                 NonTextView(document: document)
                                     .modifier(InFrontPane(store: store))
@@ -337,10 +339,8 @@ struct EditorWindow: View {
     /// show and hide: the files, the terminal, the agent.
     private var editorHeader: some View {
         let place = ProjectGroups.project(of: store.root.path)
-        let group = ProjectGroups.make(agents.sessions).first { $0.id == place.id }
-            ?? ProjectGroup(id: place.id, name: place.name, folder: store.root.path, sessions: [])
         return HStack(spacing: 8) {
-            ProjectTile(group: group, size: 18)
+            EditorHeaderTile(place: place, rootPath: store.root.path)
                 .padding(.leading, headerLeading - 14)
             Text(place.name)
                 .font(Fonts.sans(13, .semibold))
@@ -697,9 +697,8 @@ private struct FileColumn: View {
 /// What changed in the folder, as a list to go through: who changed it,
 /// each file with a box to tick once looked at, and how many are.
 private struct ChangedFiles: View {
-    @Environment(AgentsStore.self) private var agents
     let store: EditorStore
-    @State private var counts: [String: (added: Int, removed: Int)] = [:]
+    @State private var counts: [String: FileLineCounts] = [:]
 
     var body: some View {
         let paths = store.marks.keys.sorted()
@@ -710,25 +709,23 @@ private struct ChangedFiles: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            let who = EditorChanger.find(path: paths[0], root: store.root.path, sessions: agents.sessions,
-                                         briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
             let _ = store.changeRevision
-            let looked = paths.filter { store.isLooked($0) }.count
+            let lookedFlags = paths.map { store.isLookedCached($0) }
+            let lookedCount = lookedFlags.reduce(0) { $0 + ($1 ? 1 : 0) }
+            let selectedPath = store.reviewPath
             ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(who ?? "The agents") changed \(paths.count == 1 ? "1 file" : "\(paths.count) files"). Tick each one once you've looked.")
-                        .font(Fonts.sans(12))
-                        .foregroundStyle(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
-                    ForEach(paths, id: \.self) { path in
-                        // The tick worked out here, where the list reads the
-                        // files changing again, so each row redraws with it.
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ChangedFilesHeading(firstPath: paths[0], rootPath: store.root.path, count: paths.count)
+                    ForEach(Array(paths.indices), id: \.self) { index in
+                        let path = paths[index]
+                        // The tick worked out here from background-refreshed
+                        // stamps, avoiding per-row stat() calls on the main thread.
                         ChangedFileRow(store: store, path: path, mark: store.marks[path], counts: counts[path],
-                                       looked: store.isLooked(path))
+                                       looked: lookedFlags[index], selected: selectedPath == path)
+                            .equatable()
+                            .id(path)
                     }
-                    Text("\(looked) of \(paths.count) looked at")
+                    Text("\(lookedCount) of \(paths.count) looked at")
                         .font(Fonts.sans(12))
                         .foregroundStyle(Palette.faint)
                         .padding(.horizontal, 8)
@@ -742,30 +739,86 @@ private struct ChangedFiles: View {
         }
     }
 
+    nonisolated private static let maxUntrackedBytes = 4 * 1024 * 1024
+
     /// Lines added and taken out of each file since the last commit; a new
-    /// file's lines, all added.
-    static func counts(in store: EditorStore, paths: [String]) async -> [String: (added: Int, removed: Int)] {
-        var counts: [String: (added: Int, removed: Int)] = [:]
-        for line in (await Git.run(["diff", "--numstat", "HEAD"], in: store.root) ?? "").split(separator: "\n") {
-            let parts = line.split(separator: "\t", maxSplits: 2)
-            guard parts.count == 3 else { continue }
-            counts[String(parts[2])] = (Int(parts[0]) ?? 0, Int(parts[1]) ?? 0)
-        }
-        for path in paths where counts[path] == nil && (store.marks[path] == .untracked || store.marks[path] == .added) {
-            let data = (try? Data(contentsOf: store.root.appendingPathComponent(path))) ?? Data()
-            counts[path] = (String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).count - 1, 0)
-        }
-        return counts
+    /// file's lines, all added. Read off the main thread with a size/binary cap.
+    static func counts(in store: EditorStore, paths: [String]) async -> [String: FileLineCounts] {
+        let root = store.root
+        let marks = store.marks
+        let numstat = await Git.run(["diff", "--numstat", "HEAD"], in: root) ?? ""
+        return await Task.detached(priority: .utility) {
+            var counts: [String: FileLineCounts] = [:]
+            for line in numstat.split(separator: "\n") {
+                let parts = line.split(separator: "\t", maxSplits: 2)
+                guard parts.count == 3 else { continue }
+                counts[String(parts[2])] = FileLineCounts(added: Int(parts[0]) ?? 0, removed: Int(parts[1]) ?? 0)
+            }
+            for path in paths where counts[path] == nil && (marks[path] == .untracked || marks[path] == .added) {
+                let url = root.appendingPathComponent(path)
+                guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue,
+                      size <= maxUntrackedBytes,
+                      let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                      !data.prefix(8192).contains(0) else { continue }
+                var newlines = 0
+                for byte in data where byte == 0x0A { newlines += 1 }
+                counts[path] = FileLineCounts(added: newlines, removed: 0)
+            }
+            return counts
+        }.value
     }
 }
 
-private struct ChangedFileRow: View {
+private struct FileLineCounts: Equatable, Sendable {
+    let added: Int
+    let removed: Int
+}
+
+/// Isolated so `agents.sessions` / `briefs` ticks only update the 1-line
+/// heading instead of re-evaluating every file row below it.
+private struct ChangedFilesHeading: View {
+    @Environment(AgentsStore.self) private var agents
+    let firstPath: String
+    let rootPath: String
+    let count: Int
+
+    var body: some View {
+        let who = EditorChanger.find(path: firstPath, root: rootPath, sessions: agents.sessions,
+                                     briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
+        Text("\(who ?? "The agents") changed \(count == 1 ? "1 file" : "\(count) files"). Tick each one once you've looked.")
+            .font(Fonts.sans(12))
+            .foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+    }
+}
+
+private struct EditorHeaderTile: View {
+    @Environment(AgentsStore.self) private var agents
+    let place: (id: String, name: String)
+    let rootPath: String
+
+    var body: some View {
+        let group = ProjectGroups.make(agents.sessions).first { $0.id == place.id }
+            ?? ProjectGroup(id: place.id, name: place.name, folder: rootPath, sessions: [])
+        ProjectTile(group: group, size: 18)
+    }
+}
+
+private struct ChangedFileRow: View, Equatable {
     let store: EditorStore
     let path: String
     let mark: GitMark?
-    var counts: (added: Int, removed: Int)?
+    var counts: FileLineCounts?
     let looked: Bool
+    let selected: Bool
     @State private var hovering = false
+
+    nonisolated static func == (lhs: ChangedFileRow, rhs: ChangedFileRow) -> Bool {
+        lhs.path == rhs.path && lhs.mark == rhs.mark && lhs.counts == rhs.counts &&
+            lhs.looked == rhs.looked && lhs.selected == rhs.selected
+    }
 
     var body: some View {
         let name = (path as NSString).lastPathComponent
@@ -799,7 +852,7 @@ private struct ChangedFileRow: View {
             .padding(.vertical, 5)
             .background {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(store.reviewPath == path ? EditorInk.row : hovering ? EditorInk.row.opacity(0.5) : .clear)
+                    .fill(selected ? EditorInk.row : hovering ? EditorInk.row.opacity(0.5) : .clear)
             }
             .contentShape(Rectangle())
         }
@@ -886,7 +939,7 @@ private struct TabStrip: View {
         HStack(spacing: 0) {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
-                if let agent, !store.workspaceTabs.isEmpty {
+                if !store.workspaceTabs.isEmpty, let agent {
                     HStack(spacing: 4) {
                         ForEach(store.workspaceTabs) { item in
                             PanelTab(tab: item, selected: item == store.workspaceTab,
@@ -1801,11 +1854,14 @@ struct WindowReader: NSViewRepresentable {
 
     func updateNSView(_ view: Probe, context: Context) {
         view.found = found
-        DispatchQueue.main.async { [weak view] in view?.report() }
+        if view.window !== view.reportedWindow, view.window != nil {
+            DispatchQueue.main.async { [weak view] in view?.report() }
+        }
     }
 
     final class Probe: NSView {
         var found: ((NSWindow) -> Void)?
+        weak var reportedWindow: NSWindow?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -1823,7 +1879,10 @@ struct WindowReader: NSViewRepresentable {
         @objc private func changed(_ notification: Notification) { report() }
 
         func report() {
-            if let window { found?(window) }
+            if let window {
+                reportedWindow = window
+                found?(window)
+            }
         }
 
         deinit { NotificationCenter.default.removeObserver(self) }
@@ -2001,10 +2060,29 @@ enum WindowChrome {
 enum EditorChanger {
     struct Change { let session: Session; let when: String }
 
+    private final class PathCache: @unchecked Sendable {
+        private var resolved: [String: String] = [:]
+        private let lock = NSLock()
+        func get(_ path: String) -> String {
+            lock.lock()
+            if let hit = resolved[path] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            let value = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            lock.lock()
+            if resolved.count > 512 { resolved.removeAll(keepingCapacity: true) }
+            resolved[path] = value
+            lock.unlock()
+            return value
+        }
+    }
+    private static let cache = PathCache()
+
     static func find(path: String, root: String, sessions: [Session], briefs: [String: Brief], now: Date) -> Change? {
-        func place(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
-        let root = place(root)
-        let here = sessions.filter { place($0.cwd) == root }
+        let root = cache.get(root)
+        let here = sessions.filter { cache.get($0.cwd) == root }
             .sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
         func names(_ file: String) -> Bool {
             file == path || file.hasSuffix("/" + path) || path.hasSuffix("/" + file)

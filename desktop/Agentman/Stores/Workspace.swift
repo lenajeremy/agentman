@@ -1,5 +1,12 @@
 import Foundation
 
+/// Which changes a diff or review shows: uncommitted working-tree edits vs HEAD,
+/// or all changes on the current branch vs its base branch (including uncommitted).
+enum DiffScope: String, CaseIterable, Hashable, Sendable {
+    case uncommitted
+    case branch
+}
+
 /// Reading an agent's folder: what changed, its files, their diffs, and its
 /// git history. Each call is one request to the daemon, which keeps every
 /// read inside the agent's own folder.
@@ -11,12 +18,14 @@ extension AgentsStore {
 
     func workspace(_ type: RequestType, session: String, path: String = "",
                    offset: Int? = nil, commit: String? = nil, ref: String? = nil,
+                   scope: DiffScope? = nil,
                    ignoreWhitespace: Bool = false, withFile: Bool = false) async throws -> WorkspaceResult {
         var request = DaemonRequest(type, sessionId: session)
         request.path = path
         request.offset = offset
         request.commit = commit
         request.ref = ref
+        if let scope, scope != .uncommitted { request.scope = scope.rawValue }
         request.ignoreWhitespace = ignoreWhitespace ? true : nil
         request.withFile = withFile ? true : nil
         let reply = try await client.request(request)

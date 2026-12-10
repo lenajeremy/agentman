@@ -296,16 +296,25 @@ final class FolderIndex {
     }
 
     func load() async {
+        let root = self.root
         if let listed = await Git.run(["ls-files", "-co", "--exclude-standard", "-z"], in: root) {
-            files = listed.split(separator: "\0").map(String.init)
-            changed = (await Git.run(["ls-files", "-mo", "--exclude-standard", "-z"], in: root))?
-                .split(separator: "\0").map(String.init) ?? []
-            var seen = Set<String>()
-            recent = ((await Git.run(["log", "-n", "20", "--no-merges", "--name-only", "--format=", "--relative"], in: root)) ?? "")
-                .split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+            let changedRaw = await Git.run(["ls-files", "-mo", "--exclude-standard", "-z"], in: root)
+            let recentRaw = await Git.run(["log", "-n", "20", "--no-merges", "--name-only", "--format=", "--relative"], in: root)
+            let parsed = await Task.detached(priority: .utility) { () -> ([String], [String], [String]) in
+                let files = listed.split(separator: "\0").map(String.init)
+                let changed = changedRaw?.split(separator: "\0").map(String.init) ?? []
+                var seen = Set<String>()
+                let recent = (recentRaw ?? "").split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+                return (files, changed, recent)
+            }.value
+            guard !Task.isCancelled else { return }
+            files = parsed.0
+            changed = parsed.1
+            recent = parsed.2
         } else {
-            let root = self.root
-            files = await Task.detached(priority: .utility) { EditorStore.walk(root) }.value
+            let walked = await Task.detached(priority: .utility) { EditorStore.walk(root) }.value
+            guard !Task.isCancelled else { return }
+            files = walked
         }
     }
 }

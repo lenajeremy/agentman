@@ -54,13 +54,6 @@ struct ContentView: View {
                 Text(AgentThreadView.endNote(session))
             }
         }
-        // What the open agent does while it is on screen is seen as it
-        // happens: no tick for it in the sidebar afterwards.
-        .onChange(of: openActivity) { _, _ in
-            if case .agent(let id) = store.selection, let session = store.session(id) {
-                SeenAgents.shared.mark(session)
-            }
-        }
         // A Settings page a notification asked for.
         .onChange(of: store.settingsRequested) { _, page in
             guard let page else { return }
@@ -72,6 +65,7 @@ struct ContentView: View {
             GeometryReader { proxy in
                 AgentmanToasts(messageBox: box.map { proxy[$0] })
             }
+            .animation(.spring(duration: 0.3), value: store.manager.noteSuggestions.first?.id)
         }
         .environment(\.windowHeaderLeading, headerLeading)
         .background(Palette.sidebar)
@@ -80,7 +74,6 @@ struct ContentView: View {
             headerLeading = WindowChrome.leading(window)
         })
         .ignoresSafeArea(.container, edges: .top)
-        .animation(.spring(duration: 0.3), value: store.manager.noteSuggestions.first?.id)
         .overlay {
             if store.showPalette, store.paletteEditor == nil {
                 CommandPalette()
@@ -151,12 +144,6 @@ struct ContentView: View {
         }
     }
 
-    /// The open agent's last activity, to see what it does as it does it.
-    private var openActivity: Int64? {
-        guard case .agent(let id) = store.selection else { return nil }
-        return store.session(id)?.lastActivityAt
-    }
-
     /// Files from Finder and the editor's links open an editor;
     /// agentman://settings opens Settings, at a tab with
     /// agentman://settings/keys; the rest are the store's to open.
@@ -215,9 +202,11 @@ private struct MainPanel: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         content
             .clipShape(shape)
-            .background(shape.hardShadowFill(Palette.paper, shadow: Palette.edge, depth: 3))
+            .background(
+                shape.hardShadowFill(Palette.paper, shadow: Palette.edge, depth: 3)
+                    .classicShadow(color: .black.opacity(0.07), radius: 3, y: 1)
+            )
             .overlay(shape.strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
-            .classicShadow(color: .black.opacity(0.07), radius: 3, y: 1)
             .padding(.top, 8)
             .padding(.trailing, 8)
             .padding(.bottom, Look.site ? 11 : 8)

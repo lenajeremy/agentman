@@ -2,26 +2,94 @@ import SwiftUI
 
 /// One change in a file's diff (a hunk): where it starts on each side, and
 /// its lines.
-struct ReviewChange: Identifiable, Equatable {
+struct ReviewChange: Identifiable, Equatable, Sendable {
+    struct Pair: Equatable, Sendable {
+        let left: DiffRow?
+        let right: DiffRow?
+    }
+
     let id: Int
     let oldStart: Int
     let oldCount: Int
     let newStart: Int
     let newCount: Int
     let rows: [DiffRow]
+    let added: Int
+    let removed: Int
+    let span: String
+    let pairs: [Pair]
+
+    nonisolated init(id: Int, oldStart: Int, oldCount: Int, newStart: Int, newCount: Int, rows: [DiffRow]) {
+        self.id = id
+        self.oldStart = oldStart
+        self.oldCount = oldCount
+        self.newStart = newStart
+        self.newCount = newCount
+        self.rows = rows
+
+        var addedCount = 0
+        var removedCount = 0
+        var minAdd = Int.max, maxAdd = Int.min
+        var minRem = Int.max, maxRem = Int.min
+        for row in rows {
+            switch row.kind {
+            case .add:
+                addedCount += 1
+                if let n = row.newNumber {
+                    if n < minAdd { minAdd = n }
+                    if n > maxAdd { maxAdd = n }
+                }
+            case .remove:
+                removedCount += 1
+                if let n = row.oldNumber {
+                    if n < minRem { minRem = n }
+                    if n > maxRem { maxRem = n }
+                }
+            default:
+                break
+            }
+        }
+        added = addedCount
+        removed = removedCount
+        if minAdd <= maxAdd {
+            span = minAdd == maxAdd ? "\(minAdd)" : "\(minAdd)–\(maxAdd)"
+        } else if minRem <= maxRem {
+            span = minRem == maxRem ? "\(minRem)" : "\(minRem)–\(maxRem)"
+        } else {
+            span = "\(newStart)"
+        }
+        pairs = Self.makePairs(rows)
+    }
 
     /// The lines it replaced, and the lines it made (with those around them).
     var oldLines: [String] { rows.filter { $0.kind == .context || $0.kind == .remove }.map(\.text) }
     var newLines: [String] { rows.filter { $0.kind == .context || $0.kind == .add }.map(\.text) }
-    var added: Int { rows.filter { $0.kind == .add }.count }
-    var removed: Int { rows.filter { $0.kind == .remove }.count }
 
-    /// The lines it changed, as the file has them now: "1–4", "16".
-    var span: String {
-        let new = rows.filter { $0.kind == .add }.compactMap(\.newNumber)
-        let lines = new.isEmpty ? rows.filter { $0.kind == .remove }.compactMap(\.oldNumber) : new
-        guard let first = lines.min(), let last = lines.max() else { return "\(newStart)" }
-        return first == last ? "\(first)" : "\(first)–\(last)"
+    /// Unchanged lines on both sides; removed lines beside the added lines
+    /// that took their place, a side left empty where one has more.
+    nonisolated static func makePairs(_ rows: [DiffRow]) -> [Pair] {
+        var pairs: [Pair] = []
+        pairs.reserveCapacity(rows.count)
+        var removed: [DiffRow] = [], added: [DiffRow] = []
+        func flush() {
+            let count = max(removed.count, added.count)
+            for index in 0..<count {
+                pairs.append(Pair(left: removed[safe: index], right: added[safe: index]))
+            }
+            removed.removeAll(keepingCapacity: true)
+            added.removeAll(keepingCapacity: true)
+        }
+        for row in rows {
+            switch row.kind {
+            case .remove: removed.append(row)
+            case .add: added.append(row)
+            default:
+                flush()
+                pairs.append(Pair(left: row, right: row))
+            }
+        }
+        flush()
+        return pairs
     }
 
     /// The changes in a unified diff, in order.
@@ -69,11 +137,17 @@ struct ReviewDiff: View {
     @AppStorage("reviewSideBySide") private var sideBySide = false
     @State private var diff: String?
     @State private var changes: [ReviewChange] = []
+    @State private var totalAdded = 0
+    @State private var totalRemoved = 0
     @State private var titles: [String] = []
     @State private var fileLines: [String] = []
     @State private var opened: Set<String> = []
+    @State private var items: [ReviewItem] = []
+    @State private var canUndo = false
     @State private var problem: String?
     @State private var reread = 0
+
+    nonisolated private static let maxFileBytes = 4 * 1024 * 1024
 
     var body: some View {
         VStack(spacing: 0) {
@@ -89,55 +163,91 @@ struct ReviewDiff: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        let gaps = ReviewChange.gaps(changes, lines: fileLines.count)
-                        ForEach(changes) { change in
-                            fold(id: "b\(change.id)", count: gaps.before[safe: change.id] ?? 0,
-                                 firstLine: change.newStart - (gaps.before[safe: change.id] ?? 0))
-                            changeHeader(change)
-                            if sideBySide { SideBySide(rows: change.rows) } else { Inline(rows: change.rows) }
-                        }
-                        if let last = changes.last {
-                            fold(id: "after", count: gaps.after, firstLine: last.newStart + last.newCount)
+                        ForEach(items) { item in
+                            switch item.kind {
+                            case .fold(let id, let count):
+                                ReviewFoldButton(count: count) {
+                                    opened.insert(id)
+                                    rebuildItems()
+                                }
+                                .equatable()
+                            case .header(let changeID):
+                                if let change = changes[safe: changeID] {
+                                    ReviewChangeHeader(
+                                        span: change.span,
+                                        title: titles[safe: changeID] ?? "",
+                                        canUndo: canUndo
+                                    ) {
+                                        if let problem = store.undo(change, in: path) { self.problem = problem } else { reread += 1 }
+                                    }
+                                    .equatable()
+                                }
+                            case .inline(let row):
+                                ReviewInlineRow(row: row).equatable()
+                            case .split(let pair):
+                                ReviewSplitRow(pair: pair).equatable()
+                            }
                         }
                     }
                     .padding(.bottom, 12)
                 }
             }
             Rectangle().fill(EditorInk.line).frame(height: 1)
-            footer
+            ReviewFooter(store: store, path: path, ready: diff != nil)
         }
         .background(EditorInk.code)
-        .task(id: "\(path)·\(reread)·\(store.marks[path].map { "\($0)" } ?? "")") { await load() }
-        // An agent changing the file again: read it again, so what's
-        // committed is what was shown.
-        .task(id: path) {
-            var seen = store.stamp(path)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                let now = store.stamp(path)
-                if now != seen { seen = now; reread += 1 }
-            }
-        }
+        .task(id: "\(path)·\(reread)") { await load() }
+        .onChange(of: sideBySide) { _, _ in rebuildItems() }
+        .background(ReviewStampWatcher(store: store, path: path) { reread += 1 })
         .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) { problem = nil }
         }
     }
 
+    private func rebuildItems() {
+        items = ReviewItem.build(changes: changes, fileLines: fileLines, opened: opened, sideBySide: sideBySide)
+    }
+
     private func load() async {
+        let root = store.root
+        let path = self.path
+        let mark = store.marks[path]
+        let isSideBySide = sideBySide
+        let openedSnapshot = opened
         let text = await store.diff(of: path)
-        let found = ReviewChange.make(text)
-        let data = (try? Data(contentsOf: store.root.appendingPathComponent(path))) ?? Data()
-        var lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
-        if lines.last == "" { lines.removeLast() }
+        guard !Task.isCancelled else { return }
+        let prepared = await Task.detached(priority: .userInitiated) {
+            let found = ReviewChange.make(text)
+            let url = root.appendingPathComponent(path)
+            var lines: [String] = []
+            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue,
+               size <= Self.maxFileBytes,
+               let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+               !data.prefix(8192).contains(0) {
+                lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+                if lines.last == "" { lines.removeLast() }
+            }
+            let added = found.reduce(0) { $0 + $1.added }
+            let removed = found.reduce(0) { $0 + $1.removed }
+            let built = ReviewItem.build(changes: found, fileLines: lines, opened: openedSnapshot, sideBySide: isSideBySide)
+            return (found, lines, added, removed, built)
+        }.value
+        guard !Task.isCancelled else { return }
         diff = text
-        changes = found
-        fileLines = lines
-        store.reviewChangeCount = found.count
+        changes = prepared.0
+        fileLines = prepared.1
+        totalAdded = prepared.2
+        totalRemoved = prepared.3
+        canUndo = mark != .untracked && mark != .added
+        items = (isSideBySide == sideBySide && openedSnapshot == opened)
+            ? prepared.4
+            : ReviewItem.build(changes: prepared.0, fileLines: prepared.1, opened: opened, sideBySide: sideBySide)
+        if store.reviewChangeCount != prepared.0.count { store.reviewChangeCount = prepared.0.count }
         store.loadLooked()
-        titles = Array(repeating: "", count: found.count)
-        guard !found.isEmpty, !PrivatePaths.isPrivate(path),
+        titles = Array(repeating: "", count: prepared.0.count)
+        guard !prepared.0.isEmpty, !PrivatePaths.isPrivate(path),
               let written = await agents.changeTitles(path: path, diff: text) else { return }
-        if diff == text { titles = written }
+        if diff == text, titles != written { titles = written }
     }
 
     // MARK: - The bars
@@ -151,8 +261,8 @@ struct ReviewDiff: View {
                 }
                 Text(part).font(Fonts.sans(12)).foregroundStyle(index == parts.count - 1 ? Palette.text : Palette.muted).lineLimit(1)
             }
-            Text("+\(changes.reduce(0) { $0 + $1.added })").font(Fonts.mono(11.5)).foregroundStyle(Palette.ok).padding(.leading, 8)
-            Text("−\(changes.reduce(0) { $0 + $1.removed })").font(Fonts.mono(11.5)).foregroundStyle(Palette.errorText)
+            Text("+\(totalAdded)").font(Fonts.mono(11.5)).foregroundStyle(Palette.ok).padding(.leading, 8)
+            Text("−\(totalRemoved)").font(Fonts.mono(11.5)).foregroundStyle(Palette.errorText)
             Spacer(minLength: 12)
             HStack(spacing: 0) {
                 modeButton("Inline", on: !sideBySide) { sideBySide = false }
@@ -185,12 +295,54 @@ struct ReviewDiff: View {
         .buttonStyle(.plain)
     }
 
-    private var footer: some View {
+}
+
+/// Observes `store.changeRevision` and `store.marks[path]` in isolation so an
+/// agent touching an unrelated file never invalidates ReviewDiff's LazyVStack.
+private struct ReviewStampWatcher: View {
+    let store: EditorStore
+    let path: String
+    let changed: () -> Void
+    @State private var seenStamp: String?
+    @State private var seenMark: GitMark?
+    @State private var initialised = false
+
+    var body: some View {
+        let rev = store.changeRevision
+        let mark = store.marks[path]
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .onChange(of: "\(rev)·\(mark.map { "\($0)" } ?? "")", initial: true) { _, _ in
+                let stamp = store.cachedStamp(path)
+                if !initialised {
+                    initialised = true
+                    seenStamp = stamp
+                    seenMark = mark
+                    return
+                }
+                if stamp != seenStamp || mark != seenMark {
+                    seenStamp = stamp
+                    seenMark = mark
+                    changed()
+                }
+            }
+    }
+}
+
+/// Isolated footer so unrelated file changes (`changeRevision` / `marks`) only
+/// redraw the 38pt footer instead of every visible diff row.
+private struct ReviewFooter: View {
+    let store: EditorStore
+    let path: String
+    let ready: Bool
+
+    var body: some View {
         let paths = store.marks.keys.sorted()
         let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
         let _ = store.changeRevision
-        let looked = store.isLooked(path)
-        return HStack(spacing: 10) {
+        let looked = store.isLookedCached(path)
+        HStack(spacing: 10) {
             Button {
                 store.setLooked(path, !looked)
             } label: {
@@ -201,7 +353,7 @@ struct ReviewDiff: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(diff == nil)
+            .disabled(!ready)
             Spacer(minLength: 8)
             if let next {
                 Button { store.review(next) } label: {
@@ -224,26 +376,86 @@ struct ReviewDiff: View {
         .frame(height: 38)
         .background(EditorInk.code)
     }
+}
 
-    // MARK: - A change
+/// One virtualised row in `ReviewDiff`'s `LazyVStack` (line/pair granularity).
+private struct ReviewItem: Identifiable, Sendable {
+    enum Kind: Sendable {
+        case fold(id: String, count: Int)
+        case header(changeID: Int)
+        case inline(DiffRow)
+        case split(ReviewChange.Pair)
+    }
 
-    private func changeHeader(_ change: ReviewChange) -> some View {
-        let title = titles[safe: change.id] ?? ""
-        return HStack(spacing: 10) {
-            Text(change.span).font(Fonts.mono(11.5)).foregroundStyle(Palette.faint)
-            Text(title.isEmpty ? (change.span.contains("–") ? "Lines \(change.span)" : "Line \(change.span)") : title)
+    let id: String
+    let kind: Kind
+
+    nonisolated static func build(changes: [ReviewChange], fileLines: [String], opened: Set<String>, sideBySide: Bool) -> [ReviewItem] {
+        let gaps = ReviewChange.gaps(changes, lines: fileLines.count)
+        var out: [ReviewItem] = []
+        out.reserveCapacity(changes.reduce(0) { $0 + (sideBySide ? $1.pairs.count : $1.rows.count) + 2 })
+
+        func appendFold(id: String, count: Int, firstLine: Int) {
+            guard count > 0 else { return }
+            if opened.contains(id) {
+                let start = max(firstLine - 1, 0)
+                let end = min(start + count, fileLines.count)
+                guard start < end else { return }
+                for idx in start..<end {
+                    let offset = idx - start
+                    let row = DiffRow(id: -1 - offset, kind: .context, text: fileLines[idx], oldNumber: nil, newNumber: firstLine + offset)
+                    out.append(ReviewItem(id: "f:\(id):\(offset)", kind: .inline(row)))
+                }
+            } else {
+                out.append(ReviewItem(id: "fb:\(id)", kind: .fold(id: id, count: count)))
+            }
+        }
+
+        for change in changes {
+            let before = gaps.before[safe: change.id] ?? 0
+            appendFold(id: "b\(change.id)", count: before, firstLine: change.newStart - before)
+            out.append(ReviewItem(id: "h:\(change.id)", kind: .header(changeID: change.id)))
+            if sideBySide {
+                for (offset, pair) in change.pairs.enumerated() {
+                    out.append(ReviewItem(id: "s:\(change.id):\(offset)", kind: .split(pair)))
+                }
+            } else {
+                for (offset, row) in change.rows.enumerated() {
+                    out.append(ReviewItem(id: "i:\(change.id):\(offset)", kind: .inline(row)))
+                }
+            }
+        }
+        if let last = changes.last {
+            appendFold(id: "after", count: gaps.after, firstLine: last.newStart + last.newCount)
+        }
+        return out
+    }
+}
+
+private struct ReviewChangeHeader: View, Equatable {
+    let span: String
+    let title: String
+    let canUndo: Bool
+    let undo: () -> Void
+
+    nonisolated static func == (lhs: ReviewChangeHeader, rhs: ReviewChangeHeader) -> Bool {
+        lhs.span == rhs.span && lhs.title == rhs.title && lhs.canUndo == rhs.canUndo
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(span).font(Fonts.mono(11.5)).foregroundStyle(Palette.faint)
+            Text(title.isEmpty ? (span.contains("–") ? "Lines \(span)" : "Line \(span)") : title)
                 .font(Fonts.sans(12.5, title.isEmpty ? .regular : .medium))
                 .foregroundStyle(title.isEmpty ? Palette.muted : Palette.text)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            if store.marks[path] != .untracked, store.marks[path] != .added {
-                Button("Undo") {
-                    if let problem = store.undo(change, in: path) { self.problem = problem } else { reread += 1 }
-                }
-                .buttonStyle(.plain)
-                .font(Fonts.sans(12))
-                .foregroundStyle(Palette.muted)
-                .help("Put these lines back as they were")
+            if canUndo {
+                Button("Undo", action: undo)
+                    .buttonStyle(.plain)
+                    .font(Fonts.sans(12))
+                    .foregroundStyle(Palette.muted)
+                    .help("Put these lines back as they were")
             }
         }
         .padding(.horizontal, 14)
@@ -252,31 +464,30 @@ struct ReviewDiff: View {
         .overlay(alignment: .top) { Rectangle().fill(EditorInk.line).frame(height: 1) }
         .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
     }
+}
 
-    /// Unchanged lines, folded: a click shows them.
-    @ViewBuilder private func fold(id: String, count: Int, firstLine: Int) -> some View {
-        if count > 0 {
-            if opened.contains(id) {
-                let lines = Array(fileLines.dropFirst(max(firstLine - 1, 0)).prefix(count))
-                Inline(rows: lines.enumerated().map { offset, text in
-                    DiffRow(id: -1 - offset, kind: .context, text: text, oldNumber: nil, newNumber: firstLine + offset)
-                })
-            } else {
-                Button { opened.insert(id) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .medium))
-                        Text(count == 1 ? "1 unchanged line" : "\(count) unchanged lines")
-                    }
-                    .font(Fonts.sans(11.5))
-                    .foregroundStyle(Palette.faint)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 24)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Show them")
+private struct ReviewFoldButton: View, Equatable {
+    let count: Int
+    let open: () -> Void
+
+    nonisolated static func == (lhs: ReviewFoldButton, rhs: ReviewFoldButton) -> Bool {
+        lhs.count == rhs.count
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .medium))
+                Text(count == 1 ? "1 unchanged line" : "\(count) unchanged lines")
             }
+            .font(Fonts.sans(11.5))
+            .foregroundStyle(Palette.faint)
+            .frame(maxWidth: .infinity)
+            .frame(height: 24)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help("Show them")
     }
 }
 
@@ -293,87 +504,76 @@ struct LookedBox: View {
     }
 }
 
-/// A change's lines one under another: each with its number, + or −.
-private struct Inline: View {
-    let rows: [DiffRow]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(rows) { row in
-                HStack(spacing: 0) {
-                    Text((row.newNumber ?? row.oldNumber).map(String.init) ?? "")
-                        .frame(width: 44, alignment: .trailing)
-                        .foregroundStyle(ReviewInk.number(row.kind))
-                    Text(ReviewInk.marker(row.kind)).frame(width: 22).foregroundStyle(ReviewInk.number(row.kind))
-                    Text(row.text.isEmpty ? " " : row.text)
-                        .foregroundStyle(Palette.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 2)
-                    Spacer(minLength: 0)
-                }
-                .font(Fonts.mono(12.5))
-                .frame(minHeight: 21)
-                .background(ReviewInk.ground(row.kind))
-            }
-        }
+private enum ReviewLineText {
+    private static let maxChars = 4000
+    nonisolated static func display(_ text: String) -> String {
+        if text.isEmpty { return " " }
+        if text.count > maxChars { return String(text.prefix(maxChars)) + "…" }
+        return text
     }
 }
 
-/// A change's lines as they were on the left, as they are on the right.
-private struct SideBySide: View {
-    let rows: [DiffRow]
+/// One inline diff line, virtualised directly inside `ReviewDiff`'s `LazyVStack`.
+private struct ReviewInlineRow: View, Equatable {
+    let row: DiffRow
 
     var body: some View {
-        let pairs = Self.pairs(rows)
-        VStack(spacing: 0) {
-            ForEach(Array(pairs.enumerated()), id: \.offset) { _, pair in
-                HStack(spacing: 0) {
-                    half(pair.0, number: pair.0?.oldNumber)
-                    Rectangle().fill(EditorInk.line).frame(width: 1)
-                    half(pair.1, number: pair.1?.newNumber)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minHeight: 21)
+        HStack(alignment: .top, spacing: 0) {
+            Text((row.newNumber ?? row.oldNumber).map(String.init) ?? "")
+                .frame(width: 44, alignment: .trailing)
+                .foregroundStyle(ReviewInk.number(row.kind))
+                .padding(.vertical, 2)
+            Text(ReviewInk.marker(row.kind))
+                .frame(width: 22)
+                .foregroundStyle(ReviewInk.number(row.kind))
+                .padding(.vertical, 2)
+            Text(ReviewLineText.display(row.text))
+                .foregroundStyle(Palette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+        }
+        .font(Fonts.mono(12.5))
+        .frame(minHeight: 21)
+        .background(ReviewInk.ground(row.kind))
+    }
+}
+
+/// One side-by-side diff pair, virtualised directly inside `ReviewDiff`'s `LazyVStack`.
+private struct ReviewSplitRow: View, Equatable {
+    let pair: ReviewChange.Pair
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            half(pair.left, number: pair.left?.oldNumber)
+            half(pair.right, number: pair.right?.newNumber)
+                .overlay(alignment: .leading) { Rectangle().fill(EditorInk.line).frame(width: 1) }
+        }
+        .frame(minHeight: 21)
+        .background {
+            HStack(spacing: 0) {
+                pair.left.map { ReviewInk.ground($0.kind) } ?? EditorInk.side.opacity(0.5)
+                pair.right.map { ReviewInk.ground($0.kind) } ?? EditorInk.side.opacity(0.5)
             }
         }
     }
 
     private func half(_ row: DiffRow?, number: Int?) -> some View {
-        HStack(spacing: 0) {
-            Text(number.map(String.init) ?? "").frame(width: 40, alignment: .trailing)
+        HStack(alignment: .top, spacing: 0) {
+            Text(number.map(String.init) ?? "")
+                .frame(width: 40, alignment: .trailing)
                 .foregroundStyle(row.map { ReviewInk.number($0.kind) } ?? Palette.faint)
-            Text(row.map { ReviewInk.marker($0.kind) } ?? "").frame(width: 18).foregroundStyle(row.map { ReviewInk.number($0.kind) } ?? Palette.faint)
-            Text(row?.text ?? " ").foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2)
-            Spacer(minLength: 0)
+                .padding(.vertical, 2)
+            Text(row.map { ReviewInk.marker($0.kind) } ?? "")
+                .frame(width: 18)
+                .foregroundStyle(row.map { ReviewInk.number($0.kind) } ?? Palette.faint)
+                .padding(.vertical, 2)
+            Text(row.map { ReviewLineText.display($0.text) } ?? " ")
+                .foregroundStyle(Palette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
         }
         .font(Fonts.mono(12.5))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(row.map { ReviewInk.ground($0.kind) } ?? EditorInk.side.opacity(0.5))
-    }
-
-    /// Unchanged lines on both sides; removed lines beside the added lines
-    /// that took their place, a side left empty where one has more.
-    nonisolated static func pairs(_ rows: [DiffRow]) -> [(DiffRow?, DiffRow?)] {
-        var pairs: [(DiffRow?, DiffRow?)] = []
-        var removed: [DiffRow] = [], added: [DiffRow] = []
-        func flush() {
-            for index in 0..<max(removed.count, added.count) {
-                pairs.append((removed[safe: index], added[safe: index]))
-            }
-            removed = []
-            added = []
-        }
-        for row in rows {
-            switch row.kind {
-            case .remove: removed.append(row)
-            case .add: added.append(row)
-            default:
-                flush()
-                pairs.append((row, row))
-            }
-        }
-        flush()
-        return pairs
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -473,7 +673,7 @@ struct ReviewSummary: View {
                 .frame(maxWidth: .infinity)
         }
         .padding(16)
-        .task(id: "\(editor.marks.count)·\(work.reread)") { await work.read(agents, session: session.id) }
+        .task(id: "\(session.cwd)·\(editor.marks.count)·\(work.reread)") { await work.read(agents, session: session.id, cwd: session.cwd) }
         // Committed: nothing left to review.
         .onChange(of: work.changes.isEmpty) { _, empty in
             if empty, work.loaded, work.outcome?.failed == false { editor.reviewPath = nil }

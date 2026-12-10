@@ -2,8 +2,8 @@ import Foundation
 
 /// A unified diff as rows to show, numbered by the lines they were and
 /// became. The phone reads diffs the same way (mobile/lib/diff.ts).
-struct DiffRow: Identifiable, Hashable {
-    enum Kind: Hashable { case meta, hunk, add, remove, context }
+struct DiffRow: Identifiable, Hashable, Sendable {
+    enum Kind: Hashable, Sendable { case meta, hunk, add, remove, context }
     let id: Int
     let kind: Kind
     let text: String
@@ -18,9 +18,10 @@ struct DiffRow: Identifiable, Hashable {
     static func folded(_ rows: [DiffRow]) -> [DiffRow] {
         let hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
         var out: [DiffRow] = []
+        out.reserveCapacity(rows.count)
         var shown = 0
         for row in rows {
-            guard row.kind == .hunk, let m = row.text.firstMatch(of: hunk) else {
+            guard row.kind == .hunk, row.text.hasPrefix("@@"), let m = row.text.firstMatch(of: hunk) else {
                 out.append(row)
                 continue
             }
@@ -36,22 +37,25 @@ struct DiffRow: Identifiable, Hashable {
     }
 
     static func parse(_ diff: String) -> [DiffRow] {
+        let rawLines = diff.split(separator: "\n", omittingEmptySubsequences: false)
         var rows: [DiffRow] = []
+        rows.reserveCapacity(rawLines.count)
         var old = 0, new = 0
         // The lines the hunk being read still has, by its header. Past them,
         // a preamble line starts the next file rather than being a change.
         var oldLeft = 0, newLeft = 0
         var inHunk = false
         var named: String?
-        var names: Set<Int> = []
+        var firstMetaIndex: Int?
+        var metaCount = 0
         let hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
         // What git writes ahead of a file's hunks.
         let preamble = /^(diff |index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity |rename |copy |Binary files)/
-        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(line)
-            if let m = line.firstMatch(of: hunk) {
+        for line in rawLines {
+            if line.hasPrefix("@@"), let m = line.firstMatch(of: hunk) {
                 if let name = named {
-                    names.insert(rows.count)
+                    if firstMetaIndex == nil { firstMetaIndex = rows.count }
+                    metaCount += 1
                     rows.append(DiffRow(id: rows.count, kind: .meta, text: name))
                     named = nil
                 }
@@ -60,27 +64,38 @@ struct DiffRow: Identifiable, Hashable {
                 oldLeft = m.2.flatMap { Int($0) } ?? 1
                 new = Int(m.3) ?? 0
                 newLeft = m.4.flatMap { Int($0) } ?? 1
-                rows.append(DiffRow(id: rows.count, kind: .hunk, text: line))
+                rows.append(DiffRow(id: rows.count, kind: .hunk, text: String(line)))
                 continue
             }
             if inHunk, oldLeft <= 0, newLeft <= 0, line.firstMatch(of: preamble) != nil { inHunk = false }
             guard inHunk else {
-                named = preambleName(line) ?? named
+                if line.hasPrefix("---") || line.hasPrefix("+++") {
+                    named = preambleName(line) ?? named
+                }
                 continue
             }
-            if line.hasPrefix("\\") {
-                rows.append(DiffRow(id: rows.count, kind: .meta, text: line))
-            } else if line.hasPrefix("+") {
-                rows.append(DiffRow(id: rows.count, kind: .add, text: String(line.dropFirst()), newNumber: new))
-                new += 1
-                newLeft -= 1
-            } else if line.hasPrefix("-") {
-                rows.append(DiffRow(id: rows.count, kind: .remove, text: String(line.dropFirst()), oldNumber: old))
-                old += 1
-                oldLeft -= 1
+            if let first = line.first {
+                switch first {
+                case "\\":
+                    rows.append(DiffRow(id: rows.count, kind: .meta, text: String(line)))
+                case "+":
+                    rows.append(DiffRow(id: rows.count, kind: .add, text: String(line.dropFirst()), newNumber: new))
+                    new += 1
+                    newLeft -= 1
+                case "-":
+                    rows.append(DiffRow(id: rows.count, kind: .remove, text: String(line.dropFirst()), oldNumber: old))
+                    old += 1
+                    oldLeft -= 1
+                default:
+                    rows.append(DiffRow(id: rows.count, kind: .context, text: first == " " ? String(line.dropFirst()) : String(line),
+                                        oldNumber: old, newNumber: new))
+                    old += 1
+                    new += 1
+                    oldLeft -= 1
+                    newLeft -= 1
+                }
             } else {
-                rows.append(DiffRow(id: rows.count, kind: .context, text: line.hasPrefix(" ") ? String(line.dropFirst()) : line,
-                                    oldNumber: old, newNumber: new))
+                rows.append(DiffRow(id: rows.count, kind: .context, text: "", oldNumber: old, newNumber: new))
                 old += 1
                 new += 1
                 oldLeft -= 1
@@ -88,9 +103,11 @@ struct DiffRow: Identifiable, Hashable {
             }
         }
         if let last = rows.last, last.kind == .context, last.text.isEmpty { rows.removeLast() }
-        if names.count == 1 {
-            rows = rows.filter { !names.contains($0.id) }.enumerated().map { index, row in
-                DiffRow(id: index, kind: row.kind, text: row.text, oldNumber: row.oldNumber, newNumber: row.newNumber)
+        if metaCount == 1, let dropIndex = firstMetaIndex {
+            rows.remove(at: dropIndex)
+            for index in dropIndex..<rows.count {
+                let row = rows[index]
+                rows[index] = DiffRow(id: index, kind: row.kind, text: row.text, oldNumber: row.oldNumber, newNumber: row.newNumber)
             }
         }
         return rows
@@ -98,9 +115,11 @@ struct DiffRow: Identifiable, Hashable {
 
     /// The file a `---` or `+++` line names, by its own name; "+++" comes
     /// second, so it wins unless the file was deleted.
-    private static func preambleName(_ line: String) -> String? {
-        guard let header = line.firstMatch(of: /^(?:---|\+\+\+) (.+)$/), header.1 != "/dev/null" else { return nil }
-        var path = Substring(header.1)
+    private static func preambleName(_ line: Substring) -> String? {
+        guard line.count > 4,
+              (line.hasPrefix("--- ") || line.hasPrefix("+++ ")) else { return nil }
+        var path = line.dropFirst(4)
+        guard path != "/dev/null" else { return nil }
         if path.hasPrefix("a/") || path.hasPrefix("b/") { path = path.dropFirst(2) }
         return path.split(separator: "/").last.map(String.init) ?? String(path)
     }

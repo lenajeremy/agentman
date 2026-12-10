@@ -66,6 +66,25 @@ final class WorktreeTests: XCTestCase {
         XCTAssertTrue(NewAgentView.copyName(for: "", taken: []).hasPrefix("task-"))
     }
 
+    func testNonAgentmanGitWorktreesReportTheirNameAndLabel() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("agentman-wt-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mainRepo = root.appendingPathComponent("alpha")
+        let mainGit = mainRepo.appendingPathComponent(".git/worktrees/feat-auth")
+        let worktree = root.appendingPathComponent("alpha/.claude/worktrees/feat-auth")
+        let subdir = worktree.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: mainGit, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+        try "gitdir: \(mainGit.path)\n".write(to: worktree.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+
+        XCTAssertNil(Worktrees.parts(of: worktree.path), "Only Agentman-managed worktrees are removable copies")
+        XCTAssertNil(Worktrees.worktreeName(of: mainRepo.path), "Main checkout is not a worktree")
+        XCTAssertEqual(Worktrees.worktreeName(of: worktree.path), "feat-auth")
+        XCTAssertEqual(Worktrees.worktreeName(of: subdir.path), "feat-auth")
+        XCTAssertEqual(Worktrees.label(worktree.path), "alpha · feat-auth")
+        XCTAssertEqual(Worktrees.label(subdir.path), "alpha · feat-auth")
+    }
+
     func testTheStoreMakesListsAndRemovesWorktrees() async throws {
         let asked = Asked()
         let repo = NSHomeDirectory() + "/Desktop/all/agentman"

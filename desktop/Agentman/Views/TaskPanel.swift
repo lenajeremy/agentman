@@ -19,8 +19,8 @@ struct TaskPanel: View {
     let commit: (CommitSheet.Then) -> Void
     let askForChanges: () -> Void
     let close: () -> Void
-    @State private var message = ""
     @State private var pushing = false
+    @State private var scope: DiffScope = .uncommitted
 
     enum Shown: Hashable { case review, files, history }
 
@@ -32,9 +32,19 @@ struct TaskPanel: View {
         }
     }
 
+    private var shownChanges: [WorkspaceChange] { work.changes(for: scope) }
+    private var shownHidden: Int { work.hiddenCount(for: scope) }
+
+    private var branchScopeLabel: String {
+        if let base = work.branchBase ?? work.git?.defaultBranch, !base.isEmpty {
+            return "Branch vs \(base)"
+        }
+        return "Branch"
+    }
+
     /// Filling the window, Review sits beside the file it's on.
     private var sideBySide: Bool {
-        guard maximised, shown == .review, !work.changes.isEmpty else { return false }
+        guard maximised, shown == .review, !shownChanges.isEmpty else { return false }
         switch route {
         case nil, .diff?: return true
         default: return false
@@ -44,7 +54,7 @@ struct TaskPanel: View {
     /// The file whose changes show beside the review: the one picked, or
     /// the first.
     private var fileInView: String? {
-        let paths = work.changes.map(\.path)
+        let paths = shownChanges.map(\.path)
         if case .diff(let path)? = route, paths.contains(path) { return path }
         return paths.first
     }
@@ -87,6 +97,9 @@ struct TaskPanel: View {
         } message: {
             Text(pushMessage)
         }
+        .background(
+            BranchScopeWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, active: scope == .branch, work: work)
+        )
     }
 
     private var pushMessage: String {
@@ -135,16 +148,19 @@ struct TaskPanel: View {
     // MARK: - Review
 
     @ViewBuilder private var review: some View {
-        let changes = work.changes
+        let changes = shownChanges
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if work.canShowBranch || scope == .branch {
+                        scopePicker
+                    }
                     reviewTop(changes)
-                    if let check = store.manager.verifications[session.id] {
-                        CheckLine(check: check)
+                    if scope == .uncommitted {
+                        VerificationSlot(sessionID: session.id)
                     }
                     if !changes.isEmpty {
-                        ChangedFiles(changes: changes, hidden: work.hidden, selected: sideBySide ? fileInView : nil) { route = .diff($0) }
+                        ChangedFiles(changes: changes, hidden: shownHidden, selected: sideBySide ? fileInView : nil) { route = .diff($0) }
                             .padding(.top, 4)
                     }
                     if (session.artifacts ?? 0) > 0 {
@@ -162,17 +178,64 @@ struct TaskPanel: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if session.state != .busy, !changes.isEmpty {
-                decide
+            if session.state != .busy, !work.changes.isEmpty {
+                CommitDecisionCard(sessionID: session.id, work: work, askForChanges: askForChanges)
             } else if session.state != .busy, let state = work.state, GitAction.canPush(state) || GitAction.canCreatePR(state) {
                 ship(state)
             }
         }
     }
 
+    private var scopePicker: some View {
+        HStack(spacing: 4) {
+            scopeButton("Uncommitted", target: .uncommitted, count: work.changes.count)
+            scopeButton(branchScopeLabel, target: .branch, count: work.branchLoaded ? work.branchChanges.count : nil)
+        }
+        .padding(3)
+        .background(AskInk.chip, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func scopeButton(_ title: String, target: DiffScope, count: Int?) -> some View {
+        let active = scope == target
+        return Button {
+            guard scope != target else { return }
+            scope = target
+            if case .diff = route { route = nil }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).lineLimit(1)
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(Fonts.mono(11))
+                        .foregroundStyle(active ? Palette.textSecondary : Palette.faint)
+                }
+            }
+            .font(Fonts.sans(12, active ? .semibold : .regular))
+            .foregroundStyle(active ? Palette.text : Palette.muted)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(active ? Palette.surface : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder private func reviewTop(_ changes: [WorkspaceChange]) -> some View {
-        let brief = store.manager.briefs[session.id]
-        if session.state == .busy {
+        if scope == .branch {
+            if !work.branchLoaded {
+                Loader(size: 11)
+            } else if !changes.isEmpty {
+                Text(branchScopeLabel).eyebrow(Palette.muted, classic: Fonts.sans(13, .medium))
+            } else {
+                Text("No branch changes")
+                    .font(Fonts.sans(14.5, .semibold))
+                    .foregroundStyle(Palette.text)
+                Text("This branch has no differences from \(work.branchBase ?? work.git?.defaultBranch ?? "its base branch").")
+                    .font(Fonts.sans(13.5))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else if session.state == .busy {
             HStack(spacing: 9) {
                 Loader(size: 11)
                 Text("Working").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
@@ -185,25 +248,7 @@ struct TaskPanel: View {
             }
         } else if !changes.isEmpty {
             Text("Ready to review").eyebrow(Palette.muted, classic: Fonts.sans(13, .medium))
-            if let headline = Self.headline(brief: brief) {
-                Text(headline)
-                    .font(Fonts.heading(18, classic: Fonts.sans(18, .semibold)))
-                    .foregroundStyle(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let done = brief?.done, !done.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(done.prefix(4).enumerated()), id: \.offset) { _, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Circle().fill(Palette.faint).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
-                            Text(inlineMarkdown(line))
-                                .font(Fonts.sans(14))
-                                .foregroundStyle(Palette.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
+            ReviewBriefBlock(sessionID: session.id)
         } else if work.loaded {
             Text(work.git == nil ? "Not in a git repository" : "Nothing changed")
                 .font(Fonts.sans(14.5, .semibold))
@@ -213,6 +258,11 @@ struct TaskPanel: View {
                 .font(Fonts.sans(13.5))
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if work.canShowBranch, (work.git?.aheadOfDefault ?? 0) > 0 {
+                Button("View \(branchScopeLabel.lowercased())") { scope = .branch }
+                    .buttonStyle(.brandSecondary)
+                    .controlSize(.small)
+            }
         } else {
             Loader(size: 11)
         }
@@ -224,52 +274,6 @@ struct TaskPanel: View {
         guard let summary = brief?.summary.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return nil }
         if let end = summary.range(of: ". ") { return String(summary[..<end.lowerBound]) + "." }
         return summary
-    }
-
-    /// The decision at the foot: a message (or Agentman writes one), and
-    /// commit to the branch, or ask for changes.
-    private var decide: some View {
-        let branch = work.state?.branch
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Commit message").font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
-                TextField("", text: $message, prompt: Text("Leave it empty and Agentman writes one").foregroundStyle(Palette.faint), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(Fonts.sans(13.5))
-                    .lineLimit(1...4)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
-            HStack(spacing: 8) {
-                Button {
-                    work.run([.commit(paths: work.changes.map(\.path), message: message.trimmingCharacters(in: .whitespacesAndNewlines))],
-                             store: store, session: session.id)
-                    message = ""
-                } label: {
-                    HStack(spacing: 7) {
-                        if let running = work.running {
-                            ProgressView().controlSize(.small)
-                            Text(running)
-                        } else {
-                            Text(branch.map { "Commit to \($0)" } ?? "Commit")
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.brand)
-                .controlSize(.large)
-                .disabled(work.running != nil || branch == nil)
-                Button("Ask for changes", action: askForChanges)
-                    .buttonStyle(.brandSecondary)
-                    .controlSize(.large)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
-        .padding(.bottom, 18)
-        .background(Palette.surface)
-        .overlay(alignment: .top) { Rectangle().fill(AskInk.hairline).frame(height: 1) }
     }
 
     /// Committed, not shipped: push, or open a pull request.
@@ -294,14 +298,14 @@ struct TaskPanel: View {
     // MARK: - History
 
     private var history: some View {
-        TaskHistory(session: session, work: work, activity: store.activity(session.id).at) { pushing = true }
-            .id(session.id)
+        TaskHistory(session: session, work: work) { pushing = true }
+            .id("\(session.id)\0\(session.cwd)")
     }
 
     // MARK: - A file, a document
 
     private func routeHeader(_ route: WorkspaceRoute, back: Bool = true) -> some View {
-        let paths = work.changes.map(\.path)
+        let paths = shownChanges.map(\.path)
         return HStack(spacing: 10) {
             if back {
             Button { self.route = nil } label: {
@@ -320,7 +324,7 @@ struct TaskPanel: View {
             }
             switch route {
             case .diff(let path):
-                let change = work.changes.first { $0.path == path }
+                let change = shownChanges.first { $0.path == path }
                 Text((path as NSString).lastPathComponent)
                     .font(Fonts.mono(13, .medium))
                     .foregroundStyle(Palette.text)
@@ -361,10 +365,12 @@ struct TaskPanel: View {
     /// A file's changes, and the next file under them. Beside the review,
     /// the last file has nowhere further to go.
     private func diffBody(_ path: String, beside: Bool = false) -> some View {
-        let paths = work.changes.map(\.path)
+        let paths = shownChanges.map(\.path)
         let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
         return VStack(spacing: 0) {
-            FoldedDiff(session: session, path: path).id(path)
+            FoldedDiff(session: session, path: path, scope: scope)
+                .equatable()
+                .id("\(session.cwd)\0\(scope.rawValue)\0\(path)")
             Rectangle().fill(AskInk.hairline).frame(height: 1)
             NextFileBar(next: next, count: paths.count, beside: beside) { self.route = next.map { .diff($0) } }
         }
@@ -384,23 +390,193 @@ struct TaskPanel: View {
     }
 }
 
+/// Refreshes the branch-scoped diff list only while Branch mode is active,
+/// debounced while already loaded so busy ticks never redraw TaskPanel.
+private struct BranchScopeWatcher: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+    let cwd: String
+    let state: SessionState
+    let active: Bool
+    let work: TaskWork
+
+    private struct Key: Equatable {
+        let sessionID: String
+        let cwd: String
+        let state: SessionState
+        let activity: Int64?
+        let reread: Int
+    }
+
+    var body: some View {
+        if active {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .task(id: Key(sessionID: sessionID, cwd: cwd, state: state, activity: store.activity(sessionID).at, reread: work.reread)) {
+                    if work.branchLoaded, work.cwd == cwd {
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    guard !Task.isCancelled else { return }
+                    await work.readBranch(store, session: sessionID)
+                }
+        }
+    }
+}
+
+/// Keeps `store.manager.briefs` observation out of TaskPanel's body so brief
+/// updates for other agents never redraw ChangedFiles or FoldedDiff.
+private struct ReviewBriefBlock: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+
+    var body: some View {
+        let brief = store.manager.briefs[sessionID]
+        if let headline = TaskPanel.headline(brief: brief) {
+            Text(headline)
+                .font(Fonts.heading(18, classic: Fonts.sans(18, .semibold)))
+                .foregroundStyle(Palette.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let done = brief?.done, !done.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(done.prefix(4).enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Circle().fill(Palette.faint).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
+                        Text(inlineMarkdown(line))
+                            .font(Fonts.sans(14))
+                            .foregroundStyle(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Keeps `store.manager.verifications` observation isolated from TaskPanel.
+private struct VerificationSlot: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+
+    var body: some View {
+        if let check = store.manager.verifications[sessionID] {
+            CheckLine(check: check)
+        }
+    }
+}
+
+/// The decision at the foot: holds `@State message` locally so typing never
+/// invalidates ChangedFiles or side-by-side FoldedDiff.
+private struct CommitDecisionCard: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+    let work: TaskWork
+    let askForChanges: () -> Void
+    @State private var message = ""
+
+    var body: some View {
+        let branch = work.state?.branch
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Commit message").font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
+                TextField("", text: $message, prompt: Text("Leave it empty and Agentman writes one").foregroundStyle(Palette.faint), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(Fonts.sans(13.5))
+                    .lineLimit(1...4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
+            HStack(spacing: 8) {
+                Button {
+                    work.run([.commit(paths: work.changes.map(\.path), message: message.trimmingCharacters(in: .whitespacesAndNewlines))],
+                             store: store, session: sessionID)
+                    message = ""
+                } label: {
+                    HStack(spacing: 7) {
+                        if let running = work.running {
+                            ProgressView().controlSize(.small)
+                            Text(running)
+                        } else {
+                            Text(branch.map { "Commit to \($0)" } ?? "Commit")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.brand)
+                .controlSize(.large)
+                .disabled(work.running != nil || branch == nil)
+                Button("Ask for changes", action: askForChanges)
+                    .buttonStyle(.brandSecondary)
+                    .controlSize(.large)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 14)
+        .padding(.bottom, 18)
+        .background(Palette.surface)
+        .overlay(alignment: .top) { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+    }
+}
+
 /// A file's changes as the panel shows them: the lines changed with a few
 /// around them, and between those, how many lines stayed as they were.
-struct FoldedDiff: View {
+/// Parsed and folded once off the main thread per `(session.id, cwd, path, scope)`.
+struct FoldedDiff: View, Equatable {
     @Environment(AgentsStore.self) private var store
     let session: Session
     let path: String
+    var scope: DiffScope = .uncommitted
+    @State private var rows: [DiffRow]?
+    @State private var truncated = false
+    @State private var error: String?
+    @State private var attempt = 0
+
+    nonisolated static func == (lhs: FoldedDiff, rhs: FoldedDiff) -> Bool {
+        lhs.session.id == rhs.session.id && lhs.session.cwd == rhs.session.cwd &&
+            lhs.path == rhs.path && lhs.scope == rhs.scope
+    }
 
     var body: some View {
-        Loaded(load: { try await store.workspace(.fileDiff, session: session.id, path: path) }) { result in
-            let rows = DiffRow.folded(DiffRow.parse(result.diff ?? ""))
-            if rows.isEmpty {
-                Text(result.truncated == true ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
-                    .font(Fonts.sans(13))
-                    .foregroundStyle(Palette.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if let rows {
+                if rows.isEmpty {
+                    Text(truncated ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
+                        .font(Fonts.sans(13))
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    DiffView(rows: rows, truncated: truncated, folds: true).equatable()
+                }
+            } else if let error {
+                VStack(spacing: 8) {
+                    Text(error).font(Fonts.sans(12.5)).foregroundStyle(Palette.errorText).multilineTextAlignment(.center)
+                    Button("Try again") { attempt += 1 }.buttonStyle(.brandSecondary).controlSize(.small)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                DiffView(rows: rows, truncated: result.truncated == true, folds: true)
+                Loader(size: 11).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: "\(session.id)\0\(session.cwd)\0\(scope.rawValue)\0\(path)\0\(attempt)") {
+            rows = nil
+            error = nil
+            truncated = false
+            do {
+                let result = try await store.workspace(.fileDiff, session: session.id, path: path, scope: scope)
+                guard !Task.isCancelled else { return }
+                let raw = result.diff ?? ""
+                let parsed = await Task.detached(priority: .userInitiated) {
+                    DiffRow.folded(DiffRow.parse(raw))
+                }.value
+                guard !Task.isCancelled else { return }
+                truncated = result.truncated == true
+                rows = parsed
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = error.localizedDescription
             }
         }
     }
@@ -449,17 +625,9 @@ private struct TaskHistory: View {
     @Environment(AgentsStore.self) private var store
     let session: Session
     let work: TaskWork
-    let activity: Int64?
     let push: () -> Void
     @State private var model = HistoryPanelModel()
     @State private var selected: WorkspaceCommit?
-    @State private var watching = false
-
-    private struct Watch: Equatable {
-        let state: SessionState
-        let activity: Int64?
-        let ahead: Int
-    }
 
     var body: some View {
         Group {
@@ -467,18 +635,16 @@ private struct TaskHistory: View {
                 DiffPanel(sessionID: session.id, cwd: session.cwd, state: .idle, activity: nil, commit: selected,
                           back: { self.selected = nil })
                     .equatable()
-                    .id(selected.hash)
+                    .id("\(session.cwd)\0\(selected.hash)")
             } else {
                 list
             }
         }
-        .task { await model.reload(store: store, session: session.id, ref: nil) }
-        .task(id: Watch(state: session.state, activity: activity, ahead: work.state?.ahead ?? 0)) {
-            guard watching else { watching = true; return }
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            await model.update(store: store, session: session.id)
+        .task(id: "\(session.id)\0\(session.cwd)") {
+            selected = nil
+            await model.reload(store: store, session: session.id, ref: nil)
         }
+        .background(TaskHistoryWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, work: work, model: model))
     }
 
     private var list: some View {
@@ -486,7 +652,7 @@ private struct TaskHistory: View {
         let unpushed = Array(model.commits.prefix(ahead))
         let rest = Array(model.commits.dropFirst(ahead))
         return ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 if model.commits.isEmpty, model.loading {
                     Loader(size: 11).frame(maxWidth: .infinity).padding(.top, 30)
                 } else if model.commits.isEmpty, model.problem == nil {
@@ -541,6 +707,35 @@ private struct TaskHistory: View {
     }
 }
 
+private struct TaskHistoryWatcher: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+    let cwd: String
+    let state: SessionState
+    let work: TaskWork
+    let model: HistoryPanelModel
+    @State private var watching = false
+
+    private struct Watch: Equatable {
+        let cwd: String
+        let state: SessionState
+        let activity: Int64?
+        let ahead: Int
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .task(id: Watch(cwd: cwd, state: state, activity: store.activity(sessionID).at, ahead: work.state?.ahead ?? 0)) {
+                guard watching else { watching = true; return }
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                await model.update(store: store, session: sessionID)
+            }
+    }
+}
+
 /// Commits in a box, a row each: what it says, then its hash, who, when
 /// and how many files.
 private struct CommitCards: View {
@@ -548,24 +743,43 @@ private struct CommitCards: View {
     let open: (WorkspaceCommit) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(commits.enumerated()), id: \.element.id) { index, commit in
-                if index > 0 { Rectangle().fill(AskInk.hairline).frame(height: 1) }
-                CommitCardRow(commit: commit) { open(commit) }
+        let now = Date()
+        let firstID = commits.first?.id
+        let lastID = commits.last?.id
+        LazyVStack(spacing: 0) {
+            ForEach(commits) { commit in
+                let isFirst = commit.id == firstID
+                let isLast = commit.id == lastID
+                if !isFirst { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+                CommitCardRow(
+                    commit: commit,
+                    subtitle: CommitCardRow.line(commit, now: now),
+                    isFirst: isFirst,
+                    isLast: isLast
+                ) { open(commit) }
+                .equatable()
             }
         }
         .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface) }
         .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
-private struct CommitCardRow: View {
+private struct CommitCardRow: View, Equatable {
     let commit: WorkspaceCommit
+    let subtitle: String
+    let isFirst: Bool
+    let isLast: Bool
     let open: () -> Void
     @State private var hovering = false
 
+    nonisolated static func == (lhs: CommitCardRow, rhs: CommitCardRow) -> Bool {
+        lhs.commit == rhs.commit && lhs.subtitle == rhs.subtitle && lhs.isFirst == rhs.isFirst && lhs.isLast == rhs.isLast
+    }
+
     var body: some View {
+        let top: CGFloat = isFirst ? 10 : 0
+        let bottom: CGFloat = isLast ? 10 : 0
         Button(action: open) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(commit.subject)
@@ -573,7 +787,7 @@ private struct CommitCardRow: View {
                     .foregroundStyle(Palette.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                Text(Self.line(commit, now: Date()))
+                Text(subtitle)
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.faint)
                     .lineLimit(1)
@@ -581,12 +795,18 @@ private struct CommitCardRow: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { Rectangle().fill(hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .background {
+                if hovering {
+                    UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                           bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+                        .fill(AskInk.chip.opacity(0.6))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(commit.subject + "\n" + Date(timeIntervalSince1970: Double(commit.authoredAt) / 1000).formatted())
+        .help(commit.subject)
     }
 
     /// "a41f2c9 · Jeremiah · just now · 2 files".
@@ -611,7 +831,9 @@ private struct ChangedFiles: View {
     var body: some View {
         let added = changes.reduce(0) { $0 + ($1.added ?? 0) }
         let removed = changes.reduce(0) { $0 + ($1.removed ?? 0) }
-        VStack(alignment: .leading, spacing: 8) {
+        let firstID = changes.first?.id
+        let lastID = changes.last?.id
+        LazyVStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(changes.count == 1 ? "1 file changed" : "\(changes.count) files changed")
                     .font(Fonts.sans(13, .semibold))
@@ -622,28 +844,42 @@ private struct ChangedFiles: View {
                     Text("· \(hidden) holding secrets left out").font(Fonts.sans(12)).foregroundStyle(Palette.faint)
                 }
             }
-            VStack(spacing: 0) {
-                ForEach(Array(changes.enumerated()), id: \.element.id) { index, change in
-                    if index > 0 { Rectangle().fill(AskInk.hairline).frame(height: 1) }
-                    FileChangeRow(change: change, selected: change.path == selected) { open(change.path) }
+            LazyVStack(spacing: 0) {
+                ForEach(changes) { change in
+                    let isFirst = change.id == firstID
+                    let isLast = change.id == lastID
+                    if !isFirst { Rectangle().fill(AskInk.hairline).frame(height: 1) }
+                    FileChangeRow(change: change, selected: change.path == selected, isFirst: isFirst, isLast: isLast) {
+                        open(change.path)
+                    }
+                    .equatable()
                 }
             }
             .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.surface) }
             .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge) }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }
 
-private struct FileChangeRow: View {
+private struct FileChangeRow: View, Equatable {
     let change: WorkspaceChange
     var selected = false
+    var isFirst = false
+    var isLast = false
     let open: () -> Void
     @State private var hovering = false
+
+    nonisolated static func == (lhs: FileChangeRow, rhs: FileChangeRow) -> Bool {
+        lhs.change == rhs.change && lhs.selected == rhs.selected && lhs.isFirst == rhs.isFirst && lhs.isLast == rhs.isLast
+    }
 
     var body: some View {
         let folder = (change.path as NSString).deletingLastPathComponent
         let name = (change.path as NSString).lastPathComponent
+        let top: CGFloat = isFirst ? 10 : 0
+        let bottom: CGFloat = isLast ? 10 : 0
+        let rowShape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom,
+                                              bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
         Button(action: open) {
             HStack(spacing: 8) {
                 (Text(folder.isEmpty ? "" : folder + "/").foregroundStyle(Palette.faint) + Text(name).foregroundStyle(Palette.text))
@@ -651,9 +887,10 @@ private struct FileChangeRow: View {
                     .lineLimit(1)
                     .truncationMode(.head)
                 Spacer(minLength: 8)
-                if change.status == "added" || change.status == "untracked" {
+                let letter = ChangeStatus.letter(change.status)
+                if letter == "A" || letter == "U" {
                     Text("new").font(Fonts.sans(11, .medium)).foregroundStyle(Palette.ok)
-                } else if change.status == "deleted" {
+                } else if letter == "D" {
                     Text("deleted").font(Fonts.sans(11, .medium)).foregroundStyle(Palette.errorText)
                 }
                 Text("+\(change.added ?? 0)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
@@ -662,7 +899,11 @@ private struct FileChangeRow: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background { Rectangle().fill(selected ? AskInk.chip : hovering ? AskInk.chip.opacity(0.6) : .clear) }
+            .background {
+                if selected || hovering {
+                    rowShape.fill(selected ? AskInk.chip : AskInk.chip.opacity(0.6))
+                }
+            }
             .overlay(alignment: .leading) {
                 if selected { Rectangle().fill(Palette.text).frame(width: 3) }
             }

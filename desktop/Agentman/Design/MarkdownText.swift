@@ -357,12 +357,17 @@ final class MarkdownTextSurface: NSView, @preconcurrency NSLayoutManagerDelegate
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        let next = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) ?? .aqua
+        if let renderedStamp, renderedStamp.appearance == next { return }
         renderedStamp = nil
         needsDisplay = true
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        let scale = max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        let nextHalf = Int((scale * 2).rounded())
+        if let renderedStamp, renderedStamp.scaleHalf == nextHalf { return }
         renderedStamp = nil
         needsDisplay = true
     }
@@ -418,17 +423,34 @@ final class MarkdownTextSurface: NSView, @preconcurrency NSLayoutManagerDelegate
         renderedStamp = nil
     }
 
+    private static let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+    /// Bounded cross-instance CGImage cache so `LazyVStack` recycling a reply
+    /// as the user scrolls back skips both TextKit layout and rasterization.
+    private static let bitmapCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        cache.countLimit = 128
+        return cache
+    }()
+
+    private func bitmapCacheKey(for stamp: RenderStamp) -> NSString {
+        let words = stamp.highlightWords.isEmpty ? "" : stamp.highlightWords.joined(separator: "\u{1F}")
+        let hl = stamp.highlightCurrent ? "1" : "0"
+        let look = Look.site ? "s" : "c"
+        return "\(stamp.key)|\(look)|\(stamp.appearance.rawValue)|\(stamp.widthHalfPt)x\(stamp.heightHalfPt)@\(stamp.scaleHalf)|\(hl)|\(words)" as NSString
+    }
+
     private func renderBitmap(rect: CGRect, scale: CGFloat) -> CGImage? {
         let pixelW = max(1, Int(ceil(rect.width * scale)))
         let pixelH = max(1, Int(ceil(rect.height * scale)))
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
             data: nil,
             width: pixelW,
             height: pixelH,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: colorSpace,
+            space: Self.srgbColorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else { return nil }
 
@@ -477,6 +499,42 @@ final class MarkdownTextSurface: NSView, @preconcurrency NSLayoutManagerDelegate
         )
         if renderedStamp == stamp && (layer.contents != nil || !tileLayers.isEmpty) { return }
 
+        if bounds.height <= Self.maxSingleBitmapHeight {
+            let cacheKey = bitmapCacheKey(for: stamp)
+            if let cached = Self.bitmapCache.object(forKey: cacheKey) {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                if !tileLayers.isEmpty {
+                    for tile in tileLayers { tile.removeFromSuperlayer() }
+                    tileLayers.removeAll(keepingCapacity: true)
+                }
+                layer.contentsScale = scale
+                layer.contentsGravity = .topLeft
+                layer.contents = cached
+                CATransaction.commit()
+                renderedStamp = stamp
+                return
+            }
+            let width = wraps ? bounds.width : CGFloat.greatestFiniteMagnitude
+            ensureLayout(forWidth: width)
+            let image = renderBitmap(rect: bounds, scale: scale)
+            if let image {
+                Self.bitmapCache.setObject(image, forKey: cacheKey, cost: image.bytesPerRow * image.height)
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if !tileLayers.isEmpty {
+                for tile in tileLayers { tile.removeFromSuperlayer() }
+                tileLayers.removeAll(keepingCapacity: true)
+            }
+            layer.contentsScale = scale
+            layer.contentsGravity = .topLeft
+            layer.contents = image
+            CATransaction.commit()
+            renderedStamp = stamp
+            return
+        }
+
         let width = wraps ? bounds.width : CGFloat.greatestFiniteMagnitude
         ensureLayout(forWidth: width)
 
@@ -485,25 +543,19 @@ final class MarkdownTextSurface: NSView, @preconcurrency NSLayoutManagerDelegate
         for tile in tileLayers { tile.removeFromSuperlayer() }
         tileLayers.removeAll(keepingCapacity: true)
 
-        if bounds.height <= Self.maxSingleBitmapHeight {
-            layer.contentsScale = scale
-            layer.contentsGravity = .topLeft
-            layer.contents = renderBitmap(rect: bounds, scale: scale)
-        } else {
-            layer.contents = nil
-            var y: CGFloat = 0
-            while y < bounds.height {
-                let h = min(Self.tileHeight, bounds.height - y)
-                let rect = CGRect(x: 0, y: y, width: bounds.width, height: h)
-                let tile = CALayer()
-                tile.frame = rect
-                tile.contentsScale = scale
-                tile.contentsGravity = .topLeft
-                tile.contents = renderBitmap(rect: rect, scale: scale)
-                layer.addSublayer(tile)
-                tileLayers.append(tile)
-                y += h
-            }
+        layer.contents = nil
+        var y: CGFloat = 0
+        while y < bounds.height {
+            let h = min(Self.tileHeight, bounds.height - y)
+            let rect = CGRect(x: 0, y: y, width: bounds.width, height: h)
+            let tile = CALayer()
+            tile.frame = rect
+            tile.contentsScale = scale
+            tile.contentsGravity = .topLeft
+            tile.contents = renderBitmap(rect: rect, scale: scale)
+            layer.addSublayer(tile)
+            tileLayers.append(tile)
+            y += h
         }
         CATransaction.commit()
         renderedStamp = stamp

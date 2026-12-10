@@ -119,6 +119,12 @@ final class ThreadRenderAndPerfTests: XCTestCase {
     /// incremental arrival) must render immediately at the bottom with real
     /// painted content — never landing blank in phantom scroll space.
     func testColdAsyncLoadRendersImmediatelyWithoutLayoutShift() throws {
+        let savedPanelOpen = UserDefaults.standard.object(forKey: RightPanel.openKey)
+        UserDefaults.standard.set(false, forKey: RightPanel.openKey)
+        defer {
+            if let savedPanelOpen { UserDefaults.standard.set(savedPanelOpen, forKey: RightPanel.openKey) }
+            else { UserDefaults.standard.removeObject(forKey: RightPanel.openKey) }
+        }
         let folder = try makeFolder()
         let now = Int64(Date().timeIntervalSince1970 * 1000)
 

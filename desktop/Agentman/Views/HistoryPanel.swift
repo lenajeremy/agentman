@@ -46,8 +46,8 @@ final class HistoryPanelModel {
             commits = fresh
             more = result.truncated == true
         }
-        branch = result.branch
-        problem = nil
+        if branch != result.branch { branch = result.branch }
+        if problem != nil { problem = nil }
     }
 
     func page(store: AgentsStore, session: String) async {
@@ -89,6 +89,7 @@ struct HistoryPanel: View, Equatable {
     }
 
     private struct Watch: Equatable {
+        let cwd: String
         let state: SessionState
         let activity: Int64?
     }
@@ -102,16 +103,20 @@ struct HistoryPanel: View, Equatable {
                 DiffPanel(sessionID: sessionID, cwd: cwd, state: .idle, activity: nil, commit: selected,
                           back: { self.selected = nil })
                     .equatable()
-                    .id(selected.hash)
+                    .id("\(cwd)\0\(selected.hash)")
             } else {
                 list
             }
         }
-        .task(id: ref) { await model.reload(store: store, session: sessionID, ref: ref) }
-        .task { await model.readBranches(store: store, session: sessionID) }
+        .task(id: "\(sessionID)\0\(cwd)\0\(ref ?? "")") { await model.reload(store: store, session: sessionID, ref: ref) }
+        .task(id: "\(sessionID)\0\(cwd)") {
+            ref = nil
+            selected = nil
+            await model.readBranches(store: store, session: sessionID)
+        }
         // Once the agent has been quiet for two seconds, or its turn begins
         // or ends; not as the tab opens, which reads the list anyway.
-        .task(id: Watch(state: state, activity: activity)) {
+        .task(id: Watch(cwd: cwd, state: state, activity: activity)) {
             guard watching else { watching = true; return }
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }

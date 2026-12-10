@@ -197,6 +197,7 @@ final class EditorStore {
         let paths = marks.keys.sorted()
         guard let path = path ?? paths.first(where: { !isLooked($0) }) ?? paths.first else { return }
         UserDefaults.standard.set("changes", forKey: "editorLeftTab")
+        window?.makeFirstResponder(nil)
         reviewPath = path
     }
 
@@ -213,18 +214,47 @@ final class EditorStore {
         return seen == stamp(path)
     }
 
+    /// Like `isLooked`, reading the stamp refreshed off the main thread by
+    /// `refresh()` so SwiftUI list bodies avoid per-row `stat()` syscalls.
+    func isLookedCached(_ path: String) -> Bool {
+        guard let seen = looked[path] else { return false }
+        let current = changeStamps[path] ?? {
+            let value = stamp(path)
+            changeStamps[path] = value
+            return value
+        }()
+        return seen == current
+    }
+
+    /// The last background-refreshed stamp for `path`, if known.
+    func cachedStamp(_ path: String) -> String? {
+        changeStamps[path]
+    }
+
     func setLooked(_ path: String, _ on: Bool) {
         if looked.isEmpty, let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
-        looked[path] = on ? stamp(path) : nil
+        if on {
+            let current = stamp(path)
+            changeStamps[path] = current
+            looked[path] = current
+        } else {
+            looked[path] = nil
+        }
         UserDefaults.standard.set(looked, forKey: lookedKey)
     }
 
     func loadLooked() {
-        if let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String] { looked = saved }
+        if let saved = UserDefaults.standard.dictionary(forKey: lookedKey) as? [String: String], looked != saved {
+            looked = saved
+        }
     }
 
     /// The file's size and when it last changed; "gone" once deleted.
     func stamp(_ path: String) -> String {
+        Self.fileStamp(path, in: root)
+    }
+
+    nonisolated static func fileStamp(_ path: String, in root: URL) -> String {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(path).path) else { return "gone" }
         let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
         let time = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -882,9 +912,12 @@ final class EditorStore {
             let status = await Git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: root) ?? ""
             let parsed = GitStatus.parse(status, prefix: prefix.trimmingCharacters(in: .whitespacesAndNewlines))
             if parsed.marks != marks { marks = parsed.marks }
-            // A changed file changed again (an agent editing it): the list
-            // of what to look at reads its ticks again.
-            let stamps = Dictionary(uniqueKeysWithValues: marks.keys.map { ($0, stamp($0)) })
+            // A changed file changed again (an agent editing it): stat off the
+            // main thread so periodic polling never hitches scrolling.
+            let markKeys = Array(marks.keys)
+            let stamps = await Task.detached(priority: .utility) {
+                Dictionary(uniqueKeysWithValues: markKeys.map { ($0, EditorStore.fileStamp($0, in: root)) })
+            }.value
             if stamps != changeStamps {
                 changeStamps = stamps
                 changeRevision += 1

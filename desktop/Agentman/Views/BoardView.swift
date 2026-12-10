@@ -745,7 +745,7 @@ struct BoardCard: View {
         guard kind == .idle else { return nil }
         let run = store.boardGitRuns[session.id]
         let settled = run.flatMap { $0.isRunning ? nil : $0.id.uuidString } ?? ""
-        return "\(session.lastActivityAt ?? 0)/\(settled)/\(store.boardGitChanged[session.id] ?? 0)"
+        return "\(session.cwd)/\(session.lastActivityAt ?? 0)/\(settled)/\(store.boardGitChanged[session.id] ?? 0)"
     }
 
     private var tint: Color? { AgentColors.color(for: session, by: colorBy) }

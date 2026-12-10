@@ -144,10 +144,9 @@ function makePane(): Pane {
   const created = monaco.editor.create(body, { ...options, fontSize, theme: themeName })
   const pane: Pane = { element, name, editor: created, id: null, views: new Map() }
   created.onDidFocusEditorText(() => focusPane(panes.indexOf(pane)))
-  created.onDidChangeCursorPosition(() => {
-    if (created === editor) reportCursor()
-  })
   // Lines picked: what ⌘L and ⌘I do with them, at the end of the first.
+  // Monaco fires onDidChangeCursorSelection on cursor position moves too, so
+  // reporting here avoids duplicate cursor IPC messages on every move/drag.
   const hint = selectionHint(created)
   created.onDidChangeCursorSelection(() => {
     hint.update()
@@ -289,21 +288,30 @@ function selectionHint(target: monaco.editor.IStandaloneCodeEditor) {
     update() {
       const picked = target.getSelection()
       const model = target.getModel()
-      if (!picked || picked.isEmpty() || !model) {
-        position = null
-      } else {
+      let nextPos: monaco.IPosition | null = null
+      if (picked && !picked.isEmpty() && model) {
         // After the first line, if there's room for it there; otherwise
-        // after the shortest of the lines picked.
+        // after the shortest of the first 80 lines picked (bounded so ⌘A or
+        // drag-selecting huge files never scans the whole model per frame).
         const room = target.getLayoutInfo().contentWidth /
           target.getOption(monaco.editor.EditorOption.fontInfo).typicalHalfwidthCharacterWidth - 18
         let line = picked.startLineNumber
-        if (model.getLineMaxColumn(line) > room) {
-          for (let next = picked.startLineNumber; next <= picked.endLineNumber; next++) {
-            if (model.getLineMaxColumn(next) < model.getLineMaxColumn(line)) line = next
+        let bestColumn = model.getLineMaxColumn(line)
+        if (bestColumn > room) {
+          const limit = Math.min(picked.endLineNumber, picked.startLineNumber + 80)
+          for (let next = picked.startLineNumber + 1; next <= limit; next++) {
+            const col = model.getLineMaxColumn(next)
+            if (col < bestColumn) {
+              bestColumn = col
+              line = next
+              if (col <= room) break
+            }
           }
         }
-        position = { lineNumber: line, column: model.getLineMaxColumn(line) }
+        nextPos = { lineNumber: line, column: bestColumn }
       }
+      if (position?.lineNumber === nextPos?.lineNumber && position?.column === nextPos?.column) return
+      position = nextPos
       target.layoutContentWidget(widget)
     },
   }

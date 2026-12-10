@@ -13,13 +13,11 @@ import UniformTypeIdentifiers
 /// tables, pictures) on their own.
 struct MarkdownView: View, Equatable {
     private let source: String
-    private let entry: MarkdownCache.Entry
 
-    var blocks: [MarkdownBlock] { entry.blocks }
+    var blocks: [MarkdownBlock] { MarkdownCache.entry(for: source).blocks }
 
     init(_ source: String) {
         self.source = source
-        entry = MarkdownCache.entry(for: source)
     }
 
     nonisolated static func == (lhs: MarkdownView, rhs: MarkdownView) -> Bool {
@@ -27,6 +25,7 @@ struct MarkdownView: View, Equatable {
     }
 
     var body: some View {
+        let entry = MarkdownCache.entry(for: source)
         VStack(alignment: .leading, spacing: 14) {
             ForEach(entry.segments) { segment in
                 switch segment.content {

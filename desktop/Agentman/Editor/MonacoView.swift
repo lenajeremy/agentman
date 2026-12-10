@@ -414,15 +414,16 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             store?.closePane(index)
         case "panes":
             guard let frames = body["frames"] as? [[String: Any]] else { return }
-            store?.paneFrames = frames.compactMap { frame in
+            let next: [ClosedRange<CGFloat>] = frames.compactMap { frame in
                 guard let x = (frame["x"] as? NSNumber)?.doubleValue, let width = (frame["width"] as? NSNumber)?.doubleValue else { return nil }
                 return CGFloat(x)...CGFloat(x + width)
             }
+            if store?.paneFrames != next { store?.paneFrames = next }
         case "cursor":
             guard let document = document(body["id"]), let line = body["line"] as? Int, let column = body["column"] as? Int
             else { return }
-            document.line = line
-            document.column = column
+            if document.line != line { document.line = line }
+            if document.column != column { document.column = column }
             let start = body["selStart"] as? Int ?? 0, end = body["selEnd"] as? Int ?? 0
             let picked: ClosedRange<Int>? = start > 0 && end >= start ? start...end : nil
             if document.selectedLines != picked { document.selectedLines = picked }

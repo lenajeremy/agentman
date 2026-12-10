@@ -7,7 +7,7 @@ import SwiftUI
 enum CodeHighlighter {
     enum Token { case comment, string, number, keyword, type }
 
-    struct Language {
+    struct Language: Sendable {
         var keywords: Set<String>
         var lineComment: [String] = ["//"]
         var blockComment = true
@@ -18,62 +18,71 @@ enum CodeHighlighter {
         var cacheKey: String = ""
     }
 
-    static func language(for path: String) -> Language? {
-        let ext = (path as NSString).pathExtension.lowercased()
-        let name = (path as NSString).lastPathComponent.lowercased()
-        switch ext {
-        case "swift": return Language(keywords: words("""
+    private static let cachedLanguages: [String: Language] = {
+        var map: [String: Language] = [:]
+        func add(_ exts: [String], _ lang: Language) {
+            for ext in exts { map[ext] = lang }
+        }
+        add(["swift"], Language(keywords: words("""
             let var func struct class enum protocol extension import return if else guard switch case default for in while repeat
             break continue throw throws rethrows try catch do async await actor init deinit self Self super nil true false some any
             static private fileprivate public internal open final override mutating nonisolated where as is inout defer
-            """), cacheKey: "swift")
-        case "go": return Language(keywords: words("""
+            """), cacheKey: "swift"))
+        add(["go"], Language(keywords: words("""
             package import func return if else for range switch case default break continue go defer select chan map struct
             interface type var const nil true false fallthrough goto
-            """), backtick: true, cacheKey: "go")
-        case "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts": return Language(keywords: words("""
+            """), backtick: true, cacheKey: "go"))
+        add(["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"], Language(keywords: words("""
             const let var function return if else for while do switch case default break continue new class extends super this
             import export from as async await try catch finally throw typeof instanceof in of null undefined true false void
             interface type enum implements public private protected readonly static yield delete
-            """), backtick: true, cacheKey: "js")
-        case "py": return Language(keywords: words("""
+            """), backtick: true, cacheKey: "js"))
+        add(["py"], Language(keywords: words("""
             def class return if elif else for while in not and or is import from as with try except finally raise pass break
             continue lambda yield global nonlocal None True False async await assert del
-            """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "py")
-        case "rs": return Language(keywords: words("""
+            """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "py"))
+        add(["rs"], Language(keywords: words("""
             fn let mut const static struct enum impl trait pub use mod crate self Self super return if else match for in while loop
             break continue move ref as where async await dyn unsafe true false type
-            """), cacheKey: "rs")
-        case "java", "kt", "kts", "scala": return Language(keywords: words("""
+            """), cacheKey: "rs"))
+        add(["java", "kt", "kts", "scala"], Language(keywords: words("""
             class interface object fun val var public private protected internal static final abstract override return if else when
             for while do switch case default break continue new this super import package try catch finally throw null true false
             void extends implements
-            """), cacheKey: "java")
-        case "c", "h", "cpp", "cc", "hpp", "m", "mm": return Language(keywords: words("""
+            """), cacheKey: "java"))
+        add(["c", "h", "cpp", "cc", "hpp", "m", "mm"], Language(keywords: words("""
             int char float double void long short unsigned signed const static struct union enum typedef return if else for while do
             switch case default break continue sizeof include define ifdef ifndef endif class public private protected namespace
             template typename new delete nullptr true false auto
-            """), cacheKey: "c")
-        case "rb": return Language(keywords: words("""
+            """), cacheKey: "c"))
+        add(["rb"], Language(keywords: words("""
             def class module end return if elsif else unless while until for in do begin rescue ensure yield self nil true false and
             or not require
-            """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "rb")
-        case "sh", "bash", "zsh": return Language(keywords: words("""
+            """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "rb"))
+        add(["sh", "bash", "zsh"], Language(keywords: words("""
             if then else elif fi for in do done while until case esac function return export local set echo exit
-            """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "sh")
-        case "yaml", "yml", "toml": return Language(keywords: words("true false null yes no"), lineComment: [], blockComment: false, hashComment: true, cacheKey: "yaml")
-        case "json": return Language(keywords: words("true false null"), lineComment: [], blockComment: false, cacheKey: "json")
-        case "css", "scss": return Language(keywords: words("important media import"), lineComment: [], blockComment: true, cacheKey: "css")
-        case "sql": return Language(keywords: words("""
+            """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "sh"))
+        add(["yaml", "yml", "toml"], Language(keywords: words("true false null yes no"), lineComment: [], blockComment: false, hashComment: true, cacheKey: "yaml"))
+        add(["json"], Language(keywords: words("true false null"), lineComment: [], blockComment: false, cacheKey: "json"))
+        add(["css", "scss"], Language(keywords: words("important media import"), lineComment: [], blockComment: true, cacheKey: "css"))
+        add(["sql"], Language(keywords: words("""
             select from where insert into values update set delete create table index drop alter join left right inner outer on and
             or not null as order by group having limit primary key references
-            """), lineComment: ["--"], blockComment: true, cacheKey: "sql")
-        default:
-            if name == "dockerfile" || name == "makefile" {
-                return Language(keywords: words("FROM RUN COPY ADD CMD ENTRYPOINT ENV WORKDIR EXPOSE ARG"), lineComment: [], blockComment: false, hashComment: true, cacheKey: "docker")
-            }
-            return nil
-        }
+            """), lineComment: ["--"], blockComment: true, cacheKey: "sql"))
+        return map
+    }()
+
+    private static let dockerLanguage = Language(
+        keywords: words("FROM RUN COPY ADD CMD ENTRYPOINT ENV WORKDIR EXPOSE ARG"),
+        lineComment: [], blockComment: false, hashComment: true, cacheKey: "docker"
+    )
+
+    static func language(for path: String) -> Language? {
+        let ext = (path as NSString).pathExtension.lowercased()
+        if let cached = cachedLanguages[ext] { return cached }
+        let name = (path as NSString).lastPathComponent.lowercased()
+        if name == "dockerfile" || name == "makefile" { return dockerLanguage }
+        return nil
     }
 
     private static func words(_ text: String) -> Set<String> {

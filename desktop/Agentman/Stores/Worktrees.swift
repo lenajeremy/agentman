@@ -19,10 +19,58 @@ enum Worktrees {
         return (String(rest[0]), String(rest[1]))
     }
 
+    private final class InfoCache: @unchecked Sendable {
+        private var entries: [String: (repo: String, name: String)?] = [:]
+        private let lock = NSLock()
+        func get(_ key: String) -> (repo: String, name: String)?? {
+            lock.lock(); defer { lock.unlock() }
+            return entries[key]
+        }
+        func set(_ key: String, _ value: (repo: String, name: String)?) {
+            lock.lock(); defer { lock.unlock() }
+            entries[key] = value
+        }
+    }
+    private static let infoCache = InfoCache()
+
+    private static func gitWorktreeInfo(of path: String) -> (repo: String, name: String)? {
+        if let parts = parts(of: path) { return parts }
+        if let cached = infoCache.get(path) { return cached }
+        let home = NSHomeDirectory()
+        var folder = path
+        var found: (repo: String, name: String)?
+        while !folder.isEmpty, folder != "/", folder != home {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: folder + "/.git", isDirectory: &directory) {
+                if !directory.boolValue, let checkout = RepositoryRoots.checkout(ofWorktree: folder) {
+                    found = ((checkout as NSString).lastPathComponent, (folder as NSString).lastPathComponent)
+                }
+                break
+            }
+            let parent = (folder as NSString).deletingLastPathComponent
+            if parent == folder { break }
+            folder = parent
+        }
+        infoCache.set(path, found)
+        return found
+    }
+
+    /// The worktree's name for any git worktree — Agentman's own under
+    /// ~/Agentman/Worktrees, Claude's under .claude/worktrees, or a manual
+    /// `git worktree add` — or nil for the repository's main checkout.
+    static func worktreeName(of path: String) -> String? {
+        gitWorktreeInfo(of: path)?.name
+    }
+
     /// A folder's name as the sidebar and a thread's title show it: a
     /// worktree's as its repository's and its own, "agentman · rate-limits".
     static func label(_ path: String) -> String {
         if let parts = parts(of: path) { return "\(parts.repo) · \(parts.name)" }
+        if let info = gitWorktreeInfo(of: path) {
+            let repo = ProjectPrefs.nameSnapshot[RepositoryRoots.root(path)] ?? info.repo
+            if !repo.isEmpty, repo != info.name { return "\(repo) · \(info.name)" }
+            return info.name
+        }
         return (path as NSString).lastPathComponent
     }
 

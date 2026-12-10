@@ -33,9 +33,9 @@ struct WorkspacePanel: View {
                 header(tab.title) { expanded = false }
                 Divider().overlay(Palette.line)
                 switch tab {
-                case .changes: ChangesList(session: session, open: push)
-                case .files: FileList(session: session, path: "", open: push)
-                case .history: HistoryPanel(sessionID: session.id, cwd: session.cwd, state: session.state, activity: store.activity(session.id).at)
+                case .changes: ChangesList(session: session, open: push).id("\(session.id)\0\(session.cwd)")
+                case .files: FileList(session: session, path: "", open: push).id("\(session.id)\0\(session.cwd)")
+                case .history: HistoryPanel(sessionID: session.id, cwd: session.cwd, state: session.state, activity: store.activity(session.id).at).id("\(session.id)\0\(session.cwd)")
                 case .plans: ArtifactList(session: session, open: push)
                 }
             } else {
@@ -112,10 +112,11 @@ struct WorkspacePanel: View {
         }
         // Again as the agent works: a turn changes files long before it ends.
         // A burst of activity asks once, a second after it settles.
-        .task(id: Refresh(state: session.state, activity: store.activity(session.id).at, reread: reread)) {
-            if changes.isEmpty == false || branch != nil { try? await Task.sleep(for: .seconds(1)) }
+        .task(id: Refresh(cwd: session.cwd, state: session.state, activity: store.activity(session.id).at, reread: reread)) {
+            let cwdChanged = gitReadFor?.cwd != nil && gitReadFor?.cwd != session.cwd
+            if !cwdChanged, changes.isEmpty == false || branch != nil { try? await Task.sleep(for: .seconds(1)) }
             guard !Task.isCancelled else { return }
-            let read = GitRead(state: session.state, reread: reread)
+            let read = GitRead(cwd: session.cwd, state: session.state, reread: reread)
             if gitReadFor != read {
                 gitReadFor = read
                 let state = try? await store.git(.gitStatus, session: session.id)
@@ -135,6 +136,7 @@ struct WorkspacePanel: View {
         }
         .onChange(of: tab) { _, _ in stack = []; expanded = true }
         .onChange(of: session.id) { _, _ in stack = []; expanded = false }
+        .onChange(of: session.cwd) { _, _ in stack = [] }
     }
 
     /// The other agents working in the same folder, at the card's foot. A
@@ -169,12 +171,14 @@ struct WorkspacePanel: View {
 
     /// What brings the branch and changes up to date.
     private struct Refresh: Equatable {
+        let cwd: String
         let state: SessionState
         let activity: Int64?
         let reread: Int
     }
 
     private struct GitRead: Equatable {
+        let cwd: String
         let state: SessionState
         let reread: Int
     }
@@ -336,8 +340,9 @@ private struct ChangesList: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .id(reload)
+        .id("\(session.cwd)\0\(reload)")
         .onChange(of: session.state) { _, now in if now != .busy { reload += 1 } }
+        .onChange(of: session.cwd) { _, _ in reload += 1 }
     }
 }
 
@@ -429,11 +434,13 @@ struct DiffLoader: View {
 
 /// A diff as lines numbered by what they were and became, added lines on
 /// green and removed on red.
-struct DiffView: View {
+struct DiffView: View, Equatable {
     let rows: [DiffRow]
     var truncated = false
     /// Hunk rows are folds ("36 lines unchanged"), across the gutter.
     var folds = false
+
+    private static let maxLineCharacters = 4000
 
     var body: some View {
         // Each row is at least as wide as the view, so its colour runs the
@@ -447,36 +454,8 @@ struct DiffView: View {
         ScrollView([.vertical, .horizontal]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { row in
-                    if folds, row.kind == .hunk {
-                        HStack(spacing: 6) {
-                            Text("—")
-                            Text(row.text)
-                        }
-                        .font(Fonts.sans(11.5))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.leading, 14)
-                        .frame(minWidth: width, minHeight: 24, alignment: .leading)
-                        .background(Palette.diffHunk)
-                        .padding(.vertical, 4)
-                    } else {
-                    HStack(spacing: 0) {
-                        Text(row.oldNumber.map(String.init) ?? "")
-                            .frame(width: 38, alignment: .trailing)
-                        Text(row.newNumber.map(String.init) ?? "")
-                            .frame(width: 38, alignment: .trailing)
-                        Text(marker(row.kind))
-                            .frame(width: 18)
-                        Text(row.text.isEmpty ? " " : row.text)
-                            .foregroundStyle(row.kind == .hunk || row.kind == .meta ? Palette.muted : Palette.text)
-                            .fixedSize()
-                            .padding(.trailing, 16)
-                    }
-                    .foregroundStyle(Palette.faint)
-                    .font(Fonts.mono(11.5))
-                    .padding(.vertical, 1)
-                    .frame(minWidth: width, alignment: .leading)
-                    .background(background(row.kind))
-                    }
+                    DiffViewRow(row: row, width: width, folds: folds, maxChars: Self.maxLineCharacters)
+                        .equatable()
                 }
                 if truncated {
                     Text("The rest of this diff is too large to show.")
@@ -485,12 +464,59 @@ struct DiffView: View {
                         .padding(14)
                 }
             }
-            .textSelection(.enabled)
             .padding(.vertical, 8)
         }
     }
+}
 
-    private func marker(_ kind: DiffRow.Kind) -> String {
+private struct DiffViewRow: View, Equatable {
+    let row: DiffRow
+    let width: CGFloat
+    let folds: Bool
+    let maxChars: Int
+
+    var body: some View {
+        if folds, row.kind == .hunk {
+            HStack(spacing: 6) {
+                Text("—")
+                Text(row.text)
+            }
+            .font(Fonts.sans(11.5))
+            .foregroundStyle(Palette.muted)
+            .padding(.leading, 14)
+            .frame(minWidth: width, minHeight: 24, alignment: .leading)
+            .background(Palette.diffHunk)
+            .padding(.vertical, 4)
+        } else {
+            let display: String = if row.text.isEmpty {
+                " "
+            } else if row.text.count > maxChars {
+                String(row.text.prefix(maxChars)) + "…"
+            } else {
+                row.text
+            }
+            HStack(spacing: 0) {
+                Text(row.oldNumber.map(String.init) ?? "")
+                    .frame(width: 38, alignment: .trailing)
+                Text(row.newNumber.map(String.init) ?? "")
+                    .frame(width: 38, alignment: .trailing)
+                Text(Self.marker(row.kind))
+                    .frame(width: 18)
+                Text(display)
+                    .foregroundStyle(row.kind == .hunk || row.kind == .meta ? Palette.muted : Palette.text)
+                    .textSelection(.enabled)
+                    .fixedSize()
+                    .padding(.trailing, 16)
+            }
+            .foregroundStyle(Palette.faint)
+            .font(Fonts.mono(11.5))
+            .padding(.vertical, 1)
+            .frame(minWidth: width, alignment: .leading)
+            .background(Self.background(row.kind))
+        }
+    }
+
+    private static func marker(_ kind: DiffRow.Kind) -> String {
         switch kind {
         case .add: "+"
         case .remove: "−"
@@ -498,7 +524,7 @@ struct DiffView: View {
         }
     }
 
-    private func background(_ kind: DiffRow.Kind) -> Color {
+    private static func background(_ kind: DiffRow.Kind) -> Color {
         switch kind {
         case .add: Palette.diffAdd
         case .remove: Palette.diffRemove
