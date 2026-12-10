@@ -482,7 +482,7 @@ function Idle({ session, said }: { session: Session; said?: string }) {
     return () => {
       current = false;
     };
-  }, [session.id, session.lastActivityAt, settled, changedHere]);
+  }, [session.id, session.cwd, session.lastActivityAt, settled, changedHere]);
 
   const action = quickAction(state);
   const showsGit = !!run || (!!state && action.kind !== "idle");

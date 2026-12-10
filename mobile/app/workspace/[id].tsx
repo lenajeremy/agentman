@@ -117,7 +117,23 @@ export default function WorkspaceScreen() {
 
   // Review: what Agentman made of the work, the branch, and committing it.
   const brief = useManager().briefs[sessionId];
-  const { git, setGit, read: readGit } = useGitState(store, sessionId, session?.state);
+  const sessionCwd = session?.cwd;
+  const { git, setGit, read: readGit } = useGitState(
+    store,
+    sessionId,
+    `${session?.state ?? ""}\0${sessionCwd ?? ""}`,
+  );
+  const [diffScope, setDiffScope] = useState<"uncommitted" | "branch">("uncommitted");
+  const canShowBranch = Boolean(
+    git?.branch && ((git.defaultBranch && git.branch !== git.defaultBranch) || git.ahead > 0),
+  );
+  const lastCwd = useRef(sessionCwd);
+  useEffect(() => {
+    if (lastCwd.current === sessionCwd) return;
+    lastCwd.current = sessionCwd;
+    setFolder("");
+    setShownBranch(null);
+  }, [sessionCwd]);
   const [acting, setActing] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
   // Written here when Agentman can't write the commit message (no API key).
@@ -184,7 +200,11 @@ export default function WorkspaceScreen() {
         tab === "files" ? "list_files" : tab === "review" ? "list_changes" : "list_commits",
         tab === "files" ? folder : "",
         undefined,
-        tab === "history" && shownBranch ? { ref: shownBranch.ref } : undefined,
+        tab === "history" && shownBranch
+          ? { ref: shownBranch.ref }
+          : tab === "review" && diffScope === "branch"
+            ? { scope: "branch" }
+            : undefined,
       )
       .then((value) => {
         if (!current) return;
@@ -204,9 +224,9 @@ export default function WorkspaceScreen() {
     return () => {
       current = false;
     };
-    // The request is keyed to route and refresh, not to store's changing snapshot.
+    // The request is keyed to route, cwd, scope and refresh, not to store's changing snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, folder, tab, refresh, shownBranch?.ref]);
+  }, [sessionId, sessionCwd, folder, tab, diffScope, refresh, shownBranch?.ref]);
 
   // A filter typed in one folder means nothing in the next one.
   useEffect(() => setFilter(""), [folder, tab]);
@@ -615,15 +635,51 @@ export default function WorkspaceScreen() {
             </View>
           ) : null}
 
+          {tab === "review" && !error && (canShowBranch || diffScope === "branch") ? (
+            <View style={[styles.tabs, { marginTop: 0, marginBottom: space.md }]} accessibilityRole="tablist">
+              <MotionPressable
+                onPress={() => setDiffScope("uncommitted")}
+                pressedScale={0.97}
+                style={[styles.tab, diffScope === "uncommitted" && styles.tabActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: diffScope === "uncommitted" }}
+              >
+                <Text style={[styles.tabText, diffScope === "uncommitted" && styles.tabTextActive]}>
+                  Uncommitted
+                </Text>
+              </MotionPressable>
+              <MotionPressable
+                onPress={() => setDiffScope("branch")}
+                pressedScale={0.97}
+                style={[styles.tab, diffScope === "branch" && styles.tabActive]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: diffScope === "branch" }}
+              >
+                <Text style={[styles.tabText, diffScope === "branch" && styles.tabTextActive]} numberOfLines={1}>
+                  {result?.baseBranch || git?.defaultBranch
+                    ? `Branch vs ${result?.baseBranch ?? git?.defaultBranch}`
+                    : "Branch"}
+                </Text>
+              </MotionPressable>
+            </View>
+          ) : null}
+
           {tab === "review" && !error ? (
             <ReviewBody
               session={session}
               changes={changes}
               loading={loading}
-              brief={brief}
+              brief={diffScope === "uncommitted" ? brief : undefined}
               git={git}
               onOpen={(change) =>
-                router.push({ pathname: "/change", params: { session: sessionId, path: change.path } })
+                router.push({
+                  pathname: "/change",
+                  params: {
+                    session: sessionId,
+                    path: change.path,
+                    ...(diffScope === "branch" ? { scope: "branch" } : {}),
+                  },
+                })
               }
             />
           ) : null}
@@ -690,7 +746,7 @@ export default function WorkspaceScreen() {
         >
           <ReviewActions
             git={git}
-            changes={reviewed.length}
+            changes={diffScope === "uncommitted" ? reviewed.length : 0}
             busy={acting}
             problem={problem}
             message={message}

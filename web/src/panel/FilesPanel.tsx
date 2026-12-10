@@ -58,7 +58,7 @@ export function FilesPanel({ session }: { session: Session }) {
       .filter((e: WorkspaceEntry) => e.name !== ".git" && e.name !== ".DS_Store")
       .map((e) => ({ path: folder ? `${folder}/${e.name}` : e.name, name: e.name, directory: e.directory }))
       .sort((a, b) => (a.directory !== b.directory ? (a.directory ? -1 : 1) : compareNames(a.name, b.name)));
-  }, [session.id]);
+  }, [session.id, session.cwd]);
 
   const reload = useCallback(async () => {
     const folders = ["", ...expanded];
@@ -69,7 +69,7 @@ export function FilesPanel({ session }: { session: Session }) {
     for (const change of changes?.changes ?? []) next[change.path.replace(/\/$/, "")] = markFor(change.status);
     setMarks(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, session.id]);
+  }, [list, session.id, session.cwd]);
 
   useEffect(() => {
     void reload();

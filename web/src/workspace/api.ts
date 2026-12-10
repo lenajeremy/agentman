@@ -43,6 +43,7 @@ type Extra = {
   offset?: number;
   commit?: string;
   ref?: string;
+  scope?: "uncommitted" | "branch";
   paths?: string[];
   ignoreWhitespace?: boolean;
   withFile?: boolean;
@@ -85,6 +86,7 @@ export interface WorkspaceOptions {
   offset?: number;
   commit?: string;
   ref?: string;
+  scope?: "uncommitted" | "branch";
   ignoreWhitespace?: boolean;
   withFile?: boolean;
 }
@@ -97,6 +99,7 @@ export async function workspace(type: WorkspaceType, sessionId: string, opts: Wo
     offset: opts.offset,
     commit: opts.commit,
     ref: opts.ref,
+    scope: opts.scope === "branch" ? "branch" : undefined,
     ignoreWhitespace: opts.ignoreWhitespace || undefined,
     withFile: opts.withFile || undefined,
   });

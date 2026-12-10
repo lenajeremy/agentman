@@ -15,9 +15,14 @@ import (
 // /proc. Only for this check: procinfo leaves Linux to ps elsewhere, and
 // that stays as it is.
 var (
-	listProcesses = procProcesses
-	openFiles     = procFiles
+	listProcesses  = procProcesses
+	openFiles      = procFiles
+	readProcessCwd = procCwd
 )
+
+func procCwd(pid int) (string, error) {
+	return os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
+}
 
 // procProcesses is every process /proc shows: its pid, name and whether it
 // is a zombie. One that ends while it is read is left out.

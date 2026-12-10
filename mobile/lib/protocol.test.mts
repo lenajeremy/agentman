@@ -70,6 +70,18 @@ test("accepts bounded workspace views and rejects unsafe image payloads", () => 
   assert.equal(decodeDaemonEvent({ type: "workspace", workspace: {
     kind: "changes", sessionId: "codex:one", changes: [{ path: "a", status: 4 }],
   } }), null);
+  const branchChanges = decodeDaemonEvent({ type: "workspace", workspace: {
+    kind: "changes", sessionId: "codex:one", branch: "feat/x", baseBranch: "main",
+    changes: [{ path: "a.ts", status: "A", added: 10 }],
+  } });
+  assert.equal(branchChanges?.type, "workspace");
+  assert.equal(branchChanges?.workspace?.baseBranch, "main");
+  assert.equal(decodeDaemonEvent({ type: "workspace", workspace: {
+    kind: "changes", sessionId: "codex:one", baseBranch: 42,
+  } }), null);
+  assert.equal(decodeDaemonEvent({ type: "workspace", workspace: {
+    kind: "changes", sessionId: "codex:one", baseBranch: "x".repeat(513),
+  } }), null);
 });
 
 // A picture the user sent Agentman belongs to no agent, so its reply comes

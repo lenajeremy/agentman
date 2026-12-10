@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lenajeremy/agentman/internal/hook"
 	"github.com/lenajeremy/agentman/internal/protocol"
 	"github.com/lenajeremy/agentman/internal/source"
 )
@@ -80,5 +81,50 @@ func TestAWaitingLeaseExpiresForASessionWeCannotInspect(t *testing.T) {
 	}
 	if _, kept := d.hookStates["claude:s1"]; kept {
 		t.Fatal("an expired lease was retained")
+	}
+}
+
+type hookCwdSink struct{ events []protocol.Event }
+
+func (s *hookCwdSink) Send(event protocol.Event) error {
+	s.events = append(s.events, event)
+	return nil
+}
+
+func TestHookUpdatesSessionCwdImmediatelyAndHoldsLeaseAcrossStaleSweep(t *testing.T) {
+	orig := t.TempDir()
+	moved := t.TempDir()
+	sink := &hookCwdSink{}
+	d := New(source.NewRegistry(), sink)
+	d.sessions["claude:s1"] = protocol.Session{ID: "claude:s1", Kind: protocol.KindClaude, Cwd: orig, State: protocol.StateIdle}
+
+	d.handleHook(hook.Event{
+		Kind:       protocol.KindClaude,
+		Name:       hook.NameUserPromptSubmit,
+		SessionID:  "claude:s1",
+		Payload:    hook.Payload{Cwd: moved},
+		ReceivedAt: time.Now().UnixMilli(),
+	})
+
+	if got := d.sessions["claude:s1"].Cwd; got != moved {
+		t.Fatalf("session cwd = %q, want %q", got, moved)
+	}
+	if len(sink.events) == 0 || sink.events[len(sink.events)-1].Type != protocol.EvtSessionUpdate ||
+		sink.events[len(sink.events)-1].Session.Cwd != moved {
+		t.Fatalf("expected EvtSessionUpdate with moved cwd, got %+v", sink.events)
+	}
+
+	// A stale discovery snapshot still reporting orig is overridden while lease is live.
+	stale := []protocol.Session{{ID: "claude:s1", Cwd: orig}}
+	d.applyHookCwds(stale, time.Now())
+	if stale[0].Cwd != moved {
+		t.Fatalf("stale sweep cwd = %q, want %q", stale[0].Cwd, moved)
+	}
+
+	// Once discovery reports the moved cwd, the lease is cleared.
+	fresh := []protocol.Session{{ID: "claude:s1", Cwd: moved}}
+	d.applyHookCwds(fresh, time.Now())
+	if _, kept := d.hookCwds["claude:s1"]; kept {
+		t.Fatal("expected hookCwd lease to clear once discovery caught up")
 	}
 }

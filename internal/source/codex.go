@@ -204,6 +204,10 @@ type CodexSource struct {
 	modelsSize    int64
 	// models remembers each session's model; see modelCache.
 	models *modelCache
+	// cwds tracks each rollout's latest turn_context cwd or sibling worktree.
+	cwds *cwdCache
+	// processCwd reads a process's live OS cwd; injectable for tests.
+	processCwd func(int) string
 	// readMeta and readActivity are injectable for cache instrumentation tests.
 	readMeta     func(string) (codexMeta, error)
 	readActivity func(context.Context, string, time.Time) (protocol.State, int64, error)
@@ -339,6 +343,8 @@ func NewCodexSource(home string) (*CodexSource, error) {
 		refuseWithNote: tmux.RefuseThenSend,
 		switcher:       newPaneDriver(),
 		models:         newModelCache(),
+		cwds:           newCwdCache(),
+		processCwd:     liveProcessCwd,
 		held:           newHeldSends(func(line []byte) string { return parser.CodexUserText(string(line)) }),
 		readMeta:       readCodexMeta,
 		readActivity:   codexActivity,
@@ -637,12 +643,33 @@ func (s *CodexSource) Discover(ctx context.Context) ([]protocol.Session, error) 
 				continue
 			}
 
+			baseCwd := meta.Payload.Cwd
+			if onDaemon && thread.Cwd != "" {
+				baseCwd = preferLiveDir(baseCwd, thread.Cwd)
+			}
+			cwd := baseCwd
+			if s.cwds != nil {
+				if c := s.cwds.lookup(path, baseCwd, codexTranscriptLiveCwd); c != "" {
+					cwd = preferLiveDir(baseCwd, c)
+				}
+			}
+			if cwd == baseCwd && hasPane {
+				cwd = preferLiveDir(baseCwd, pane.Cwd)
+			}
+			if cwd == baseCwd && hasPane && pane.PanePID > 0 {
+				procFn := s.processCwd
+				if procFn == nil {
+					procFn = liveProcessCwd
+				}
+				cwd = preferLiveDir(baseCwd, procFn(pane.PanePID))
+			}
+
 			session := protocol.Session{
 				ID:             id,
 				Kind:           protocol.KindCodex,
 				NativeID:       meta.threadID(),
 				Name:           filepath.Base(meta.Payload.Cwd),
-				Cwd:            meta.Payload.Cwd,
+				Cwd:            cwd,
 				State:          state,
 				Inject:         inject,
 				StartedAt:      parseCodexTime(meta.Payload.Timestamp),
@@ -777,6 +804,9 @@ func (s *CodexSource) Discover(ctx context.Context) ([]protocol.Session, error) 
 		live[id] = true
 	}
 	s.models.forget(live)
+	if s.cwds != nil {
+		s.cwds.forget(liveRollouts)
+	}
 	s.held.forget(live)
 	s.limits.forget(live)
 	s.forgetCodexRollouts(liveRollouts)

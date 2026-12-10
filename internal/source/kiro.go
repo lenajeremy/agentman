@@ -67,6 +67,9 @@ type KiroSource struct {
 	killPane func(context.Context, string) error
 	// models is Kiro's model list, fetched in the background; see kiro_switch.go.
 	models *kiroModelCatalog
+	// cwds tracks sibling-worktree edits for Kiro sessions; processCwd reads OS cwd.
+	cwds       *cwdCache
+	processCwd func(int) string
 	// acp is the sessions run through Kiro's ACP server, and acpDial starts
 	// one (kiroACPDial when nil); see kiro_acp.go.
 	acp     kiroACP
@@ -168,6 +171,8 @@ func NewKiroSource(home string) (*KiroSource, error) {
 		sendText:          tmux.Send,
 		killPane:          tmux.Kill,
 		models:            &kiroModelCatalog{fetch: kiroListModels},
+		cwds:              newCwdCache(),
+		processCwd:        liveProcessCwd,
 		sessions:          map[string]kiroSession{},
 		metas:             map[string]kiroMetaEntry{},
 		states:            map[string]kiroStateEntry{},
@@ -250,10 +255,11 @@ func (s *KiroSource) Discover(ctx context.Context) ([]protocol.Session, error) {
 		}
 
 		id := string(protocol.KindKiro) + ":" + native
-		tmuxName, previous := "", ""
+		tmuxName, previous, paneCwd := "", "", ""
 		for _, pane := range panes {
 			if !claimed[pane.Name] && processes.OwnsPID(pane.PanePID, lock.PID) {
 				tmuxName = pane.Name
+				paneCwd = pane.Cwd
 				claimed[pane.Name] = true
 				id, previous = kiroPaneSessionID(pane.Name, native)
 				break
@@ -262,12 +268,13 @@ func (s *KiroSource) Discover(ctx context.Context) ([]protocol.Session, error) {
 
 		transcript := base + ".jsonl"
 		status := kiroMetaStatus(meta)
+		cwd := s.liveCwd(meta.Cwd, lock.PID, transcript, paneCwd)
 		session := protocol.Session{
 			ID:        id,
 			Kind:      protocol.KindKiro,
 			NativeID:  native,
 			Name:      kiroName(meta),
-			Cwd:       meta.Cwd,
+			Cwd:       cwd,
 			State:     s.transcriptState(transcript),
 			Inject:    protocol.InjectNone,
 			Previous:  previous,
@@ -525,6 +532,27 @@ func (s *KiroSource) forgetCaches(live map[string]kiroSession) {
 			delete(s.pages, path)
 		}
 	}
+	if s.cwds != nil {
+		s.cwds.forget(keep)
+	}
+}
+
+func (s *KiroSource) liveCwd(baseCwd string, pid int, transcript, paneCwd string) string {
+	cwd := baseCwd
+	procFn := s.processCwd
+	if procFn == nil {
+		procFn = liveProcessCwd
+	}
+	cwd = preferLiveDir(cwd, procFn(pid))
+	if cwd == baseCwd {
+		cwd = preferLiveDir(cwd, paneCwd)
+	}
+	if cwd == baseCwd && s.cwds != nil {
+		if wt := s.cwds.lookup(transcript, baseCwd, kiroTranscriptWorktreeCwd); wt != "" {
+			cwd = preferLiveDir(baseCwd, wt)
+		}
+	}
+	return cwd
 }
 
 func (s *KiroSource) session(sessionID string) (kiroSession, error) {

@@ -35,9 +35,15 @@ export default function ChangeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const store = useStore();
-  const { session: sessionParam, path: pathParam } = useLocalSearchParams<{ session?: string; path?: string }>();
+  const { session: sessionParam, path: pathParam, scope: scopeParam } = useLocalSearchParams<{
+    session?: string;
+    path?: string;
+    scope?: string;
+  }>();
   const sessionId = sessionParam ?? "";
   const path = pathParam ?? "";
+  const scope: "uncommitted" | "branch" = scopeParam === "branch" ? "branch" : "uncommitted";
+  const sessionCwd = store.findSession(sessionId)?.cwd;
   const isLooked = useLooked(sessionId);
 
   const [diff, setDiff] = useState<string | null>(null);
@@ -55,8 +61,9 @@ export default function ChangeScreen() {
     if (!sessionId || !path) return;
     let current = true;
     setError("");
+    const scopeOpt = scope === "branch" ? { scope: "branch" as const } : undefined;
     store
-      .workspace(sessionId, "file_diff", path)
+      .workspace(sessionId, "file_diff", path, undefined, scopeOpt)
       .then((result) => {
         if (current) setDiff(result.diff ?? "");
       })
@@ -64,7 +71,7 @@ export default function ChangeScreen() {
         if (current) setError(reason.message.charAt(0).toUpperCase() + reason.message.slice(1));
       });
     store
-      .workspace(sessionId, "list_changes")
+      .workspace(sessionId, "list_changes", "", undefined, scopeOpt)
       .then((result) => {
         if (current) setList(result.changes ?? []);
       })
@@ -75,7 +82,7 @@ export default function ChangeScreen() {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, path, reread, store.daemonOnline]);
+  }, [sessionId, sessionCwd, path, scope, reread, store.daemonOnline]);
 
   const changes = useMemo(() => (diff ? fileChanges(diff) : []), [diff]);
   const binary = Boolean(diff && /^Binary files .* differ$/m.test(diff));
@@ -113,8 +120,9 @@ export default function ChangeScreen() {
   const next = index >= 0 ? list[index + 1] : undefined;
   const looked = entry ? isLooked(entry) : false;
   const status = entry?.status ?? "";
-  // A new file, or one gone, has nothing to put back to.
-  const undoable = !/^[AD?]/.test(status.trim());
+  // A new file, one gone, or a branch diff (which includes committed changes)
+  // cannot be hunk-undone directly against HEAD.
+  const undoable = scope === "uncommitted" && !/^[AD?]/.test(status.trim());
   const added = changes.reduce((sum, change) => sum + change.added, 0);
   const removed = changes.reduce((sum, change) => sum + change.removed, 0);
   const { before } = changeGaps(changes, null);
@@ -220,7 +228,14 @@ export default function ChangeScreen() {
         <MotionPressable
           onPress={() =>
             next
-              ? router.replace({ pathname: "/change", params: { session: sessionId, path: next.path } })
+              ? router.replace({
+                  pathname: "/change",
+                  params: {
+                    session: sessionId,
+                    path: next.path,
+                    ...(scope === "branch" ? { scope: "branch" } : {}),
+                  },
+                })
               : router.back()
           }
           pressedScale={0.96}

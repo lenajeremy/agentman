@@ -78,6 +78,7 @@ type AntigravitySource struct {
 	// reason as the rest: tests must not read the host's tmux server.
 	captureScrollback func(context.Context, string, int) (string, error)
 	openConversations func(context.Context, string, []int) map[int]antigravityProcess
+	processCwd        func(int) string
 
 	mu       sync.RWMutex
 	sessions map[string]antigravitySession
@@ -85,6 +86,8 @@ type AntigravitySource struct {
 	// past holds transcripts of sessions that have already exited, found by
 	// Past rather than by a sweep. See pastSessions.
 	past pastSessions
+	// cwds tracks sibling-worktree edits for agy sessions.
+	cwds *cwdCache
 
 	cacheMu sync.Mutex
 	states  map[string]antigravityStateEntry
@@ -183,6 +186,8 @@ func NewAntigravitySource(home string) (*AntigravitySource, error) {
 		capturePane:       tmux.Capture,
 		captureScrollback: tmux.CaptureScrollback,
 		openConversations: antigravityOpenConversations,
+		processCwd:        liveProcessCwd,
+		cwds:              newCwdCache(),
 		keys:              defaultAntigravityKeys(),
 		sessions:          map[string]antigravitySession{},
 		states:            map[string]antigravityStateEntry{},
@@ -263,13 +268,24 @@ func (s *AntigravitySource) Discover(ctx context.Context) ([]protocol.Session, e
 		}
 
 		transcript := s.transcriptPath(conversation)
+		cwd := process.cwd
+		procFn := s.processCwd
+		if procFn == nil {
+			procFn = liveProcessCwd
+		}
+		cwd = preferLiveDir(cwd, procFn(pid))
+		if s.cwds != nil {
+			if wt := s.cwds.lookup(transcript, cwd, antigravityTranscriptWorktreeCwd); wt != "" {
+				cwd = preferLiveDir(cwd, wt)
+			}
+		}
 		started := fileMillis(filepath.Join(s.root(), "presence", conversation+".lock"), time.Now().UnixMilli())
 		session := protocol.Session{
 			ID:             id,
 			Kind:           protocol.KindAntigravity,
 			NativeID:       conversation,
-			Name:           s.conversationName(conversation, transcript, process.cwd),
-			Cwd:            process.cwd,
+			Name:           s.conversationName(conversation, transcript, cwd),
+			Cwd:            cwd,
 			State:          s.transcriptState(transcript),
 			Inject:         protocol.InjectNone,
 			StartedAt:      started,
@@ -359,6 +375,9 @@ func (s *AntigravitySource) Discover(ctx context.Context) ([]protocol.Session, e
 	}
 	s.forgetArtifacts(liveTranscripts, liveConversations)
 	s.forgetUsage(liveTranscripts)
+	if s.cwds != nil {
+		s.cwds.forget(liveTranscripts)
+	}
 	return found, nil
 }
 

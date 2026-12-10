@@ -93,7 +93,8 @@ type cursorACPState struct {
 type CursorACPSource struct {
 	dir string
 	// dial starts an ACP child; a field so tests can stand in for Cursor.
-	dial func(cwd string, handle func(cursorACPEnvelope)) (*cursorACPClient, error)
+	dial       func(cwd string, handle func(cursorACPEnvelope)) (*cursorACPClient, error)
+	processCwd func(int) string
 	// listing is Cursor's model list, fetched now and then; see catalogue.
 	listing cursorACPListing
 	// stores is where Cursor keeps each ACP session's own store
@@ -178,7 +179,7 @@ func NewCursorACPSource(dir string) (*CursorACPSource, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &CursorACPSource{dir: dir, sessions: make(map[string]*cursorACPState), models: map[string]cursorCLIModelEntry{}}
+	s := &CursorACPSource{dir: dir, processCwd: liveProcessCwd, sessions: make(map[string]*cursorACPState), models: map[string]cursorCLIModelEntry{}}
 	if home, err := os.UserHomeDir(); err == nil {
 		s.stores = filepath.Join(home, ".cursor", "acp-sessions")
 	}
@@ -359,9 +360,20 @@ func (s *CursorACPSource) Discover(ctx context.Context) ([]protocol.Session, err
 			continue
 		}
 		live[r.NativeID] = true
+		cwd := r.Cwd
+		procFn := s.processCwd
+		if procFn == nil {
+			procFn = liveProcessCwd
+		}
+		cwd = preferLiveDir(cwd, procFn(pid))
+		if cwd == r.Cwd {
+			if wt := messagesWorktreeCwd(r.Messages, cwd); wt != "" {
+				cwd = preferLiveDir(cwd, wt)
+			}
+		}
 		out = append(out, protocol.Session{
 			ID: cursorACPPrefix + r.NativeID, Kind: protocol.KindCursorCLI,
-			NativeID: r.NativeID, Name: cursorACPName(r), Cwd: r.Cwd,
+			NativeID: r.NativeID, Name: cursorACPName(r), Cwd: cwd,
 			State: state, Inject: protocol.InjectAPI, Question: q,
 			StartedAt: r.StartedAt, LastActivityAt: r.LastActivityAt,
 			Model: s.model(ctx, r.NativeID, r.LastActivityAt), AgentPID: pid,

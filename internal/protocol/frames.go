@@ -346,6 +346,11 @@ type Request struct {
 	// Ref is the branch ReqListCommits reads, in full — refs/heads/… or
 	// refs/remotes/… — as ReqListBranches reported it. Empty reads HEAD.
 	Ref string `json:"ref,omitempty"`
+	// Scope narrows ReqListChanges and ReqFileDiff: "" or "uncommitted" compares
+	// the working tree against HEAD; "branch" compares the working tree
+	// (committed + uncommitted + untracked) against the merge-base with the
+	// repository's default branch.
+	Scope string `json:"scope,omitempty"`
 	// Paths are the files ReqGitCommit commits, relative to the session's
 	// directory as ReqListChanges names them.
 	Paths []string `json:"paths,omitempty"`
@@ -667,6 +672,9 @@ type WorkspaceResult struct {
 	// is checked out, and is empty when HEAD is detached.
 	Commits []WorkspaceCommit `json:"commits,omitempty"`
 	Branch  string            `json:"branch,omitempty"`
+	// BaseBranch is the default branch a "branch" scope diff compares against
+	// (e.g. "main"), when one was resolved.
+	BaseBranch string `json:"baseBranch,omitempty"`
 	// Commit describes the commit on kind "commit", whose files are in
 	// Changes.
 	Commit *WorkspaceCommit `json:"commit,omitempty"`

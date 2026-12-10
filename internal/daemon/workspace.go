@@ -107,10 +107,18 @@ func (d *Daemon) workspace(ctx context.Context, req protocol.Request) protocol.E
 		err = readWorkspaceChunk(root, rel, req.Offset, result)
 	case protocol.ReqListChanges:
 		result.Kind = "changes"
-		result.Changes, result.Truncated, result.Hidden, err = listChanges(ctx, session.Cwd, root, rel)
+		if req.Scope == "branch" {
+			result.Changes, result.Truncated, result.Hidden, result.BaseBranch, err = listBranchChanges(ctx, session.Cwd, root, rel)
+		} else {
+			result.Changes, result.Truncated, result.Hidden, err = listChanges(ctx, session.Cwd, root, rel)
+		}
 	case protocol.ReqFileDiff:
 		result.Kind = "diff"
-		result.Diff, result.Truncated, err = fileDiff(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
+		if req.Scope == "branch" {
+			result.Diff, result.Truncated, result.BaseBranch, err = branchFileDiff(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
+		} else {
+			result.Diff, result.Truncated, err = fileDiff(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
+		}
 	}
 	if err != nil {
 		return workspaceError(req, err.Error())
@@ -441,47 +449,7 @@ func fileDiff(ctx context.Context, cwd string, root *os.Root, rel string, ignore
 		return "", false, err
 	}
 	if strings.HasPrefix(status, "?? ") {
-		text, image, _, _, truncated, err := readWorkspace(root, rel)
-		if err != nil {
-			return "", false, err
-		}
-		if image != "" {
-			return "Binary image (new file)", false, nil
-		}
-		// Built before the header is written, because the header has to state
-		// how many lines follow and truncation can change that. The header's
-		// room is set aside first: the whole diff, header included, has to fit
-		// the app's limit, or the app drops the reply.
-		preamble := "--- /dev/null\n+++ b/" + rel + "\n"
-		headerRoom := len(preamble) + len("@@ -0,0 +1, @@\n") + 20 + 1 // count digits, final newline
-		var added []string
-		size := 0
-		for _, line := range strings.SplitAfter(text, "\n") {
-			if line == "" {
-				continue
-			}
-			if headerRoom+size+len(line)+1 > maxGitOutput {
-				truncated = true
-				break
-			}
-			size += len(line) + 1
-			added = append(added, "+"+line)
-		}
-
-		var diff strings.Builder
-		diff.WriteString(preamble)
-		// A hunk header, which real git emits and the app requires: it drops
-		// everything before the first @@ as preamble, so a new file's diff
-		// arrived complete and was parsed down to nothing, and the screen then
-		// reported there were no changes to show.
-		fmt.Fprintf(&diff, "@@ -0,0 +1,%d @@\n", len(added))
-		for _, line := range added {
-			diff.WriteString(line)
-		}
-		if !strings.HasSuffix(diff.String(), "\n") {
-			diff.WriteString("\n")
-		}
-		return diff.String(), truncated, nil
+		return untrackedFileDiff(root, rel)
 	}
 	base := "HEAD"
 	if _, _, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD"); err != nil {
@@ -502,4 +470,279 @@ func fileDiff(ctx context.Context, cwd string, root *os.Root, rel string, ignore
 		return "", false, err
 	}
 	return text, truncated, nil
+}
+
+func untrackedFileDiff(root *os.Root, rel string) (string, bool, error) {
+	text, image, _, _, truncated, err := readWorkspace(root, rel)
+	if err != nil {
+		return "", false, err
+	}
+	if image != "" {
+		return "Binary image (new file)", false, nil
+	}
+	// Built before the header is written, because the header has to state
+	// how many lines follow and truncation can change that. The header's
+	// room is set aside first: the whole diff, header included, has to fit
+	// the app's limit, or the app drops the reply.
+	preamble := "--- /dev/null\n+++ b/" + rel + "\n"
+	headerRoom := len(preamble) + len("@@ -0,0 +1, @@\n") + 20 + 1 // count digits, final newline
+	var added []string
+	size := 0
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if line == "" {
+			continue
+		}
+		if headerRoom+size+len(line)+1 > maxGitOutput {
+			truncated = true
+			break
+		}
+		size += len(line) + 1
+		added = append(added, "+"+line)
+	}
+
+	var diff strings.Builder
+	diff.WriteString(preamble)
+	// A hunk header, which real git emits and the app requires: it drops
+	// everything before the first @@ as preamble, so a new file's diff
+	// arrived complete and was parsed down to nothing, and the screen then
+	// reported there were no changes to show.
+	fmt.Fprintf(&diff, "@@ -0,0 +1,%d @@\n", len(added))
+	for _, line := range added {
+		diff.WriteString(line)
+	}
+	if !strings.HasSuffix(diff.String(), "\n") {
+		diff.WriteString("\n")
+	}
+	return diff.String(), truncated, nil
+}
+
+// resolveBranchBase finds the merge-base commit between HEAD and the
+// repository's default branch (e.g. main or origin/main) along with the base
+// branch name for display. Returns empty mergeBase when HEAD does not exist
+// yet (a fresh repo with no commits).
+func resolveBranchBase(ctx context.Context, cwd string) (mergeBase, baseBranch string, err error) {
+	if _, _, err := runGit(ctx, cwd, "rev-parse", "--git-dir"); err != nil {
+		return "", "", err
+	}
+	if _, _, headErr := runGit(ctx, cwd, "rev-parse", "--verify", "--quiet", "HEAD"); headErr != nil {
+		return "", "", nil
+	}
+
+	var remote, defaultBranch, currentBranch string
+	if head, _, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		currentBranch = strings.TrimSpace(head)
+	}
+	if remotes, _, err := runGit(ctx, cwd, "remote"); err == nil {
+		for _, name := range strings.Fields(remotes) {
+			if remote == "" || name == "origin" {
+				remote = name
+			}
+		}
+	}
+	if remote != "" {
+		if ref, _, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "--short", "refs/remotes/"+remote+"/HEAD"); err == nil {
+			defaultBranch = strings.TrimPrefix(strings.TrimSpace(ref), remote+"/")
+		}
+	}
+	if defaultBranch == "" {
+		for _, name := range []string{"main", "master"} {
+			if _, _, err := runGit(ctx, cwd, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
+				defaultBranch = name
+				break
+			}
+		}
+	}
+	if defaultBranch == "" {
+		return "HEAD", "", nil
+	}
+
+	localRef := "refs/heads/" + defaultBranch
+	remoteRef := ""
+	if remote != "" {
+		candidate := "refs/remotes/" + remote + "/" + defaultBranch
+		if _, _, err := runGit(ctx, cwd, "rev-parse", "--verify", "--quiet", candidate); err == nil {
+			remoteRef = candidate
+		}
+	}
+	hasLocal := false
+	if _, _, err := runGit(ctx, cwd, "rev-parse", "--verify", "--quiet", localRef); err == nil {
+		hasLocal = true
+	}
+
+	mergeBaseOf := func(ref string) string {
+		if ref == "" {
+			return ""
+		}
+		out, _, err := runGit(ctx, cwd, "merge-base", "HEAD", ref)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	}
+
+	if currentBranch == defaultBranch {
+		if mb := mergeBaseOf(remoteRef); mb != "" {
+			return mb, remote + "/" + defaultBranch, nil
+		}
+		return "HEAD", defaultBranch, nil
+	}
+
+	var mbLocal, mbRemote string
+	if hasLocal {
+		mbLocal = mergeBaseOf(localRef)
+	}
+	if remoteRef != "" {
+		mbRemote = mergeBaseOf(remoteRef)
+	}
+	switch {
+	case mbLocal != "" && mbRemote != "":
+		if mbLocal != mbRemote {
+			if _, _, err := runGit(ctx, cwd, "merge-base", "--is-ancestor", mbRemote, mbLocal); err == nil {
+				return mbLocal, defaultBranch, nil
+			}
+		}
+		return mbRemote, defaultBranch, nil
+	case mbRemote != "":
+		return mbRemote, defaultBranch, nil
+	case mbLocal != "":
+		return mbLocal, defaultBranch, nil
+	default:
+		return "HEAD", defaultBranch, nil
+	}
+}
+
+// listBranchChanges lists every file changed between the branch's merge-base
+// and the current working tree (committed + staged + unstaged + untracked).
+func listBranchChanges(ctx context.Context, cwd string, root *os.Root, rel string) ([]protocol.WorkspaceChange, bool, int, string, error) {
+	if _, _, err := runGit(ctx, cwd, "rev-parse", "--show-prefix"); err != nil {
+		return nil, false, 0, "", err
+	}
+
+	mergeBase, baseBranch, err := resolveBranchBase(ctx, cwd)
+	if err != nil {
+		return nil, false, 0, "", err
+	}
+	if mergeBase == "" {
+		changes, truncated, hidden, listErr := listChanges(ctx, cwd, root, rel)
+		return changes, truncated, hidden, baseBranch, listErr
+	}
+
+	raw, truncated, err := runGit(ctx, cwd, "diff", "--raw", "-z", "--no-renames", "--relative", "--no-abbrev",
+		"--no-color", "--no-ext-diff", "--no-textconv", mergeBase, "--", rel)
+	if err != nil {
+		return nil, false, 0, baseBranch, err
+	}
+	counts := map[string][2]int{}
+	if numstat, _, err := runGit(ctx, cwd, "diff", "--numstat", "-z", "--no-renames", "--relative",
+		"--no-color", "--no-ext-diff", "--no-textconv", mergeBase, "--", rel); err == nil {
+		for _, item := range strings.Split(numstat, "\x00") {
+			fields := strings.SplitN(item, "\t", 3)
+			if len(fields) != 3 {
+				continue
+			}
+			added, addErr := strconv.Atoi(fields[0])
+			removed, removeErr := strconv.Atoi(fields[1])
+			if addErr == nil && removeErr == nil {
+				counts[fields[2]] = [2]int{added, removed}
+			}
+		}
+	}
+
+	changes := []protocol.WorkspaceChange{}
+	seen := map[string]bool{}
+	hidden := 0
+	items := strings.Split(raw, "\x00")
+	if truncated && len(items) > 0 {
+		items = items[:len(items)-1]
+	}
+	for i := 0; i+1 < len(items); i += 2 {
+		meta, name := items[i], items[i+1]
+		fields := strings.Fields(strings.TrimPrefix(meta, ":"))
+		if len(fields) != 5 {
+			continue
+		}
+		symlink := fields[0] == "120000" || fields[1] == "120000"
+		if _, err := workspacePath(name, false); err != nil || symlink {
+			hidden++
+			continue
+		}
+		if err := rejectWorkspaceSymlinks(root, name, true); err != nil {
+			hidden++
+			continue
+		}
+		change := protocol.WorkspaceChange{Path: name, Status: fields[4][:1]}
+		if count, ok := counts[name]; ok {
+			change.Added, change.Removed = count[0], count[1]
+		}
+		changes = append(changes, change)
+		seen[name] = true
+		if len(changes) >= maxDirectoryEntries {
+			truncated = true
+			break
+		}
+	}
+
+	// Include untracked files, which `git diff <mergeBase>` omits.
+	if !truncated {
+		if untracked, uTrunc, uErr := runGit(ctx, cwd, "ls-files", "--others", "--exclude-standard", "-z", "--", rel); uErr == nil {
+			if uTrunc {
+				untracked = untracked[:strings.LastIndex(untracked, "\x00")+1]
+			}
+			for _, item := range strings.Split(untracked, "\x00") {
+				name := item
+				if name == "" || seen[name] || filepath.IsAbs(name) {
+					continue
+				}
+				if _, err := workspacePath(name, false); err != nil {
+					hidden++
+					continue
+				}
+				if err := rejectWorkspaceSymlinks(root, name, true); err != nil {
+					hidden++
+					continue
+				}
+				changes = append(changes, protocol.WorkspaceChange{
+					Path:   name,
+					Status: "??",
+					Added:  countLines(root, name),
+				})
+				seen[name] = true
+				if len(changes) >= maxDirectoryEntries {
+					truncated = true
+					break
+				}
+			}
+		}
+	}
+	return changes, truncated, hidden, baseBranch, nil
+}
+
+// branchFileDiff returns the unified diff for rel between the branch's
+// merge-base and the current working tree (or a synthetic add diff if untracked).
+func branchFileDiff(ctx context.Context, cwd string, root *os.Root, rel string, ignoreWhitespace bool) (string, bool, string, error) {
+	mergeBase, baseBranch, err := resolveBranchBase(ctx, cwd)
+	if err != nil {
+		return "", false, "", err
+	}
+	if mergeBase == "" {
+		diff, truncated, diffErr := fileDiff(ctx, cwd, root, rel, ignoreWhitespace)
+		return diff, truncated, baseBranch, diffErr
+	}
+	status, _, err := runGit(ctx, cwd, "status", "--porcelain=v1", "--no-renames", "--", rel)
+	if err != nil {
+		return "", false, baseBranch, err
+	}
+	if strings.HasPrefix(status, "?? ") {
+		diff, truncated, diffErr := untrackedFileDiff(root, rel)
+		return diff, truncated, baseBranch, diffErr
+	}
+	args := []string{"diff", "--no-ext-diff", "--no-textconv"}
+	if ignoreWhitespace {
+		args = append(args, "-w")
+	}
+	text, truncated, err := runGit(ctx, cwd, append(args, mergeBase, "--", rel)...)
+	if err != nil {
+		return "", false, baseBranch, err
+	}
+	return text, truncated, baseBranch, nil
 }

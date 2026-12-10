@@ -66,11 +66,16 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
   const [versions, setVersions] = useState<Record<string, number>>({});
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<string | null>(null);
+  const [scope, setScope] = useState<"uncommitted" | "branch">("uncommitted");
+  const [baseBranch, setBaseBranch] = useState<string | undefined>();
 
   // What the model keeps between reads, outside React's state.
   const m = useRef({
     readAt: 0,
+    generation: 0,
     seenState: undefined as string | undefined,
+    seenCwd: session.cwd,
+    seenScope: "uncommitted" as "uncommitted" | "branch",
     whitespace: ignoreWhitespace,
     changes: [] as WorkspaceChange[],
     versions: {} as Record<string, number>,
@@ -84,9 +89,35 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
   const refresh = useCallback(async (everything: boolean) => {
     const model = m.current;
     model.readAt = Date.now();
+    const reset = model.seenCwd !== session.cwd || model.seenScope !== scope;
+    if (reset) {
+      model.generation += 1;
+      model.seenCwd = session.cwd;
+      model.seenScope = scope;
+      model.changes = [];
+      model.versions = {};
+      model.readVersions = {};
+      model.loading.clear();
+      model.opened = {};
+      model.files = {};
+      model.diffs = {};
+      setChanges([]);
+      setDiffs({});
+      setFailures({});
+      setVersions({});
+      setCollapsed(new Set());
+      setBaseBranch(undefined);
+      setLoaded(false);
+    }
+    const gen = model.generation;
     try {
-      const result = await workspace(commit ? "commit_files" : "list_changes", session.id, { commit: commit?.hash });
+      const result = await workspace(commit ? "commit_files" : "list_changes", session.id, {
+        commit: commit?.hash,
+        scope: commit ? undefined : scope,
+      });
+      if (gen !== model.generation) return;
       setDetail(result.commit);
+      setBaseBranch(result.baseBranch);
       const listed = [...(result.changes ?? [])].sort((a, b) => treeOrder(a.path, b.path));
       const whitespace = ignoreWhitespace !== model.whitespace;
       if (whitespace) {
@@ -98,7 +129,7 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
       for (const change of listed) {
         const was = before.get(change.path);
         const same = was && was.status === change.status && was.added === change.added && was.removed === change.removed;
-        if (everything || whitespace || !same) nextVersions[change.path] = (nextVersions[change.path] ?? 0) + 1;
+        if (reset || everything || whitespace || !same) nextVersions[change.path] = (nextVersions[change.path] ?? 0) + 1;
       }
       model.versions = nextVersions;
       setVersions(nextVersions);
@@ -114,19 +145,27 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
         setDiffs(model.diffs);
       }
     } catch (err) {
+      if (gen !== model.generation) return;
       setProblem(err instanceof Error ? err.message : String(err));
     }
     setLoaded(true);
-  }, [commit, session.id, ignoreWhitespace]);
+  }, [commit, session.id, session.cwd, scope, ignoreWhitespace]);
 
   // Reads a file's diff, unless it was read since it last changed.
   const load = useCallback(async (path: string) => {
     const model = m.current;
+    const gen = model.generation;
     const version = model.versions[path] ?? 0;
     if (model.readVersions[path] === version || model.loading.has(path)) return;
     model.loading.add(path);
     try {
-      const result = await workspace(commit ? "commit_diff" : "file_diff", session.id, { path, commit: commit?.hash, ignoreWhitespace: model.whitespace });
+      const result = await workspace(commit ? "commit_diff" : "file_diff", session.id, {
+        path,
+        commit: commit?.hash,
+        scope: commit ? undefined : scope,
+        ignoreWhitespace: model.whitespace,
+      });
+      if (gen !== model.generation) return;
       const text = result.diff ?? "";
       const old = model.diffs[path];
       if (!old || old.text !== text || old.truncated !== !!result.truncated) {
@@ -141,13 +180,15 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
         return rest;
       });
     } catch (err) {
+      if (gen !== model.generation) return;
       setFailures((f) => ({ ...f, [path]: err instanceof Error ? err.message : String(err) }));
     }
+    if (gen !== model.generation) return;
     model.readVersions[path] = version;
     model.loading.delete(path);
     // Changed again while it was being read.
     if ((model.versions[path] ?? 0) !== version) void load(path);
-  }, [commit, session.id]);
+  }, [commit, session.id, scope]);
 
   // Shows the unchanged lines a fold stands for, read from the file: as it
   // is now, or as the commit left it.
@@ -177,8 +218,9 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
   useEffect(() => {
     const model = m.current;
     const turned = loaded && model.seenState !== state;
+    const instant = !loaded || model.whitespace !== ignoreWhitespace || model.seenCwd !== session.cwd || model.seenScope !== scope;
     let wait = 0;
-    if (loaded && model.whitespace === ignoreWhitespace) {
+    if (!instant) {
       wait = turned ? 300 : Math.max(400, EVERY - (Date.now() - model.readAt));
     }
     const timer = window.setTimeout(() => {
@@ -187,7 +229,7 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
     }, wait);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, activity, ignoreWhitespace]);
+  }, [session.cwd, state, activity, ignoreWhitespace, scope]);
 
   const added = changes.reduce((n, c) => n + (c.added ?? 0), 0);
   const removed = changes.reduce((n, c) => n + (c.removed ?? 0), 0);
@@ -227,8 +269,11 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
           </>
         ) : (
           <button ref={scopeButton} className="toolbar-menu" title="Which changes to show"
-            onClick={() => menuUnder(scopeButton.current!, [{ label: "Uncommitted", checked: true, action: () => {} }])}>
-            <span>Uncommitted</span>
+            onClick={() => menuUnder(scopeButton.current!, [
+              { label: "Uncommitted", checked: scope === "uncommitted", action: () => setScope("uncommitted") },
+              { label: baseBranch ? `Branch vs ${baseBranch}` : "Branch changes", checked: scope === "branch", action: () => setScope("branch") },
+            ])}>
+            <span>{scope === "branch" ? (baseBranch ? `Branch vs ${baseBranch}` : "Branch") : "Uncommitted"}</span>
             <Sym icon={ChevronDown} sf="chevron.down" size={8} weight="semibold" />
           </button>
         )}
@@ -270,7 +315,13 @@ export function DiffPanel({ session, commit, back }: { session: Session; commit?
         <div className="empty-note">{problem}</div>
       ) : !changes.length ? (
         <div className="empty-note">
-          {hidden > 0 ? "Only files holding secrets have changed; they aren't shown." : commit ? "No file changes in this commit." : "No uncommitted changes."}
+          {hidden > 0
+            ? "Only files holding secrets have changed; they aren't shown."
+            : commit
+              ? "No file changes in this commit."
+              : scope === "branch"
+                ? "No branch changes."
+                : "No uncommitted changes."}
         </div>
       ) : (
         <div className="diff-body" ref={body}>

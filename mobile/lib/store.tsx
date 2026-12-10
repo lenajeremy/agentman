@@ -194,9 +194,9 @@ export interface Store {
     path?: string,
     /** Where a chunk request starts reading, or how many commits to skip. */
     offset?: number,
-    /** The commit a commit_files or commit_diff request is about, and the
-     *  branch list_commits reads. */
-    history?: { commit?: string; ref?: string },
+    /** The commit a commit_files or commit_diff request is about, the
+     *  branch list_commits reads, and the diff scope for list_changes/file_diff. */
+    history?: { commit?: string; ref?: string; scope?: "uncommitted" | "branch" },
   ): Promise<WorkspaceResult>;
   worktrees(path: string, newName?: string): Promise<Worktree[]>;
   /** Browse one directory: its child folders, and how many agents each has
@@ -1657,6 +1657,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
             ...(offset ? { offset } : {}),
             ...(history?.commit ? { commit: history.commit } : {}),
             ...(history?.ref ? { ref: history.ref } : {}),
+            ...(history?.scope === "branch" ? { scope: "branch" as const } : {}),
           });
           if (!id) {
             reject(new Error("Not connected to your Mac right now."));

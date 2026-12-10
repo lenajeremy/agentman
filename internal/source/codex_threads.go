@@ -283,6 +283,7 @@ func (l *codexLiveThreads) apply(msg codexRPCMessage) {
 		var params struct {
 			ThreadID string `json:"threadId"`
 			Settings struct {
+				Cwd               string  `json:"cwd"`
 				Model             string  `json:"model"`
 				Effort            *string `json:"effort"`
 				CollaborationMode *struct {
@@ -295,6 +296,9 @@ func (l *codexLiveThreads) apply(msg codexRPCMessage) {
 		}
 		l.mu.Lock()
 		if thread, known := l.threads[params.ThreadID]; known {
+			if params.Settings.Cwd != "" {
+				thread.Cwd = params.Settings.Cwd
+			}
 			if params.Settings.Model != "" {
 				thread.Model = params.Settings.Model
 			}
@@ -304,6 +308,31 @@ func (l *codexLiveThreads) apply(msg codexRPCMessage) {
 			if params.Settings.CollaborationMode != nil {
 				thread.Mode = params.Settings.CollaborationMode.Mode
 			}
+			l.threads[params.ThreadID] = thread
+		}
+		l.mu.Unlock()
+
+	case "turn/started":
+		var params struct {
+			ThreadID string `json:"threadId"`
+			Cwd      string `json:"cwd"`
+			Turn     *struct {
+				Cwd string `json:"cwd"`
+			} `json:"turn"`
+		}
+		if json.Unmarshal(msg.Params, &params) != nil || params.ThreadID == "" {
+			return
+		}
+		cwd := params.Cwd
+		if cwd == "" && params.Turn != nil {
+			cwd = params.Turn.Cwd
+		}
+		if cwd == "" {
+			return
+		}
+		l.mu.Lock()
+		if thread, known := l.threads[params.ThreadID]; known {
+			thread.Cwd = cwd
 			l.threads[params.ThreadID] = thread
 		}
 		l.mu.Unlock()

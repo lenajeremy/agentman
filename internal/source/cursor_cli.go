@@ -111,6 +111,7 @@ type CursorCLISource struct {
 	// process so the Cursor agents among them can be found.
 	openStores func(context.Context, []int) (map[int]string, bool)
 	processes  func(context.Context) (*tmux.ProcessTree, error)
+	processCwd func(int) string
 	// sendKey and sendText type into a pane; nil means tmux. Tests record
 	// what would have been typed instead.
 	sendKey  func(ctx context.Context, pane, key string) error
@@ -155,8 +156,9 @@ func NewCursorCLISource(home string) (*CursorCLISource, error) {
 		openStores: func(ctx context.Context, pids []int) (map[int]string, bool) {
 			return cursorCLIOpenStores(ctx, home, pids)
 		},
-		processes: tmux.SnapshotProcessTree,
-		models:    make(map[string]cursorCLIModelEntry),
+		processes:  tmux.SnapshotProcessTree,
+		processCwd: liveProcessCwd,
+		models:     make(map[string]cursorCLIModelEntry),
 		sessions:  make(map[string]cursorCLISession),
 	}, nil
 }
@@ -440,6 +442,15 @@ func (s *CursorCLISource) Discover(ctx context.Context) ([]protocol.Session, err
 			if s.pending != nil && s.cursorCLIHooksInstalled() {
 				entry.Inject = protocol.InjectHook
 			}
+		}
+		procFn := s.processCwd
+		if procFn == nil {
+			procFn = liveProcessCwd
+		}
+		if moved := preferLiveDir(entry.Cwd, procFn(entry.AgentPID)); moved != entry.Cwd {
+			entry.Cwd = moved
+		} else if wrapped {
+			entry.Cwd = preferLiveDir(entry.Cwd, pane.Cwd)
 		}
 		result = append(result, entry)
 		next[id] = cursorCLISession{meta: entry, store: chat.store, pane: pane.Name}

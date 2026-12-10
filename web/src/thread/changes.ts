@@ -21,6 +21,6 @@ export function useChangedCount(session: Session): number {
     return () => {
       cancelled = true;
     };
-  }, [session.id, busy]);
+  }, [session.id, session.cwd, busy]);
   return count;
 }

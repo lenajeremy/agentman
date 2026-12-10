@@ -44,7 +44,7 @@ export function ChangesList({ session, open }: { session: Session; open: (route:
     }
   }, [session.state, seen]);
   return (
-    <Loaded load={() => workspace("list_changes", session.id)} deps={[session.id, reload]}>
+    <Loaded load={() => workspace("list_changes", session.id)} deps={[session.id, session.cwd, reload]}>
       {(result) => {
         const changes = result.changes ?? [];
         if (!changes.length) {
@@ -97,7 +97,7 @@ function PathLabel({ path }: { path: string }) {
 
 export function DiffLoader({ session, path }: { session: Session; path: string }) {
   return (
-    <Loaded load={() => workspace("file_diff", session.id, { path })} deps={[session.id, path]}>
+    <Loaded load={() => workspace("file_diff", session.id, { path })} deps={[session.id, session.cwd, path]}>
       {(result) => {
         const rows = parseRows(result.diff ?? "");
         return (

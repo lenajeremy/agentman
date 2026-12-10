@@ -408,6 +408,8 @@ export interface Request {
   /** The branch list_commits reads, in full, as list_branches reported it.
    *  Absent reads whatever is checked out. */
   ref?: string;
+  /** Which changes list_changes / file_diff show: "uncommitted" (default) or "branch". */
+  scope?: "uncommitted" | "branch";
   /** The card a manager_card_reply or manager_card_dismiss is about. */
   cardId?: string;
   /** The conversation entry a manager_entry_close takes out. */
@@ -631,6 +633,8 @@ export interface WorkspaceResult {
   commits?: WorkspaceCommit[];
   /** The checked-out branch, absent when HEAD is detached. */
   branch?: string;
+  /** The base branch a "branch" scope diff compares against (e.g. "main"). */
+  baseBranch?: string;
   /** The commit on kind "commit", whose files are in `changes`. */
   commit?: WorkspaceCommit;
   /** The answer on kind "branches", newest first. */
@@ -1763,6 +1767,7 @@ function isWorkspaceResult(value: unknown): value is WorkspaceResult {
   if (value.commits !== undefined && !boundedArray(value.commits, 200, isCommit)) return false;
   if (value.commit !== undefined && !isCommit(value.commit)) return false;
   if (!optionalBoundedString(value.branch, 512)) return false;
+  if (!optionalBoundedString(value.baseBranch, 512)) return false;
   if (value.branches !== undefined && !boundedArray(value.branches, 300, isBranch)) return false;
   // A piece is written straight to a file, so everything about it is checked
   // here: nothing empty, nothing oversized, and nothing that is not base64.

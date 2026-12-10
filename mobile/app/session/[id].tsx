@@ -531,6 +531,7 @@ function SessionScreen() {
   // turn is exactly when files appear. Polling would cost a git status a
   // second per session for an answer that only changes when work stops.
   const settledState = session?.state;
+  const sessionCwd = session?.cwd;
   useEffect(() => {
     if (!sessionId || !store.daemonOnline) {
       setChanges(null);
@@ -558,9 +559,9 @@ function SessionScreen() {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, settledState, store.daemonOnline]);
-  // Its branch, for the header, read again as it settles.
-  const { git } = useGitState(store, sessionId, settledState);
+  }, [sessionId, settledState, sessionCwd, store.daemonOnline]);
+  // Its branch, for the header, read again as it settles or moves working directory.
+  const { git } = useGitState(store, sessionId, `${settledState ?? ""}\0${sessionCwd ?? ""}`);
 
   const submit = useCallback(async () => {
     const text = draft.trim();

@@ -679,6 +679,7 @@ func (s *KiroSource) applyACP(found []protocol.Session, next map[string]kiroSess
 			meta.AgentPID = st.client.cmd.Process.Pid
 		}
 		s.acp.mu.Unlock()
+		meta.Cwd = s.liveCwd(meta.Cwd, meta.AgentPID, entry.transcript, "")
 		entry.meta, entry.tmuxName = meta, ""
 		next[id] = entry
 		if i := slices.IndexFunc(found, func(session protocol.Session) bool { return session.ID == id }); i >= 0 {

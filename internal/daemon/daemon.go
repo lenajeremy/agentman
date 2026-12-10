@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -138,6 +140,9 @@ type Daemon struct {
 	// hookStates prevent the next stale discovery snapshot from immediately
 	// undoing a state transition delivered by an agent hook.
 	hookStates map[string]hookState
+	// hookCwds hold recent working-directory updates reported by hooks so a
+	// cwd change (e.g. EnterWorktree or `cd`) takes effect immediately.
+	hookCwds map[string]hookCwd
 	// pendingTurns delays hook completion just long enough for discovery to
 	// reveal a blocking question. Timers are keyed so duplicate hooks cannot
 	// schedule duplicate alerts.
@@ -229,6 +234,11 @@ type hookState struct {
 	until time.Time
 }
 
+type hookCwd struct {
+	cwd   string
+	until time.Time
+}
+
 // New creates a daemon.
 func New(registry *source.Registry, sink Transport) *Daemon {
 	return &Daemon{
@@ -240,6 +250,7 @@ func New(registry *source.Registry, sink Transport) *Daemon {
 		turns:              map[string]turnState{},
 		lastAlert:          map[string]time.Time{},
 		hookStates:         map[string]hookState{},
+		hookCwds:           map[string]hookCwd{},
 		pendingTurns:       map[string]pendingTurn{},
 		turnDelay:          turnQuestionGrace,
 		minAlertedTurn:     minAlertedTurn,
@@ -565,6 +576,7 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 	}
 
 	found = normalizeDiscoveredSessions(found)
+	d.applyHookCwds(found, time.Now())
 	// Outside the lock: a folder not looked at for a while is searched.
 	if d.folderIcons != nil {
 		for i := range found {
@@ -674,6 +686,7 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 		d.mu.Lock()
 		delete(d.turns, id)
 		delete(d.hookStates, id)
+		delete(d.hookCwds, id)
 		delete(d.pushedQuestions, id)
 		delete(d.lastAlert, id)
 		// A launch is remembered so a retried request returns the session it
@@ -780,6 +793,7 @@ func clipPreview(text string) string {
 // turn completes.
 func (d *Daemon) handleHook(event hook.Event) {
 	state, hasState := event.State()
+	hookDir := existingAbsDir(event.Payload.Cwd)
 
 	d.mu.Lock()
 	event.SessionID = d.canonicalHookSessionIDLocked(event)
@@ -787,6 +801,8 @@ func (d *Daemon) handleHook(event hook.Event) {
 	if hasState && state == protocol.StateBusy && (!known || session.State != protocol.StateBusy) {
 		d.startTurnLocked(event.SessionID)
 	}
+	changed := false
+	cwdChanged := false
 	if known && hasState && session.State != state {
 		receivedAt := event.ReceivedAt
 		if receivedAt == 0 {
@@ -799,14 +815,44 @@ func (d *Daemon) handleHook(event hook.Event) {
 		d.hookStates[event.SessionID] = lease
 		session.State = state
 		session.LastActivityAt = event.ReceivedAt
+		changed = true
+	}
+	if known && hookDir != "" && !sameDirPath(session.Cwd, hookDir) {
+		if d.hookCwds == nil {
+			d.hookCwds = map[string]hookCwd{}
+		}
+		d.hookCwds[event.SessionID] = hookCwd{cwd: hookDir, until: time.Now().Add(hookStateGrace)}
+		session.Cwd = hookDir
+		changed = true
+		cwdChanged = true
+	}
+	if changed {
 		d.sessions[event.SessionID] = session
 	}
 	d.mu.Unlock()
 
+	if cwdChanged {
+		var icon, project string
+		if d.folderIcons != nil {
+			icon = d.folderIcons.lookup(hookDir)
+		}
+		if d.projects != nil {
+			project = d.projects.lookup(hookDir)
+		}
+		d.mu.Lock()
+		if current, ok := d.sessions[event.SessionID]; ok && current.Cwd == hookDir {
+			current.FolderIcon = icon
+			current.Project = project
+			d.sessions[event.SessionID] = current
+			session = current
+		}
+		d.mu.Unlock()
+	}
+
 	// A hook can arrive before discovery has seen the session — a brand new
 	// session fires SessionStart immediately. Report state anyway; the next
 	// sweep fills in the rest.
-	if hasState && known {
+	if (hasState || cwdChanged) && known {
 		s := session
 		_ = d.sink.Send(protocol.Event{Type: protocol.EvtSessionUpdate, Session: &s})
 	}
@@ -872,6 +918,56 @@ func (d *Daemon) applyHookStateLocked(session protocol.Session, now time.Time) p
 	session.State = latest.state
 	session.LastActivityAt = max(session.LastActivityAt, latest.at)
 	return session
+}
+
+// applyHookCwds reconciles discovered sessions with recent hook cwd updates so
+// a directory switch reported by a hook is not briefly reverted before
+// discovery observes it.
+func (d *Daemon) applyHookCwds(found []protocol.Session, now time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.hookCwds) == 0 {
+		return
+	}
+	for i := range found {
+		lease, ok := d.hookCwds[found[i].ID]
+		if !ok {
+			continue
+		}
+		if sameDirPath(found[i].Cwd, lease.cwd) || !lease.until.After(now) || existingAbsDir(lease.cwd) == "" {
+			delete(d.hookCwds, found[i].ID)
+			continue
+		}
+		found[i].Cwd = lease.cwd
+	}
+}
+
+func existingAbsDir(raw string) string {
+	if raw == "" || !filepath.IsAbs(raw) {
+		return ""
+	}
+	cleaned := filepath.Clean(raw)
+	info, err := os.Stat(cleaned)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return cleaned
+}
+
+func sameDirPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if a == b {
+		return true
+	}
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
+	}
+	return false
 }
 
 // canonicalHookSessionIDLocked maps an agent-native hook id onto the stable
@@ -1648,6 +1744,10 @@ func validateRequest(req protocol.Request) error {
 		protocol.ReqReadFileChunk:
 		if req.Offset < 0 || req.Offset > maxImageInput {
 			return fmt.Errorf("daemon: invalid file offset")
+		}
+		if (req.Type == protocol.ReqListChanges || req.Type == protocol.ReqFileDiff) &&
+			req.Scope != "" && req.Scope != "uncommitted" && req.Scope != "branch" {
+			return fmt.Errorf("daemon: invalid diff scope")
 		}
 		_, err := workspacePath(req.Path, req.Type == protocol.ReqListFiles || req.Type == protocol.ReqListChanges)
 		return err

@@ -101,9 +101,9 @@ export function RightPanel({ session, maximised, onMaximise, onClose }: {
       </div>
       <div className="panel-line" />
       <div className="panel-content">
-        {shown === "diff" && <DiffPanel key={session.id} session={session} />}
+        {shown === "diff" && <DiffPanel key={`${session.id}\0${session.cwd}`} session={session} />}
         {shown === "files" && <FilesPanel key={session.cwd} session={session} />}
-        {shown === "history" && <HistoryPanel key={session.id} session={session} />}
+        {shown === "history" && <HistoryPanel key={`${session.id}\0${session.cwd}`} session={session} />}
         {shown === "terminal" && <FolderTerminal key={session.cwd} folder={session.cwd} move="toBottom" />}
       </div>
     </aside>

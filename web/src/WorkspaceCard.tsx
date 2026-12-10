@@ -81,6 +81,19 @@ export function WorkspaceCard({ session, tab, folderGone, onEditor, onTerminal }
     gitReadFor.current = "";
   }, [session.id]);
 
+  const firstCwd = useRef(session.cwd);
+  useEffect(() => {
+    if (firstCwd.current === session.cwd) return;
+    firstCwd.current = session.cwd;
+    setStack([]);
+    setBranch(undefined);
+    setGitState(null);
+    setChanges([]);
+    setHidden(0);
+    gitReadFor.current = "";
+    known.current = { changes: 0, branch: false };
+  }, [session.cwd]);
+
   // Again as the agent works: a turn changes files long before it ends. A
   // burst of activity asks once, a second after it settles. The branch is
   // read again when a turn begins or ends, or after a git action.
@@ -88,7 +101,7 @@ export function WorkspaceCard({ session, tab, folderGone, onEditor, onTerminal }
     let live = true;
     const wait = known.current.changes > 0 || known.current.branch ? 1000 : 0;
     const timer = window.setTimeout(async () => {
-      const read = `${session.id}|${session.state}|${reread}`;
+      const read = `${session.id}|${session.cwd}|${session.state}|${reread}`;
       if (gitReadFor.current !== read) {
         gitReadFor.current = read;
         const state = await git("git_status", session.id).catch(() => null);
@@ -110,7 +123,7 @@ export function WorkspaceCard({ session, tab, folderGone, onEditor, onTerminal }
       live = false;
       clearTimeout(timer);
     };
-  }, [session.id, session.state, session.lastActivityAt, reread]);
+  }, [session.id, session.cwd, session.state, session.lastActivityAt, reread]);
 
   const open = expanded || stack.length > 0;
   const back = () => (stack.length ? setStack(stack.slice(0, -1)) : setExpanded(false));

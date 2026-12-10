@@ -94,11 +94,13 @@ export function HistoryPanel({ session }: { session: Session }) {
   useEffect(() => {
     void reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref, session.id]);
+  }, [ref, session.id, session.cwd]);
   useEffect(() => {
+    setRef(undefined);
+    setSelected(null);
     void readBranches();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.id]);
+  }, [session.id, session.cwd]);
 
   // Once the agent has been quiet for two seconds, or its turn begins or
   // ends; not as the tab opens, which reads the list anyway.
@@ -111,7 +113,7 @@ export function HistoryPanel({ session }: { session: Session }) {
     const timer = window.setTimeout(() => void update(), 2000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.state, session.lastActivityAt]);
+  }, [session.cwd, session.state, session.lastActivityAt]);
 
   // Back from a commit: the list scrolled to it.
   useEffect(() => {

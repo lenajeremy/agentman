@@ -8,7 +8,7 @@ export type ChangeTotals = { files: number; added: number; removed: number };
 /** Answers kept by row and its last activity: asked once per finished turn,
  *  not each time Today is drawn. */
 const known = new Map<string, ChangeTotals>();
-const stamp = (row: FleetRow) => `${row.key}\0${row.session.lastActivityAt}`;
+const stamp = (row: FleetRow) => `${row.key}\0${row.session.cwd}\0${row.session.lastActivityAt}`;
 
 /**
  * What each finished task changed, for Ready to review's "2 files +18 −6".

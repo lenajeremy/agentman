@@ -36,6 +36,10 @@ type ClaudeSource struct {
 	// models remembers each session's model so the transcript tail is not
 	// re-read on every one-second discovery sweep.
 	models *modelCache
+	// cwds remembers each session's live working directory from its transcript.
+	cwds *cwdCache
+	// processCwd reads a process's live OS working directory; injectable for tests.
+	processCwd func(int) string
 	// queue follows the messages each session's Claude is holding until its
 	// current step ends.
 	queue *claudeQueue
@@ -139,6 +143,8 @@ func NewClaudeSource(home string) (*ClaudeSource, error) {
 	return &ClaudeSource{
 		home:              home,
 		models:            newModelCache(),
+		cwds:              newCwdCache(),
+		processCwd:        liveProcessCwd,
 		queue:             newClaudeQueue(),
 		sessions:          map[string]claudeSession{},
 		questionSpecs:     map[string]claudeQuestionSpecCache{},
@@ -248,6 +254,11 @@ func (s *ClaudeSource) Discover(ctx context.Context) ([]protocol.Session, error)
 		return nil, err
 	}
 
+	paneCwds := make(map[string]string, len(panes))
+	for _, pane := range panes {
+		paneCwds[pane.Name] = pane.Cwd
+	}
+
 	for _, candidate := range candidates {
 		file, tmuxName := candidate.file, candidate.tmuxName
 		id := string(protocol.KindClaude) + ":" + file.SessionID
@@ -260,12 +271,15 @@ func (s *ClaudeSource) Discover(ctx context.Context) ([]protocol.Session, error)
 			inject = protocol.InjectTmux
 		}
 
+		transcript := s.transcriptPath(file.Cwd, file.SessionID)
+		cwd := s.liveCwd(file.Cwd, file.PID, transcript, paneCwds[tmuxName])
+
 		meta := protocol.Session{
 			ID:             id,
 			Kind:           protocol.KindClaude,
 			NativeID:       file.SessionID,
 			Name:           claudeName(file),
-			Cwd:            file.Cwd,
+			Cwd:            cwd,
 			State:          claudeState(file.Status),
 			Inject:         inject,
 			StartedAt:      file.StartedAt,
@@ -274,8 +288,6 @@ func (s *ClaudeSource) Discover(ctx context.Context) ([]protocol.Session, error)
 			// start — a dev server included — descends from this pid.
 			AgentPID: file.PID,
 		}
-
-		transcript := s.transcriptPath(file.Cwd, file.SessionID)
 
 		// Older CLIs report a session blocked on a permission prompt as
 		// "idle" (newer ones say "waiting"), and the registry never carries
@@ -348,10 +360,17 @@ func (s *ClaudeSource) Discover(ctx context.Context) ([]protocol.Session, error)
 	}
 
 	live := make(map[string]bool, len(next))
-	for id := range next {
+	liveTranscripts := make(map[string]bool, len(next))
+	for id, session := range next {
 		live[id] = true
+		if session.transcript != "" {
+			liveTranscripts[session.transcript] = true
+		}
 	}
 	s.models.forget(live)
+	if s.cwds != nil {
+		s.cwds.forget(liveTranscripts)
+	}
 	s.queue.forget(live)
 	s.limits.forget(live)
 	s.forgetClaudeQuestionSpecs(live)
@@ -471,6 +490,27 @@ func claudeName(file claudeSessionFile) string {
 		return base
 	}
 	return "claude"
+}
+
+// liveCwd returns the session's current working directory, tracking
+// EnterWorktree / ExitWorktree, Bash `cd`, OS chdir, and sibling-worktree edits
+// while preserving launchCwd when the session has not moved.
+func (s *ClaudeSource) liveCwd(launchCwd string, pid int, transcript, paneCwd string) string {
+	if s.cwds != nil {
+		if c := s.cwds.lookup(transcript, launchCwd, claudeTranscriptLiveCwd); c != "" {
+			if moved := preferLiveDir(launchCwd, c); moved != launchCwd {
+				return moved
+			}
+		}
+	}
+	procFn := s.processCwd
+	if procFn == nil {
+		procFn = liveProcessCwd
+	}
+	if moved := preferLiveDir(launchCwd, procFn(pid)); moved != launchCwd {
+		return moved
+	}
+	return preferLiveDir(launchCwd, paneCwd)
 }
 
 func claudeState(status string) protocol.State {

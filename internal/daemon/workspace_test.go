@@ -413,3 +413,114 @@ func TestALargeNewFileDiffFitsWhatTheAppAccepts(t *testing.T) {
 		t.Errorf("hunk header %q does not count the %d lines sent", header, lines)
 	}
 }
+
+func TestWorkspaceBranchDiffIncludesCommittedUncommittedAndUntracked(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.email", "test@example.com")
+	git("config", "user.name", "Test")
+	write(t, dir, "keep.go", "package main\nvar a = 1\n")
+	write(t, dir, "remove.go", "package main\nvar dead = true\n")
+	write(t, dir, "app/sub.go", "package app\nvar s = 1\n")
+	git("add", ".")
+	git("commit", "-qm", "base on main")
+
+	// Feature branch in a separate worktree (the primary multi-agent scenario).
+	wt := filepath.Join(t.TempDir(), "wt-feat")
+	git("worktree", "add", "-q", "-b", "feat/branch-diff", wt)
+
+	wtGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", wt}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("wt git %v: %v %s", args, err, out)
+		}
+	}
+	// Commit 1 on feature branch: edit keep.go, delete remove.go, add committed.go.
+	write(t, wt, "keep.go", "package main\nvar a = 2\n")
+	if err := os.Remove(filepath.Join(wt, "remove.go")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, wt, "committed.go", "package main\nvar c = 1\n")
+	wtGit("add", "-A")
+	wtGit("commit", "-qm", "feature commit")
+
+	// Additional uncommitted edit + untracked file in the worktree.
+	write(t, wt, "keep.go", "package main\nvar a = 3\n")
+	write(t, wt, "app/untracked.go", "package app\nvar u = 1\n")
+
+	d := workspaceDaemon(wt)
+
+	// Uncommitted scope only sees keep.go + app/untracked.go.
+	uncommitted := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqListChanges, SessionID: "codex:test",
+	})
+	if uncommitted.Type != protocol.EvtWorkspace || len(uncommitted.Workspace.Changes) != 2 {
+		t.Fatalf("uncommitted changes: %+v", uncommitted)
+	}
+
+	// Branch scope sees keep.go (net 1->3), remove.go (deleted), committed.go (added), app/untracked.go (untracked).
+	branch := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqListChanges, SessionID: "codex:test", Scope: "branch",
+	})
+	if branch.Type != protocol.EvtWorkspace {
+		t.Fatalf("branch changes error: %+v", branch)
+	}
+	if branch.Workspace.BaseBranch != "main" {
+		t.Fatalf("baseBranch = %q, want main", branch.Workspace.BaseBranch)
+	}
+	byPath := map[string]protocol.WorkspaceChange{}
+	for _, c := range branch.Workspace.Changes {
+		byPath[c.Path] = c
+	}
+	for _, want := range []string{"keep.go", "remove.go", "committed.go", "app/untracked.go"} {
+		if _, ok := byPath[want]; !ok {
+			t.Errorf("missing %q in branch changes: %+v", want, branch.Workspace.Changes)
+		}
+	}
+	if byPath["remove.go"].Status != "D" || byPath["committed.go"].Status != "A" || byPath["app/untracked.go"].Status != "??" {
+		t.Errorf("unexpected statuses: %+v", byPath)
+	}
+
+	// File diff in branch scope compares against merge-base (shows -var a = 1 and +var a = 3).
+	diff := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqFileDiff, SessionID: "codex:test", Path: "keep.go", Scope: "branch",
+	})
+	if diff.Type != protocol.EvtWorkspace || !strings.Contains(diff.Workspace.Diff, "-var a = 1") || !strings.Contains(diff.Workspace.Diff, "+var a = 3") {
+		t.Fatalf("branch keep.go diff: %+v", diff)
+	}
+
+	// Deleted file committed on branch still renders a deletion diff.
+	delDiff := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqFileDiff, SessionID: "codex:test", Path: "remove.go", Scope: "branch",
+	})
+	if delDiff.Type != protocol.EvtWorkspace || !strings.Contains(delDiff.Workspace.Diff, "-var dead = true") {
+		t.Fatalf("branch remove.go diff: %+v", delDiff)
+	}
+
+	// Untracked file in subdirectory works when session cwd is that subdirectory.
+	subDaemon := workspaceDaemon(filepath.Join(wt, "app"))
+	subBranch := subDaemon.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqListChanges, SessionID: "codex:test", Scope: "branch",
+	})
+	if subBranch.Type != protocol.EvtWorkspace || len(subBranch.Workspace.Changes) != 1 || subBranch.Workspace.Changes[0].Path != "untracked.go" {
+		t.Fatalf("subdirectory branch changes: %+v", subBranch)
+	}
+
+	// Invalid scope is rejected.
+	bad := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqListChanges, SessionID: "codex:test", Scope: "bogus",
+	})
+	if bad.Type != protocol.EvtError {
+		t.Fatalf("invalid scope should fail: %+v", bad)
+	}
+}
