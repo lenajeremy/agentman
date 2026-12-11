@@ -572,6 +572,20 @@ struct DropTarget: View {
     }
 }
 
+/// One expanded `@thread`, `@project`, or `#PR` context block appended by the
+/// daemon on send, parsed back out so user bubbles stay clean while keeping the
+/// attached context inspectable.
+struct SentReference: Equatable, Identifiable {
+    enum Kind: String, Equatable { case thread, project, pr }
+    var id: String
+    var kind: Kind
+    var title: String
+    var subtitle: String?
+    var agentKind: String?
+    var state: String?
+    var body: String
+}
+
 /// A message the user sent an agent, split into the images that went with
 /// it and its words. The daemon types each image's path ahead of the words,
 /// from the folder where it keeps them. A picture pasted into the agent's
@@ -581,11 +595,18 @@ struct SentMessage: Equatable {
     var images: [String] = []
     /// Files sent with it, named ahead of the words as @path.
     var files: [String] = []
+    /// Expanded `@thread`, `@project`, and `#PR` context attached by the daemon.
+    var references: [SentReference] = []
     var text: String
+
+    private static let refOpen = "<referenced_context>\nAttached context from Agentman mentions:"
+    private static let refClose = "</referenced_context>"
 
     init(_ message: String, attached: [String] = []) {
         images = attached
-        var rest = Substring(message)
+        let (stripped, refs) = SentMessage.extractReferences(from: message)
+        references = refs
+        var rest = Substring(stripped)
         while let end = rest.firstIndex(where: \.isWhitespace) ?? (rest.isEmpty ? nil : rest.endIndex) {
             let token = rest[..<end]
             if SentMessage.isKeptImage(token) {
@@ -598,6 +619,88 @@ struct SentMessage: Equatable {
             rest = rest[end...].drop(while: \.isWhitespace)
         }
         text = String(rest)
+    }
+
+    static func extractReferences(from message: String) -> (String, [SentReference]) {
+        guard let startRange = message.range(of: refOpen, options: .backwards) else {
+            return (message, [])
+        }
+        let tail = message[startRange.upperBound...]
+        guard let closeRange = tail.range(of: refClose, options: .backwards) else {
+            return (message, [])
+        }
+        let afterClose = tail[closeRange.upperBound...]
+        guard afterClose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (message, [])
+        }
+        let inner = String(tail[..<closeRange.lowerBound])
+        let refs = parseReferenceBlocks(inner)
+        let prefix = message[..<startRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (prefix, refs)
+    }
+
+    private static let blockPattern = try! NSRegularExpression(
+        pattern: #"<(thread|project|pull_request)\s+([^>]+)>\n([\s\S]*?)\n</\1>"#
+    )
+    private static let attrPattern = try! NSRegularExpression(
+        pattern: #"([a-z_]+)="([^"]*)""#
+    )
+
+    private static func parseReferenceBlocks(_ raw: String) -> [SentReference] {
+        let ns = raw as NSString
+        let matches = blockPattern.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        var out: [SentReference] = []
+        for (idx, match) in matches.enumerated() {
+            let tag = ns.substring(with: match.range(at: 1))
+            let attrRaw = ns.substring(with: match.range(at: 2))
+            let body = ns.substring(with: match.range(at: 3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            var attrs: [String: String] = [:]
+            let attrNS = attrRaw as NSString
+            for am in attrPattern.matches(in: attrRaw, range: NSRange(location: 0, length: attrNS.length)) {
+                attrs[attrNS.substring(with: am.range(at: 1))] = attrNS.substring(with: am.range(at: 2))
+            }
+            switch tag {
+            case "thread":
+                let name = attrs["name"] ?? attrs["id"] ?? "Thread"
+                let folder = attrs["folder"].map { ($0 as NSString).abbreviatingWithTildeInPath }
+                out.append(SentReference(
+                    id: "thread-\(attrs["id"] ?? "\(idx)")-\(idx)",
+                    kind: .thread,
+                    title: name,
+                    subtitle: folder,
+                    agentKind: attrs["agent"],
+                    state: nil,
+                    body: body
+                ))
+            case "project":
+                let name = attrs["name"] ?? "Project"
+                let path = attrs["path"].map { ($0 as NSString).abbreviatingWithTildeInPath }
+                out.append(SentReference(
+                    id: "project-\(name)-\(idx)",
+                    kind: .project,
+                    title: name,
+                    subtitle: path,
+                    agentKind: nil,
+                    state: nil,
+                    body: body
+                ))
+            case "pull_request":
+                let num = attrs["number"] ?? ""
+                let title = attrs["title"].map { $0.isEmpty ? "#\(num)" : "#\(num) \($0)" } ?? "#\(num)"
+                out.append(SentReference(
+                    id: "pr-\(num)-\(idx)",
+                    kind: .pr,
+                    title: title,
+                    subtitle: attrs["state"],
+                    agentKind: nil,
+                    state: attrs["state"],
+                    body: body
+                ))
+            default:
+                continue
+            }
+        }
+        return out
     }
 
     /// A file sent with a message: "@" and a path, to a file of the user's
@@ -647,6 +750,114 @@ struct SentFileChips: View {
                 .buttonStyle(.plain)
                 .help(path)
             }
+        }
+    }
+}
+
+/// Expanded `@thread`, `@project`, and `#PR` context chips shown above a sent
+/// user message; clicking inspects the exact context delivered to the agent.
+struct SentReferenceChips: View {
+    let references: [SentReference]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(references) { ref in
+                SentReferenceChip(reference: ref)
+            }
+        }
+    }
+}
+
+private struct SentReferenceChip: View {
+    let reference: SentReference
+    @State private var open = false
+
+    var body: some View {
+        Button {
+            open.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                SentReferenceIcon(reference: reference)
+                Text(reference.title)
+                    .font(Fonts.sans(12, .medium))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 220, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Palette.toolCard, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Palette.toolCardEdge, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Inspect attached \(reference.kind.rawValue) context")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            SentReferencePopover(reference: reference)
+        }
+    }
+}
+
+private struct SentReferencePopover: View {
+    let reference: SentReference
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                SentReferenceIcon(reference: reference)
+                Text(reference.title)
+                    .font(Fonts.sans(13, .semibold))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let subtitle = reference.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(Fonts.mono(11))
+                        .foregroundStyle(Palette.faint)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Divider()
+            ScrollView {
+                Text(reference.body)
+                    .font(Fonts.mono(11.5))
+                    .foregroundStyle(Palette.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 280)
+        }
+        .padding(12)
+        .frame(width: 420)
+    }
+}
+
+private struct SentReferenceIcon: View {
+    let reference: SentReference
+
+    var body: some View {
+        switch reference.kind {
+        case .thread:
+            if let agentKind = reference.agentKind, !agentKind.isEmpty {
+                AgentMark(kind: agentKind, size: 12)
+            } else {
+                VectorIcon(glyph: .sideChat, size: 12)
+                    .foregroundStyle(Palette.prompt)
+            }
+        case .project:
+            VectorIcon(glyph: .folder, size: 12.5)
+                .foregroundStyle(Palette.mention)
+        case .pr:
+            let glyph: VectorGlyph = reference.state == "MERGED" ? .gitMerge
+                : reference.state == "CLOSED" ? .gitPullRequestClosed : .gitPullRequest
+            let color: Color = reference.state == "OPEN" ? Palette.ok
+                : reference.state == "MERGED" ? Palette.skillTag : Palette.muted
+            VectorIcon(glyph: glyph, size: 12.5)
+                .foregroundStyle(color)
         }
     }
 }

@@ -118,8 +118,10 @@ type Daemon struct {
 	// links records session lineage (side chats, forks, cross-provider handoffs).
 	links *sessionLinks
 	// prs caches recent GitHub PR lists per repository for `#` mentions.
-	prs  prCache
-	sink Transport
+	prs prCache
+	// prDetails caches expanded `gh pr view` details for `#PR` mention context.
+	prDetails prDetailCache
+	sink      Transport
 
 	mu sync.Mutex
 	// sessions is the last discovered list, kept so hook events can be matched
@@ -1442,7 +1444,14 @@ func (d *Daemon) HandleFrom(
 				Error: "daemon: answer the pending question before sending a message",
 			}
 		}
-		mode, err := d.deliver(ctx, req.SessionID, req.Text, attachmentPaths)
+		cwd := current.Cwd
+		if cwd == "" {
+			if s, ok := d.resolveParentSession(ctx, req.SessionID); ok {
+				cwd = s.Cwd
+			}
+		}
+		text := d.appendMentionContext(ctx, cwd, req.Text, req.References)
+		mode, err := d.deliver(ctx, req.SessionID, text, attachmentPaths)
 		result := protocol.Event{
 			Type:      protocol.EvtSendResult,
 			SessionID: req.SessionID,
@@ -1753,7 +1762,7 @@ func validateRequest(req protocol.Request) error {
 			containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: invalid session launch")
 		}
-		return nil
+		return validateMentionRefs(req.References)
 	case protocol.ReqStartSideChat, protocol.ReqForkSession, protocol.ReqSwitchAgent:
 		if req.ClientID == "" || len(req.Text) > maxMessageBytes || containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: invalid session launch")
@@ -1842,7 +1851,7 @@ func validateRequest(req protocol.Request) error {
 		if containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: message contains terminal control characters")
 		}
-		return nil
+		return validateMentionRefs(req.References)
 	case protocol.ReqMoveQuestion:
 		if req.QuestionID == "" || req.Step < 1 || req.Step > 16 {
 			return fmt.Errorf("daemon: invalid question move")

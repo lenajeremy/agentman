@@ -1117,8 +1117,14 @@ private struct ThreadComposerBar: View {
                 break
             }
         }
-        // Files named with @ in the editor, by a path the agent can open.
-        if let mentions { text = mentions.resolve(text, folder: session.cwd) }
+        // Files named with @ in the editor, plus structured @thread/@project/#PR
+        // references expanded by the daemon before delivery.
+        var mentionRefs: [MentionRef] = []
+        if let mentions {
+            let resolved = mentions.resolveWithReferences(text, folder: session.cwd)
+            text = resolved.text
+            mentionRefs = resolved.references
+        }
         composer.sending = true
         onFollowEnd()
         let images = Attachments.encoded(composer.attachments)
@@ -1140,7 +1146,7 @@ private struct ThreadComposerBar: View {
             let words = ReplyQuotes.message(quotes: quoted, words: text)
             let message = references.isEmpty ? words
                 : references.joined(separator: " ") + (words.isEmpty ? "" : "\n\n" + words)
-            if await store.send(message, images: images, to: session.id) {
+            if await store.send(message, images: images, references: mentionRefs, to: session.id) {
                 composer.draft = ""
                 composer.attachments = []
                 if !quoted.isEmpty { quotes.wrappedValue = [] }
@@ -1627,6 +1633,9 @@ struct MessageRow: View {
                     }
                     if !sent.files.isEmpty {
                         SentFileChips(paths: sent.files)
+                    }
+                    if !sent.references.isEmpty {
+                        SentReferenceChips(references: sent.references)
                     }
                     if !sent.text.isEmpty {
                         HStack {

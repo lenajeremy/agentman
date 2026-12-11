@@ -211,11 +211,26 @@ struct DaemonRequest: Codable, Sendable {
     var seed: PrefsSeed?
     /// The relay to check, or switch to ("" is Agentman's own).
     var relayUrl: String?
+    /// Structured `@thread`, `@project`, and `#PR` mentions attached to a
+    /// `send_message` or `start_session` request for daemon-side context expansion.
+    var references: [MentionRef]?
 
     init(_ type: RequestType, sessionId: String? = nil) {
         self.type = type
         self.sessionId = sessionId
     }
+}
+
+/// A structured `@thread`, `@project`, or `#PR` reference sent alongside a
+/// prompt so the daemon expands real transcript, project, or PR context.
+struct MentionRef: Codable, Sendable, Equatable, Hashable {
+    var kind: String
+    var id: String?
+    var name: String?
+    var path: String?
+    var number: Int?
+    var branch: String?
+    var url: String?
 }
 
 // MARK: - Events

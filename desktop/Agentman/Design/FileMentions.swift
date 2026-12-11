@@ -358,36 +358,51 @@ final class FileMentions {
     // MARK: - Sending
 
     /// Expands `@file`, `@thread:...`, `@project:...`, and picked `#PR` tokens
-    /// into agent-readable references on send.
-    func resolve(_ text: String, folder: String?) -> String {
+    /// into readable inline text plus structured `MentionRef`s for daemon-side
+    /// context expansion (thread transcript, project git/tree, PR details).
+    func resolveWithReferences(_ text: String, folder: String?) -> (text: String, references: [MentionRef]) {
         let base = folder.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         var replacements: [(range: NSRange, value: String)] = []
+        var references: [MentionRef] = []
+        var seenKeys: Set<String> = []
+
         for chip in chips(in: text) {
             let absolute = root.appendingPathComponent(chip.path).standardizedFileURL.path
             var path = absolute
             if let base, absolute.hasPrefix(base + "/") { path = String(absolute.dropFirst(base.count + 1)) }
             replacements.append((chip.range, "@" + path))
         }
-        for ref in referenceChips(in: text) {
+        for ref in referenceChips(in: text).sorted(by: { $0.range.location < $1.range.location }) {
             switch ref.kind {
             case .thread:
                 let id = String(ref.token.dropFirst("@thread:".count))
                 if let t = knownThreads[id] {
-                    replacements.append((ref.range, "Thread \"\(t.name)\" (id: \(t.id), folder: \(t.cwd))"))
+                    replacements.append((ref.range, "Thread \"\(t.name)\""))
+                    if seenKeys.insert("thread:\(t.id)").inserted {
+                        references.append(MentionRef(kind: "thread", id: t.id, name: t.name, path: t.cwd))
+                    }
                 }
             case .project:
                 let key = String(ref.token.dropFirst("@project:".count))
                 if let p = knownProjects[key] {
-                    replacements.append((ref.range, p.folder))
+                    replacements.append((ref.range, "Project \"\(p.name)\""))
+                    if seenKeys.insert("project:\(p.folder)").inserted {
+                        references.append(MentionRef(kind: "project", name: p.name, path: p.folder))
+                    }
                 }
             case .pr:
                 if let num = Int(ref.token.dropFirst()), let pr = pickedPRs[num] {
-                    var details: [String] = []
-                    if !pr.title.isEmpty { details.append("\"\(pr.title)\"") }
-                    if let branch = pr.branch, !branch.isEmpty { details.append("branch: \(branch)") }
-                    if let url = pr.url, !url.isEmpty { details.append(url) }
-                    let summary = details.isEmpty ? "PR #\(pr.number)" : "PR #\(pr.number) (\(details.joined(separator: ", ")))"
+                    let summary = pr.title.isEmpty ? "PR #\(pr.number)" : "PR #\(pr.number) (\"\(pr.title)\")"
                     replacements.append((ref.range, summary))
+                    if seenKeys.insert("pr:\(pr.number)").inserted {
+                        references.append(MentionRef(
+                            kind: "pr",
+                            name: pr.title.isEmpty ? nil : pr.title,
+                            number: pr.number,
+                            branch: pr.branch,
+                            url: pr.url
+                        ))
+                    }
                 }
             }
         }
@@ -395,7 +410,13 @@ final class FileMentions {
         for item in replacements.sorted(by: { $0.range.location > $1.range.location }) {
             result = result.replacingCharacters(in: item.range, with: item.value) as NSString
         }
-        return result as String
+        return (result as String, references)
+    }
+
+    /// Expands `@file`, `@thread:...`, `@project:...`, and picked `#PR` tokens
+    /// into agent-readable text on send.
+    func resolve(_ text: String, folder: String?) -> String {
+        resolveWithReferences(text, folder: folder).text
     }
 }
 

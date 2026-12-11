@@ -542,10 +542,11 @@ final class AgentsStore {
 
     /// Sends a message to an agent. Returns whether the daemon took it.
     @discardableResult
-    func send(_ text: String, images: [InlineImage] = [], to sessionId: String) async -> Bool {
+    func send(_ text: String, images: [InlineImage] = [], references: [MentionRef] = [], to sessionId: String) async -> Bool {
         var request = DaemonRequest(.sendMessage, sessionId: sessionId)
         request.text = text
         request.images = images.isEmpty ? nil : images
+        request.references = references.isEmpty ? nil : references
         request.clientId = "mac-send-\(UUID().uuidString)"
         let status = await performWithStatus(request, for: sessionId)
         if status == .queued {
@@ -741,7 +742,7 @@ final class AgentsStore {
     /// Starts an agent in a folder in the user's home, with a first message
     /// if there is one, and opens it once it shows. Returns the problem, if
     /// any.
-    func startAgent(kind: String, folder: String, message: String) async -> String? {
+    func startAgent(kind: String, folder: String, message: String, references: [MentionRef] = []) async -> String? {
         let home = NSHomeDirectory()
         guard folder == home || folder.hasPrefix(home + "/") else {
             return "Choose a folder inside your home folder."
@@ -750,6 +751,7 @@ final class AgentsStore {
         request.kind = kind
         request.path = String(folder.dropFirst(home.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         request.text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.references = references.isEmpty ? nil : references
         request.clientId = "mac-start-\(UUID().uuidString)"
         do {
             let reply = try await client.request(request)

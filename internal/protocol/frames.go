@@ -386,6 +386,29 @@ type Request struct {
 	WithFile bool `json:"withFile,omitempty"`
 	// Manager is the settings on ReqManagerSetSettings.
 	Manager *ManagerSettings `json:"manager,omitempty"`
+	// References are structured @thread, @project, and #PR mentions attached
+	// to ReqSendMessage or ReqStartSession so the daemon can expand real
+	// context (transcript excerpts, workspace git/tree state, PR details)
+	// into the delivered prompt.
+	References []MentionRef `json:"references,omitempty"`
+}
+
+const (
+	MentionThread  = "thread"
+	MentionProject = "project"
+	MentionPR      = "pr"
+)
+
+// MentionRef names a thread, project, or pull request tagged in a composer
+// message so the daemon can expand live context before delivering the prompt.
+type MentionRef struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Number int    `json:"number,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	URL    string `json:"url,omitempty"`
 }
 
 /* ----------------------------- daemon → app ------------------------------ */

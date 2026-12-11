@@ -91,7 +91,7 @@ func formatMessageForHandoff(m protocol.Message) (handoffTurn, bool) {
 		}
 		return handoffTurn{role: "tool", text: "[" + summary + "]"}, true
 	}
-	text := sanitizeHandoffText(m.Text)
+	text := sanitizeHandoffText(stripReferencedContext(m.Text))
 	if text == "" {
 		return handoffTurn{}, false
 	}
@@ -108,6 +108,10 @@ func formatMessageForHandoff(m protocol.Message) (handoffTurn, bool) {
 }
 
 func (d *Daemon) collectHandoffTranscript(ctx context.Context, sessionID string) (opening string, recent []handoffTurn, omitted int) {
+	return d.collectHandoffTranscriptWithBudget(ctx, sessionID, handoffBudgetBytes, handoffOpeningBytes, handoffTurnBytes)
+}
+
+func (d *Daemon) collectHandoffTranscriptWithBudget(ctx context.Context, sessionID string, totalBudget, openingMax, turnMax int) (opening string, recent []handoffTurn, omitted int) {
 	var all []handoffTurn
 	cursor := ""
 	for range handoffMaxPages {
@@ -138,15 +142,16 @@ func (d *Daemon) collectHandoffTranscript(ctx context.Context, sessionID string)
 	openingIdx := -1
 	for i, t := range all {
 		if t.role == "user" {
-			opening = truncateUTF8(t.text, handoffOpeningBytes, "…")
+			opening = truncateUTF8(t.text, openingMax, "…")
 			openingIdx = i
 			break
 		}
 	}
 
-	budget := handoffBudgetBytes - len(opening)
-	if budget < 4096 {
-		budget = 4096
+	budget := totalBudget - len(opening)
+	minFloor := min(4096, max(512, totalBudget/2))
+	if budget < minFloor {
+		budget = minFloor
 	}
 	var kept []handoffTurn // newest-first while filling budget
 	used := 0
@@ -158,7 +163,7 @@ func (d *Daemon) collectHandoffTranscript(ctx context.Context, sessionID string)
 			omitted++
 			continue
 		}
-		t.text = truncateUTF8(t.text, handoffTurnBytes, "…")
+		t.text = truncateUTF8(t.text, turnMax, "…")
 		cost := len(t.text) + 16
 		if used+cost > budget && len(kept) >= 2 {
 			omitted += i + 1
@@ -191,9 +196,11 @@ func gitContextSummary(ctx context.Context, cwd string) string {
 	}
 	if out, _, err := runGit(ctx, cwd, "status", "--porcelain=v1", "--untracked-files=normal"); err == nil {
 		var files []string
-		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
+		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			if hasPrivatePathSegment(porcelainFilePath(line)) {
 				continue
 			}
 			files = append(files, sanitizeHandoffText(line))
