@@ -121,7 +121,7 @@ func (m *Manager) changeTitles(ctx context.Context, req protocol.Request) protoc
 	}
 	model, err := m.model(ctx)
 	if err != nil {
-		return protocol.Event{Type: protocol.EvtError, Error: "Agentman needs an API key to title changes"}
+		return protocol.Event{Type: protocol.EvtError, Error: "Agentman needs a subscription or API key to title changes"}
 	}
 	select {
 	case m.titles.slots <- struct{}{}:

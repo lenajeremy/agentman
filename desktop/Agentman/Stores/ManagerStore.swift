@@ -114,12 +114,34 @@ final class ManagerStore {
     }
 
     var thinking: Bool { status.state == "thinking" }
-    /// Agentman can run, having its key: it speaks for the agents.
+    /// Agentman can run, having a subscription or API key: it speaks for the agents.
     var on: Bool { settings?.keySet ?? status.keySet }
     var needsKey: Bool { settings.map { !$0.keySet } ?? (status.state == "needs_key") }
+    /// The active CLI subscription powering Agentman, if any ("claude", "codex", "agy", "gemini").
+    var activeSubscription: String? {
+        let sub = settings?.activeSubscription ?? status.activeSubscription
+        return (sub?.isEmpty == false) ? sub : nil
+    }
+    /// Local CLI subscriptions installed on this Mac.
+    var availableSubscriptions: [SubscriptionOption] {
+        (settings?.subscriptions ?? []).filter(\.available)
+    }
+    /// Friendly name of the active subscription, if one is powering Agentman.
+    var activeSubscriptionName: String? {
+        guard let id = activeSubscription else { return nil }
+        return settings?.subscriptions?.first(where: { $0.id == id })?.name ?? id.capitalized
+    }
     /// The engine Agentman's conversation runs on.
     var provider: String {
         settings?.provider ?? settings.map { ManagerSettings.provider(of: $0.chatModel) } ?? "anthropic"
+    }
+
+    /// Selects a subscription ("", "claude", "codex", "agy", "gemini", or "api_key")
+    /// and saves immediately. Returns the problem, if any.
+    func selectSubscription(_ id: String) async -> String? {
+        guard var next = settings else { return "Agentman isn't connected." }
+        next.subscription = id.isEmpty ? nil : id
+        return await save(next)
     }
 
     /// Loads everything afresh: on connecting, and after a reconnect.

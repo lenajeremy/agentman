@@ -909,53 +909,76 @@ private struct ManagerComposer: View {
     }
 }
 
-/// Where the API key goes on the entry page, in place of the message box
-/// until there is one.
+/// Where the user picks a subscription or enters an optional API key on the
+/// entry page until Agentman can run.
 private struct KeyBox: View {
     @Environment(AgentsStore.self) private var store
     @State private var key = ""
     @State private var saving = false
     @State private var problem: String?
+    @State private var showAPIKey = false
 
     private var gemini: Bool { store.manager.provider == "gemini" }
+    private var subs: [SubscriptionOption] { store.manager.availableSubscriptions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // What Agentman is and why it needs a key, before the key.
             VStack(alignment: .leading, spacing: 5) {
-                Text("Agentman needs an API key")
+                Text(subs.isEmpty ? "Connect a subscription or API key" : "Pick a subscription for Agentman")
                     .font(TextStyle.bodyMedium)
                     .foregroundStyle(Palette.text)
-                Text("Agentman monitors your agents, handles routine requests, and notifies you when you're needed. "
-                     + "Uses your \(gemini ? "Gemini" : "Anthropic") API key, stored in macOS Keychain and sent only to \(gemini ? "Google" : "Anthropic").")
+                Text(subs.isEmpty
+                     ? "Agentman monitors your agents, handles routine requests, and notifies you when you're needed. "
+                       + "Run it on Claude Code, Codex, Antigravity, or Gemini CLI with no API key, or paste your \(gemini ? "Gemini" : "Anthropic") key."
+                     : "No API key needed. Choose which of your subscriptions powers Agentman, or switch later in Settings.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 6)
-            HStack(spacing: 10) {
-                Image(systemName: "key")
-                    .foregroundStyle(Palette.muted)
-                SecureField(gemini ? "Paste your Gemini API key" : "Paste your Anthropic API key", text: $key)
-                    .textFieldStyle(.plain)
-                    .font(Fonts.sans(15))
-                    .onSubmit(save)
-                    .padding(.vertical, 9)
-                Button(action: save) {
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Palette.onInverse)
-                        .frame(width: 32, height: 32)
-                        .background(Palette.inverse.opacity(key.isEmpty ? 0.25 : 1), in: Circle())
+
+            if !subs.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(subs) { sub in
+                        Button(sub.name) { pick(sub.id) }
+                            .buttonStyle(.brandSecondary)
+                            .disabled(saving)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || saving)
+                .padding(.horizontal, 6)
             }
-            .padding(.leading, 20)
-            .padding(.trailing, 8)
-            .padding(.vertical, 9)
-            .edged(26, depth: 3)
-            .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
+
+            if subs.isEmpty || showAPIKey {
+                HStack(spacing: 10) {
+                    Image(systemName: "key")
+                        .foregroundStyle(Palette.muted)
+                    SecureField(gemini ? "Paste your Gemini API key" : "Paste your Anthropic API key", text: $key)
+                        .textFieldStyle(.plain)
+                        .font(Fonts.sans(15))
+                        .onSubmit(save)
+                        .padding(.vertical, 9)
+                    Button(action: save) {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Palette.onInverse)
+                            .frame(width: 32, height: 32)
+                            .background(Palette.inverse.opacity(key.isEmpty ? 0.25 : 1), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || saving)
+                }
+                .padding(.leading, 20)
+                .padding(.trailing, 8)
+                .padding(.vertical, 9)
+                .edged(26, depth: 3)
+                .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
+            } else {
+                Button("Use an API key instead") { showAPIKey = true }
+                    .buttonStyle(.plain)
+                    .font(TextStyle.caption)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 6)
+            }
             if let problem {
                 Text(problem)
                     .font(TextStyle.caption)
@@ -964,11 +987,24 @@ private struct KeyBox: View {
         }
     }
 
+    private func pick(_ subID: String) {
+        saving = true
+        problem = nil
+        Task {
+            problem = await store.manager.selectSubscription(subID)
+            saving = false
+        }
+    }
+
     private func save() {
         let value = key.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return }
         saving = true
         Task {
+            if var next = store.manager.settings {
+                next.subscription = "api_key"
+                _ = await store.manager.save(next)
+            }
             problem = await store.manager.setKey(value, provider: store.manager.provider)
             if problem == nil { key = "" }
             saving = false

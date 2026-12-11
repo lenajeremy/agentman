@@ -28,7 +28,7 @@ func (m *Manager) CommitMessage(ctx context.Context, diff string) (string, error
 	}
 	model, err := m.model(ctx)
 	if err != nil {
-		return "", errors.New("Agentman needs an API key to write one; write the message yourself")
+		return "", errors.New("pick a subscription or API key in Settings to write one, or write the message yourself")
 	}
 	params := anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(titleModelFor(m.currentSettings().ChatModel)),

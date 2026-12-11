@@ -306,14 +306,33 @@ type ManagerSettings struct {
 	// know or do. Both go into its prompt.
 	Style        string `json:"style"`
 	Instructions string `json:"instructions"`
-	// KeySet reports whether the chat model's engine has its API key, so
-	// Agentman can run. Read only.
+	// KeySet reports whether Agentman has a working subscription or API key so
+	// it can run. Read only.
 	KeySet bool `json:"keySet"`
 	// Provider is the chat model's engine, "anthropic" or "gemini"; the two
 	// below report each engine's key. Read only.
 	Provider        string `json:"provider,omitempty"`
 	AnthropicKeySet bool   `json:"anthropicKeySet"`
 	GeminiKeySet    bool   `json:"geminiKeySet"`
+	// Subscription selects which local CLI subscription powers Agentman:
+	// "" (auto — uses an available subscription if present, else API key),
+	// "claude", "codex", "agy", "gemini", or "api_key".
+	Subscription string `json:"subscription,omitempty"`
+	// ActiveSubscription is the subscription currently powering Agentman
+	// ("claude", "codex", "agy", "gemini"), or "" when running on an API key.
+	// Read only.
+	ActiveSubscription string `json:"activeSubscription,omitempty"`
+	// Subscriptions lists the supported local agent subscriptions and whether
+	// each CLI is installed on this Mac. Read only.
+	Subscriptions []SubscriptionOption `json:"subscriptions,omitempty"`
+}
+
+// SubscriptionOption is one user CLI subscription that can run Agentman
+// without requiring a separate API key.
+type SubscriptionOption struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Available bool   `json:"available"`
 }
 
 // How much Agentman does by itself in a folder.
@@ -511,8 +530,10 @@ type ManagerStatus struct {
 	// State is "idle", "thinking", "needs_key" or "error".
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`
-	// KeySet reports whether an API key is stored.
+	// KeySet reports whether a subscription or API key is ready.
 	KeySet bool `json:"keySet"`
+	// ActiveSubscription names the CLI subscription running Agentman, if any.
+	ActiveSubscription string `json:"activeSubscription,omitempty"`
 }
 
 // Brief is Agentman's living summary of one agent: what it is doing, and

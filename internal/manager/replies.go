@@ -51,8 +51,7 @@ func typedReply(card *protocol.ManagerCard, req protocol.Request) string {
 // Agentman act on them. The caller holds m.cardMu.
 func (m *Manager) replyThroughAgentmanLocked(ctx context.Context, entry protocol.ManagerEntry, text string) protocol.Event {
 	if _, err := m.model(ctx); err != nil {
-		return protocol.Event{Type: protocol.EvtError, Error: "Add your " + providerName(providerOf(m.currentSettings().ChatModel)) +
-			" API key in Settings first, so Agentman can act on your reply."}
+		return protocol.Event{Type: protocol.EvtError, Error: m.setupNeededMessage()}
 	}
 	card := entry.Card
 	closed := m.closeCardLocked(entry, protocol.CardAnswered, "You replied to Agentman")

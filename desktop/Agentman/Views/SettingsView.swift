@@ -239,23 +239,28 @@ private struct GeneralPage: View {
     var body: some View {
         // Agentman's API keys are on the Keys page, with the agents' keys.
         AppearanceSection()
-        NewTaskSection()
-        EditorSection()
 
         if let binding = Binding($draft) {
-            SettingsSection(title: "Models", footer: missingKeyNote(binding.wrappedValue)) {
-                SettingsRow(title: "Conversation", detail: "Used for chatting with Agentman and managing your agents.") {
-                    modelPicker(binding.chatModel)
+            SettingsSection(title: "Agentman", footer: subscriptionFooter(binding.wrappedValue)) {
+                SettingsRow(title: "Run with", detail: "Use one of your agent subscriptions instead of an API key.", divider: false) {
+                    subscriptionPicker(binding)
                 }
-                SettingsRow(title: "Briefs", detail: "Summarizes each agent after a turn.") {
-                    modelPicker(binding.briefModel)
-                }
-                SettingsRow(title: "Effort", detail: "Reasoning depth for the conversation model.", divider: false) {
-                    Picker("", selection: binding.effort) {
-                        ForEach(Choices.efforts, id: \.self) { Text($0 == "xhigh" ? "Extra high" : $0.capitalized).tag($0) }
+            }
+            if usingAPIKey(binding.wrappedValue) {
+                SettingsSection(title: "Models", footer: missingKeyNote(binding.wrappedValue)) {
+                    SettingsRow(title: "Conversation", detail: "Used for chatting with Agentman and managing your agents.") {
+                        modelPicker(binding.chatModel)
                     }
-                    .labelsHidden()
-                    .fixedSize()
+                    SettingsRow(title: "Briefs", detail: "Summarizes each agent after a turn.") {
+                        modelPicker(binding.briefModel)
+                    }
+                    SettingsRow(title: "Effort", detail: "Reasoning depth for the conversation model.", divider: false) {
+                        Picker("", selection: binding.effort) {
+                            ForEach(Choices.efforts, id: \.self) { Text($0 == "xhigh" ? "Extra high" : $0.capitalized).tag($0) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
                 }
             }
             SettingsSection(title: "Briefs") {
@@ -267,6 +272,8 @@ private struct GeneralPage: View {
                 }
             }
         }
+        NewTaskSection()
+        EditorSection()
         CommandLineSection()
         WelcomeAgainSection()
         about
@@ -276,9 +283,71 @@ private struct GeneralPage: View {
         AboutSection()
     }
 
+    private var subscriptionOptions: [SubscriptionOption] {
+        if let listed = store.manager.settings?.subscriptions, !listed.isEmpty {
+            return listed
+        }
+        return [
+            SubscriptionOption(id: "claude", name: "Claude Code", available: false),
+            SubscriptionOption(id: "codex", name: "Codex", available: false),
+            SubscriptionOption(id: "agy", name: "Antigravity", available: false),
+            SubscriptionOption(id: "gemini", name: "Gemini CLI", available: false),
+        ]
+    }
+
+    private func effectiveSubscription(_ draft: ManagerSettings) -> String? {
+        let choice = draft.subscription ?? ""
+        if choice == "api_key" { return nil }
+        if !choice.isEmpty {
+            return subscriptionOptions.first(where: { $0.id == choice && $0.available })?.id
+        }
+        return subscriptionOptions.first(where: \.available)?.id ?? store.manager.activeSubscription
+    }
+
+    private func usingAPIKey(_ draft: ManagerSettings) -> Bool {
+        effectiveSubscription(draft) == nil
+    }
+
+    private func subscriptionFooter(_ draft: ManagerSettings) -> String {
+        let choice = draft.subscription ?? ""
+        if choice == "api_key" {
+            return "Using your own API key from Keys."
+        }
+        if let activeID = effectiveSubscription(draft),
+           let opt = subscriptionOptions.first(where: { $0.id == activeID }) {
+            return "Using your \(opt.name) subscription. No API key needed."
+        }
+        if !choice.isEmpty, let opt = subscriptionOptions.first(where: { $0.id == choice }), !opt.available {
+            return "\(opt.name) isn't installed on this Mac. Pick another subscription or use an API key."
+        }
+        return "No supported agent CLI detected yet. Sign in to Claude Code, Codex, Antigravity, or Gemini CLI, or switch to API key."
+    }
+
+    private func subscriptionPicker(_ binding: Binding<ManagerSettings>) -> some View {
+        let selection = Binding<String>(
+            get: { binding.wrappedValue.subscription ?? "" },
+            set: { binding.wrappedValue.subscription = $0.isEmpty ? nil : $0 }
+        )
+        return Picker("", selection: selection) {
+            Text("Automatic").tag("")
+            Divider()
+            Section("Subscriptions") {
+                ForEach(subscriptionOptions) { opt in
+                    Text(opt.available ? opt.name : "\(opt.name) (not installed)")
+                        .tag(opt.id)
+                }
+            }
+            Divider()
+            Text("API key").tag("api_key")
+        }
+        .labelsHidden()
+        .fixedSize()
+    }
+
     /// A model on an engine without its key cannot run; say so under the
     /// pickers rather than when the first reply fails.
     private func missingKeyNote(_ draft: ManagerSettings) -> String? {
+        guard usingAPIKey(draft) else { return nil }
         let settings = store.manager.settings
         let keys = ["anthropic": settings?.anthropicKeySet ?? settings?.keySet == true,
                     "gemini": settings?.geminiKeySet == true]

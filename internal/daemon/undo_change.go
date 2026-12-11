@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -128,4 +129,59 @@ func undoLines(text string, undo protocol.UndoChange) (string, bool) {
 		joined += "\n"
 	}
 	return joined, true
+}
+
+// undoFile discards all uncommitted changes to a single file in the session's
+// working tree: removes untracked files safely through os.Root, and restores
+// tracked files to HEAD via git checkout/reset.
+func (d *Daemon) undoFile(ctx context.Context, req protocol.Request) protocol.Event {
+	fail := func(message string) protocol.Event {
+		return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: message}
+	}
+	d.mu.Lock()
+	session, known := d.sessions[req.SessionID]
+	d.mu.Unlock()
+	if !known || session.Cwd == "" {
+		return fail("that session is no longer available")
+	}
+	rel, err := workspacePath(req.Path, false)
+	if err != nil {
+		return fail(err.Error())
+	}
+	root, err := os.OpenRoot(session.Cwd)
+	if err != nil {
+		return fail("the session directory is unavailable")
+	}
+	defer root.Close()
+	if err := rejectWorkspaceSymlinks(root, rel, true); err != nil {
+		return fail(err.Error())
+	}
+
+	status, _, err := runGit(ctx, session.Cwd, "status", "--porcelain=v1", "--no-renames", "--", rel)
+	if err != nil {
+		return fail(err.Error())
+	}
+	trimmed := strings.TrimRight(status, "\r\n")
+	if trimmed == "" {
+		return protocol.Event{Type: protocol.EvtChangeUndone, SessionID: req.SessionID, Path: req.Path}
+	}
+	if strings.HasPrefix(trimmed, "?? ") {
+		if err := root.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fail("that file couldn't be removed")
+		}
+		return protocol.Event{Type: protocol.EvtChangeUndone, SessionID: req.SessionID, Path: req.Path}
+	}
+	// Newly staged file not present in HEAD: unstage and remove.
+	if strings.HasPrefix(trimmed, "A") {
+		_, _, _ = runGit(ctx, session.Cwd, "reset", "HEAD", "--", rel)
+		if err := root.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fail("that file couldn't be removed")
+		}
+		return protocol.Event{Type: protocol.EvtChangeUndone, SessionID: req.SessionID, Path: req.Path}
+	}
+	// Tracked file (modified, staged, or deleted): restore both index and worktree from HEAD.
+	if _, _, err := runGit(ctx, session.Cwd, "checkout", "HEAD", "--", rel); err != nil {
+		return fail("that file couldn't be reverted")
+	}
+	return protocol.Event{Type: protocol.EvtChangeUndone, SessionID: req.SessionID, Path: req.Path}
 }

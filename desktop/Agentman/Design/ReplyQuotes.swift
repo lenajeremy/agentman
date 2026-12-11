@@ -375,26 +375,31 @@ struct QuoteStrip: View {
 
     /// Lines of a file: their name and span on a small chip.
     private func chip(_ quote: ReplyQuote, label: String) -> some View {
-        HStack(spacing: 6) {
+        let filenamePart = label.split(separator: " ", maxSplits: 1).first.map(String.init) ?? label
+        let hasFileExt = filenamePart.contains(".")
+        return HStack(spacing: 6) {
+            if hasFileExt {
+                ReviewFileDot.dot(filenamePart, size: 6)
+            }
             Text(label)
-                .font(Fonts.mono(11.5))
-                .foregroundStyle(Palette.needsYouText)
+                .font(Fonts.mono(11.5, .medium))
+                .foregroundStyle(GuideInk.orangeText)
                 .lineLimit(1)
             Button {
                 withAnimation(.easeOut(duration: 0.12)) { quotes.removeAll { $0.id == quote.id } }
             } label: {
-                VectorIcon(glyph: .close, size: 9, lineWidth: 1.6)
-                    .foregroundStyle(Palette.needsYouText.opacity(0.8))
+                VectorIcon(glyph: .close, size: 8.5, lineWidth: 1.6)
+                    .foregroundStyle(GuideInk.orangeText.opacity(0.85))
                     .frame(width: 12, height: 12)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Remove")
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 9)
         .frame(height: 24)
-        .background(Palette.needsYouWash, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.needsYouEdge))
+        .background(GuideInk.orangePillBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(GuideInk.orangePillEdge, lineWidth: 1))
         .fixedSize()
         .help(quote.text)
         .accessibilityLabel("About \(label)")

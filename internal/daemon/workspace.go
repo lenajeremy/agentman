@@ -363,7 +363,7 @@ func listChanges(ctx context.Context, cwd string, root *os.Root, rel string) ([]
 			hidden++
 			continue
 		}
-		changes = append(changes, protocol.WorkspaceChange{Path: name, Status: item[:2]})
+		changes = append(changes, protocol.WorkspaceChange{Path: name, Status: item[:2], Category: classifyChangePath(name)})
 		if len(changes) >= maxDirectoryEntries {
 			truncated = true
 			break
@@ -670,7 +670,7 @@ func listBranchChanges(ctx context.Context, cwd string, root *os.Root, rel strin
 			hidden++
 			continue
 		}
-		change := protocol.WorkspaceChange{Path: name, Status: fields[4][:1]}
+		change := protocol.WorkspaceChange{Path: name, Status: fields[4][:1], Category: classifyChangePath(name)}
 		if count, ok := counts[name]; ok {
 			change.Added, change.Removed = count[0], count[1]
 		}
@@ -702,9 +702,10 @@ func listBranchChanges(ctx context.Context, cwd string, root *os.Root, rel strin
 					continue
 				}
 				changes = append(changes, protocol.WorkspaceChange{
-					Path:   name,
-					Status: "??",
-					Added:  countLines(root, name),
+					Path:     name,
+					Status:   "??",
+					Category: classifyChangePath(name),
+					Added:    countLines(root, name),
 				})
 				seen[name] = true
 				if len(changes) >= maxDirectoryEntries {

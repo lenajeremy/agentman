@@ -124,3 +124,96 @@ struct DiffRow: Identifiable, Hashable, Sendable {
         return path.split(separator: "/").last.map(String.init) ?? String(path)
     }
 }
+
+/// One unified diff hunk parsed with its exact line bounds and UndoChange
+/// payload so Guided Review can spotlight linked lines, quote ranges, and
+/// revert a single hunk cleanly via `undo_change`.
+struct DiffHunk: Identifiable, Hashable, Sendable {
+    let id: Int
+    let oldStart: Int
+    let newStart: Int
+    let newEnd: Int
+    let oldLines: [String]
+    let newLines: [String]
+    let rows: [DiffRow]
+
+    var undoChange: UndoChange {
+        UndoChange(newStart: newStart, newLines: newLines, oldLines: oldLines)
+    }
+
+    /// True if `line` (1-based in the new file) falls inside this hunk.
+    func contains(newLine line: Int) -> Bool {
+        guard line > 0 else { return false }
+        return line >= newStart && line <= max(newStart, newEnd)
+    }
+
+    /// Best matching hunk for an optional start/end line range, falling back to
+    /// the closest hunk when the line is slightly outside.
+    static func matching(startLine: Int?, endLine: Int?, in hunks: [DiffHunk]) -> DiffHunk? {
+        guard !hunks.isEmpty else { return nil }
+        guard let start = startLine, start > 0 else { return hunks.first }
+        let end = max(start, endLine ?? start)
+        if let exact = hunks.first(where: { $0.newStart <= end && max($0.newStart, $0.newEnd) >= start }) {
+            return exact
+        }
+        return hunks.min(by: { abs($0.newStart - start) < abs($1.newStart - start) })
+    }
+
+    static func parse(_ diff: String) -> [DiffHunk] {
+        let rows = DiffRow.parse(diff)
+        let header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+        var hunks: [DiffHunk] = []
+        var currentOldStart = 0
+        var currentNewStart = 0
+        var currentRows: [DiffRow] = []
+        var oldLines: [String] = []
+        var newLines: [String] = []
+        var inHunk = false
+
+        func flush() {
+            guard inHunk else { return }
+            let lastNew = currentRows.compactMap(\.newNumber).max() ?? currentNewStart
+            hunks.append(DiffHunk(
+                id: hunks.count,
+                oldStart: currentOldStart,
+                newStart: currentNewStart,
+                newEnd: max(currentNewStart, lastNew),
+                oldLines: oldLines,
+                newLines: newLines,
+                rows: currentRows
+            ))
+            currentRows = []
+            oldLines = []
+            newLines = []
+        }
+
+        for row in rows {
+            switch row.kind {
+            case .meta:
+                continue
+            case .hunk:
+                flush()
+                if let m = row.text.firstMatch(of: header) {
+                    currentOldStart = Int(m.1) ?? 0
+                    currentNewStart = Int(m.2) ?? 0
+                    inHunk = true
+                }
+            case .context:
+                guard inHunk else { continue }
+                currentRows.append(row)
+                oldLines.append(row.text)
+                newLines.append(row.text)
+            case .remove:
+                guard inHunk else { continue }
+                currentRows.append(row)
+                oldLines.append(row.text)
+            case .add:
+                guard inHunk else { continue }
+                currentRows.append(row)
+                newLines.append(row.text)
+            }
+        }
+        flush()
+        return hunks
+    }
+}

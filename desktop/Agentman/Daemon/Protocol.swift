@@ -89,6 +89,9 @@ enum RequestType: String, Codable, Sendable {
     case stopServer = "stop_server"
     case toolsTitle = "tools_title"
     case changeTitles = "change_titles"
+    case undoChange = "undo_change"
+    case undoFile = "undo_file"
+    case reviewGuide = "review_guide"
     case managerSend = "manager_send"
     case managerHistory = "manager_history"
     case managerStop = "manager_stop"
@@ -216,6 +219,8 @@ struct DaemonRequest: Codable, Sendable {
     /// Structured `@thread`, `@project`, and `#PR` mentions attached to a
     /// `send_message` or `start_session` request for daemon-side context expansion.
     var references: [MentionRef]?
+    /// One diff hunk to revert, on `undo_change`.
+    var undo: UndoChange?
 
     init(_ type: RequestType, sessionId: String? = nil) {
         self.type = type
@@ -331,6 +336,113 @@ struct DaemonEvent: Codable, Sendable {
     var prs: [PullRequest]?
     /// The editor's language servers, on "lsp_status".
     var languages: LanguagesState?
+    /// Structured Guided Review walkthrough answering "review_guide".
+    var reviewGuide: ReviewGuide?
+}
+
+/// One diff hunk to revert in `undo_change`.
+struct UndoChange: Codable, Sendable, Equatable {
+    var newStart: Int
+    var newLines: [String]
+    var oldLines: [String]
+}
+
+/// File category used by Guided Review and grouped Diff views.
+enum ChangeCategory: String, Codable, Sendable, CaseIterable, Hashable {
+    case code
+    case tests
+    case generated
+
+    var title: String {
+        switch self {
+        case .code: "Code"
+        case .tests: "Tests"
+        case .generated: "Generated"
+        }
+    }
+
+    /// Client-side fallback matching daemon's `classifyChangePath` when talking
+    /// to an older daemon that omits `category`.
+    static func classify(_ path: String) -> ChangeCategory {
+        let lower = path.lowercased()
+        let base = (lower as NSString).lastPathComponent
+        let parts = lower.split(separator: "/").dropLast().map(String.init)
+        let genExact: Set<String> = [
+            "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb",
+            "cargo.lock", "gemfile.lock", "poetry.lock", "uv.lock", "composer.lock",
+            "go.sum", "podfile.lock", "package.resolved", "flake.lock", "project.pbxproj",
+            "contents.xcworkspacedata",
+        ]
+        let genSuffixes = [".pb.go", "_pb2.py", "_gen.go", ".gen.go", ".gen.ts", ".gen.tsx",
+                           ".generated.go", ".generated.ts", ".generated.tsx", ".generated.swift",
+                           ".g.dart", ".freezed.dart", ".snap", ".min.js", ".min.css", ".lock", ".lockb"]
+        let genDirs: Set<String> = ["generated", "__generated__", "__snapshots__", "snapshots",
+                                    "dist", "build", ".next", "vendor", "fixtures", "__fixtures__"]
+        if genExact.contains(base) || genSuffixes.contains(where: { base.hasSuffix($0) }) ||
+            ((base.contains("fixture") || base.contains("snapshot")) && (base.hasSuffix(".json") || base.hasSuffix(".yaml") || base.hasSuffix(".yml"))) ||
+            parts.contains(where: { genDirs.contains($0) }) {
+            return .generated
+        }
+        let testSuffixes = ["_test.go", "_test.py", "_test.rs", "_test.rb", "_spec.rb",
+                            "tests.swift", "test.swift", "tests.kt", "test.kt", "tests.java", "test.java",
+                            ".test.ts", ".test.tsx", ".test.js", ".test.jsx", ".spec.ts", ".spec.tsx",
+                            ".spec.js", ".spec.jsx", ".cy.ts", ".cy.js"]
+        let testDirs: Set<String> = ["test", "tests", "__tests__", "__mocks__", "testdata", "e2e", "cypress", "playwright", "integration"]
+        if (base.hasPrefix("test_") && base.hasSuffix(".py")) ||
+            testSuffixes.contains(where: { base.hasSuffix($0) }) ||
+            parts.contains(where: { testDirs.contains($0) || $0.hasSuffix("tests") || $0.hasSuffix("uitests") }) {
+            return .tests
+        }
+        return .code
+    }
+}
+
+/// Structured Guided Review walkthrough for a session's changes.
+struct ReviewGuide: Codable, Sendable, Equatable, Hashable {
+    var headline: String
+    var summary: String?
+    var chapters: [ReviewChapter]
+    var scope: String?
+    var baseBranch: String?
+    var diffHash: String
+    var generatedAt: Int64
+    var source: String?
+    var note: String?
+    var codeFiles: Int
+    var testFiles: Int
+    var generatedFiles: Int
+    var codeAdded: Int
+    var codeRemoved: Int
+    var testAdded: Int
+    var testRemoved: Int
+    var genAdded: Int
+    var genRemoved: Int
+
+    var hiddenNonCodeCount: Int { testFiles + generatedFiles }
+    var totalFiles: Int { codeFiles + testFiles + generatedFiles }
+    var totalAdded: Int { codeAdded + testAdded + genAdded }
+    var totalRemoved: Int { codeRemoved + testRemoved + genRemoved }
+}
+
+/// One narrative chapter grouping related file changes.
+struct ReviewChapter: Codable, Sendable, Equatable, Hashable, Identifiable {
+    var id: String
+    var index: Int
+    var title: String
+    var summary: String
+    var links: [ReviewLink]?
+    var files: [String]
+}
+
+/// An inline clickable phrase inside a chapter summary anchored to a diff hunk.
+struct ReviewLink: Codable, Sendable, Equatable, Hashable, Identifiable {
+    var text: String
+    var path: String
+    var startLine: Int?
+    var endLine: Int?
+    var highlight: String?
+
+    var id: String { "\(path):\(startLine ?? 0)-\(endLine ?? 0):\(text)" }
 }
 
 /// A GitHub pull request returned by list_prs for `#` mentions in the composer.
@@ -876,9 +988,15 @@ struct WorkspaceChange: Codable, Sendable, Hashable, Identifiable {
     var path: String
     /// "modified", "added", "deleted", "renamed" or "untracked".
     var status: String
+    /// "code", "tests", or "generated".
+    var category: String?
     var added: Int?
     var removed: Int?
     var id: String { path }
+
+    var resolvedCategory: ChangeCategory {
+        category.flatMap(ChangeCategory.init(rawValue:)) ?? ChangeCategory.classify(path)
+    }
 }
 
 struct WorkspaceCommit: Codable, Sendable, Hashable, Identifiable {
@@ -1140,13 +1258,19 @@ struct ManagerSettings: Codable, Sendable, Hashable {
     var trust: [FolderTrust]?
     var style: String
     var instructions: String
-    /// Whether the chat model's engine has its key, so Agentman can run.
+    /// Whether Agentman has an active subscription or API key so it can run.
     var keySet: Bool
     /// The chat model's engine, "anthropic" or "gemini", and each engine's
     /// key. Read only; absent from a daemon before Gemini.
     var provider: String?
     var anthropicKeySet: Bool?
     var geminiKeySet: Bool?
+    /// Selected subscription: "" (auto), "claude", "codex", "agy", "gemini", or "api_key".
+    var subscription: String?
+    /// The subscription currently powering Agentman, or nil when using an API key. Read only.
+    var activeSubscription: String?
+    /// Local subscriptions available on this Mac. Read only.
+    var subscriptions: [SubscriptionOption]?
 
     /// The settings the user edits, without what the daemon reports, so a
     /// key saved meanwhile is not taken for an unsaved change.
@@ -1156,6 +1280,8 @@ struct ManagerSettings: Codable, Sendable, Hashable {
         copy.provider = nil
         copy.anthropicKeySet = nil
         copy.geminiKeySet = nil
+        copy.activeSubscription = nil
+        copy.subscriptions = nil
         return copy
     }
 
@@ -1163,6 +1289,13 @@ struct ManagerSettings: Codable, Sendable, Hashable {
     static func provider(of model: String) -> String {
         model.hasPrefix("gemini-") ? "gemini" : "anthropic"
     }
+}
+
+/// One local CLI subscription that can run Agentman without an API key.
+struct SubscriptionOption: Codable, Sendable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var available: Bool
 }
 
 /// The kinds of low-risk request Agentman may answer by itself.
@@ -1199,6 +1332,7 @@ struct ManagerStatus: Codable, Sendable, Hashable {
     var state: String
     var error: String?
     var keySet: Bool
+    var activeSubscription: String?
 }
 
 /// Agentman's living summary of one agent.
