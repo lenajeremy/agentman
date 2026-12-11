@@ -98,6 +98,20 @@ extension SiteShotsTests {
                             ])
         try shootAsking(edit, name: "ask-long", size: size, shots: shots)
 
+        let agMulti = Question(
+            id: "q-ag-multi",
+            prompt: "Run this command?",
+            title: "Run command",
+            detail: "Reason: Deletes and overwrites /Applications/Glassine.app outside the workspace, which pre-existed before this session began.\nrm -rf /Applications/Glassine.app &&\nditto build/Glassine.app /Applications/Glassine.app",
+            options: [
+                QuestionOption(key: "1", label: "Yes, run command", withText: true),
+                QuestionOption(key: "2", label: "Yes, and always allow in this conversation for commands that start with 'rm -rf /Applications/Glassine.app'"),
+                QuestionOption(key: "3", label: "Yes, and always allow for commands that start with 'rm -rf /Applications/Glassine.app' (Persist to settings.json)"),
+                QuestionOption(key: "4", label: "No, cancel"),
+            ]
+        )
+        try shootAsking(agMulti, name: "ask-antigravity-multiline", size: CGSize(width: 1100, height: 780), shots: shots)
+
         // An agent run in a terminal, only watched: the card over the bar
         // that takes it over.
         let watched = try world(fresh: true) { fixtures in

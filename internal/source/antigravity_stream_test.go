@@ -370,3 +370,26 @@ func TestAntigravityPartialReplyNeverLeaksMultiParagraphHandoffPrompt(t *testing
 		t.Fatalf("firstAntigravityRequest = %q, want %q", name, "hey dude")
 	}
 }
+
+// A short 1-line thought summary (that does not truncate with "...") and
+// wrapped continuation lines of a Braille spinner must never stream as
+// assistant text — otherwise every consecutive tool call emits a false preview
+// that immediately has to be withdrawn.
+func TestAntigravityPartialReplySkipsShortThoughtSummaryAndWrappedSpinner(t *testing.T) {
+	footer := "\n" + strings.Repeat("─", 60) + "\n>\n" + strings.Repeat("─", 60) + "\nesc to cancel                                   Gemini 3.8 Flash · high\n"
+	shortThought := strings.Join([]string{
+		"● Bash(git commit -m 'Fix') (ctrl+o to expand)",
+		"  ⎿  [feat/in-place-provider-handoff 2ad9a3bc] Fix",
+		"     22 files changed, 981 insertions(+)",
+		"",
+		"▸ Thought for 2s",
+		"  Now commit the staged changes.",
+		"",
+		"⣟  Running git commit with a very long status line that wraps",
+		"  onto a second indented line in tmux",
+	}, "\n") + footer
+
+	if got := antigravityPartialReply(shortThought); got != "" {
+		t.Fatalf("leaked short thought summary, tool output continuation, or wrapped spinner: %q", got)
+	}
+}

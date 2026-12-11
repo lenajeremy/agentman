@@ -1579,12 +1579,22 @@ final class AgentsStore {
     }
 
 
+    /// Whether a message is a withdrawn streaming preview: an assistant row
+    /// with no tool call and no visible text (sent by Antigravity or OpenCode
+    /// under a preview's ID when the settled step had no text of its own).
+    /// Leaving it in the feed draws an empty row with a lone Copy icon and
+    /// splits consecutive tool calls into separate runs.
+    nonisolated static func isWithdrawn(_ message: Message) -> Bool {
+        guard message.role == .assistant, message.tool == nil else { return false }
+        return (message.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// A conversation with new messages folded in, and those that were new.
     /// Live messages and history pages overlap, and both carry stable IDs. A
     /// later copy of a message replaces the earlier one: that is how a tool
     /// call that was running arrives finished. Never the other way: a history
     /// page read before the result was written must not set a finished call
-    /// running again.
+    /// running again. A withdrawn preview removes its earlier row cleanly.
     nonisolated static func merged(_ current: [Message], with new: [Message]) -> (all: [Message], added: [Message]) {
         var all = current
         var index: [String: Int] = [:]
@@ -1596,12 +1606,14 @@ final class AgentsStore {
                 if finished, message.tool?.status == "running" { continue }
                 all[i] = message
                 if let j = added.firstIndex(where: { $0.id == message.id }) { added[j] = message }
-            } else {
+            } else if !isWithdrawn(message) {
                 index[message.id] = all.count
                 all.append(message)
                 added.append(message)
             }
         }
+        all.removeAll(where: isWithdrawn)
+        added.removeAll(where: isWithdrawn)
         all.sort { $0.ts < $1.ts }
         return (all, added)
     }

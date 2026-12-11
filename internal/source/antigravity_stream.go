@@ -84,14 +84,26 @@ func antigravityPartialReplyWithPrompt(pane, lastPrompt string) string {
 	}
 
 	kept := make([]string, 0, len(body))
-	skipNext := false
+	skipThoughtSummary := false
+	inIndentedChrome := false
 	for _, line := range body {
 		line = strings.TrimRight(line, " \t")
 		trimmed := strings.TrimSpace(line)
-		if skipNext {
-			// The one-line summary agy prints under "Thought for 8s".
-			skipNext = false
-			if strings.HasSuffix(trimmed, "…") || strings.HasSuffix(trimmed, "...") {
+		if skipThoughtSummary {
+			// The one-line summary agy prints directly under "▸ Thought for 8s"
+			// (whether truncated with "…"/"..." or short enough to fit on one line).
+			skipThoughtSummary = false
+			if trimmed != "" && strings.HasPrefix(line, " ") && !strings.HasPrefix(trimmed, "▸") {
+				continue
+			}
+		}
+		if inIndentedChrome {
+			// Continuation lines of a wrapped spinner ("⣟ …") or multi-line
+			// tool output ("  ⎿  …") stay indented until a blank line or
+			// column-zero marker.
+			if trimmed == "" || !strings.HasPrefix(line, " ") || strings.HasPrefix(trimmed, "▸") {
+				inIndentedChrome = false
+			} else {
 				continue
 			}
 		}
@@ -102,17 +114,19 @@ func antigravityPartialReplyWithPrompt(pane, lastPrompt string) string {
 		case strings.HasPrefix(trimmed, "▸"):
 			// "Thought for 8s" and its collapsed summary are chrome, not the
 			// answer; the transcript does not record them either. A queued
-			// message is drawn the same way.
-			skipNext = true
+			// message is drawn the same way without a summary beneath it.
+			skipThoughtSummary = strings.HasPrefix(trimmed, "▸ Thought")
+			continue
+		case isAntigravitySpinner(trimmed),
+			strings.HasPrefix(trimmed, "⎿"),
+			strings.HasPrefix(trimmed, "┃"):
+			inIndentedChrome = true
 			continue
 		case !strings.HasPrefix(line, " "):
 			// Column zero: a tool row's wrapped tail, a heading, a spinner,
 			// "└ Tip:". The reply is always indented.
 			continue
-		case isAntigravitySpinner(trimmed),
-			strings.HasPrefix(trimmed, "Tip:"),
-			strings.HasPrefix(trimmed, "⎿"),
-			strings.HasPrefix(trimmed, "┃"),
+		case strings.HasPrefix(trimmed, "Tip:"),
 			antigravityArtifactNotice.MatchString(trimmed):
 			continue
 		}

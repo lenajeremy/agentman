@@ -473,6 +473,7 @@ struct AskCard: View {
     static func saysOnlyProceed(_ prompt: String) -> Bool {
         let words = prompt.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
         if ["do you want to proceed", "proceed", "allow", "allow this", "allow this action", "continue", "do you want to continue",
+            "run this command", "run command",
             "would you like to proceed", "would you like to run the following command",
             "would you like to make the following edits"].contains(words) { return true }
         // "Allow bash", "Allow edit": a word for the kind of thing.
@@ -529,8 +530,13 @@ struct AskWords: Equatable {
                 continue
             }
             // Claude: the command, and a line under it saying what it does.
+            // Antigravity: a leading "Reason: …" line over the command itself.
             if kind == .command, command == nil {
-                if lines.count > 1, let last = lines.last, isProse(last), let first = lines.first, !isProse(first) {
+                if lines.count > 1, let first = lines.first,
+                   first.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("reason:") {
+                    notes.append(first.trimmingCharacters(in: .whitespaces))
+                    command = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                } else if lines.count > 1, let last = lines.last, isProse(last), let first = lines.first, !isProse(first) {
                     command = lines.dropLast().joined(separator: "\n")
                     notes.append(last)
                 } else {
@@ -755,16 +761,18 @@ private struct DetailBox: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
             } else {
-                ViewThatFits(in: .vertical) {
+                ClampedScrollLayout(maxHeight: tall) {
                     lines
-                    ScrollView { lines }
-                        .frame(height: tall)
+                        .hidden()
+                        .accessibilityHidden(true)
+                    ScrollView(.vertical) { lines }
+                        .scrollBounceBehavior(.basedOnSize)
                 }
-                .frame(maxHeight: tall)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AskInk.well, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AskInk.wellEdge))
         .padding(.trailing, 6)
     }
@@ -779,6 +787,29 @@ private struct DetailBox: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
+    }
+}
+
+/// Sizes a scrollable detail block to its content's exact wrapped height up to
+/// `maxHeight`, scrolling only when content exceeds `maxHeight`. Unlike
+/// `ViewThatFits` with a fixed-height `ScrollView` fallback, `sizeThatFits` is
+/// strictly monotonic (`0 <= min <= ideal <= max <= maxHeight`), so enclosing
+/// VStacks never miscalculate heights or overlap rows below.
+private struct ClampedScrollLayout: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width
+        let natural = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let height = min(natural.height, maxHeight)
+        return CGSize(width: width ?? natural.width, height: max(0, height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: 0))
+        subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 
