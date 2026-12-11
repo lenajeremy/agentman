@@ -237,10 +237,14 @@ final class AgentsStore {
         sessions.first { $0.id == id } ?? pastSessions.first { $0.id == id } ?? foundSessions[id]
     }
 
-    /// The conversation that took over from this one in its terminal, if one
-    /// did (/clear, /resume).
+    /// The conversation that took over from this one in its terminal (/clear,
+    /// /resume) or via an in-place cross-provider handoff.
     func successor(of id: String) -> String? {
-        sessions.first { $0.previous == id }?.id
+        if let superseded = session(id)?.supersededBy, !superseded.isEmpty,
+           sessions.contains(where: { $0.id == superseded }) {
+            return superseded
+        }
+        return sessions.first { $0.previous == id }?.id
     }
 
     /// The open agent's page stays when the agent ends, however it ended:
@@ -268,9 +272,9 @@ final class AgentsStore {
         }
     }
 
-    var needsYou: [Session] { sessions.filter { !$0.isSideChat && $0.state == .waitingInput } }
-    var working: [Session] { sessions.filter { !$0.isSideChat && $0.state == .busy } }
-    var idle: [Session] { sessions.filter { !$0.isSideChat && $0.state == .idle } }
+    var needsYou: [Session] { sessions.filter { !$0.isHiddenFromLists && $0.state == .waitingInput } }
+    var working: [Session] { sessions.filter { !$0.isHiddenFromLists && $0.state == .busy } }
+    var idle: [Session] { sessions.filter { !$0.isHiddenFromLists && $0.state == .idle } }
 
     /// The sidebar's agents in sections: pinned, active, working, archived.
     /// See SidebarSections. Search and the filters apply first.
@@ -387,8 +391,53 @@ final class AgentsStore {
     /// Question currently being launched into a new side chat, keyed by parent session ID.
     var startingSideChat: [String: String] = [:]
 
-    /// The session currently opening the cross-provider Switch Agent sheet.
-    var switchAgentSession: String?
+    /// Staged in-place cross-provider switch per session: picked directly in
+    /// the composer's provider/model menu and executed lazily on the next send.
+    var pendingProviderSwitch: [String: PendingProviderSwitch] = [:]
+
+    /// Incremented whenever an external command (sidebar menu / command palette)
+    /// stages a provider switch so the open thread focuses its composer.
+    var composerFocusTick = 0
+
+    /// Stages (or clears) a lazy in-place provider switch for `sessionId`.
+    func stageProviderSwitch(for sessionId: String, to kind: String?, model: String? = nil) {
+        guard let kind, let current = session(sessionId), kind != current.kind else {
+            pendingProviderSwitch.removeValue(forKey: sessionId)
+            return
+        }
+        pendingProviderSwitch[sessionId] = PendingProviderSwitch(kind: kind, model: model)
+        composerFocusTick += 1
+    }
+
+    /// Transfers local pin/panel UI state when an in-place handoff moves a
+    /// canonical thread onto a new active session ID.
+    func transferThreadUIState(from oldId: String, to newId: String) {
+        guard oldId != newId else { return }
+        if let idx = sidebarChoices.pinned.firstIndex(of: oldId) {
+            sidebarChoices.pinned[idx] = newId
+            ProjectPrefs.shared.tell("pin", agent: newId)
+            ProjectPrefs.shared.tell("unpin", agent: oldId)
+            saveSidebarChoices()
+        }
+        if let side = activeSideChat.removeValue(forKey: oldId) {
+            activeSideChat[newId] = side
+        }
+        if let url = pendingPreviewURL.removeValue(forKey: oldId) {
+            pendingPreviewURL[newId] = url
+        }
+    }
+
+    /// Pre-loads the newest stitched page for `sessionId` so switching
+    /// selection after an in-place handoff renders without a blank flash.
+    func prefetchFirstPage(of sessionId: String) async {
+        var request = DaemonRequest(.fetchMessages, sessionId: sessionId)
+        request.limit = 40
+        if let page = try? await client.request(request).page {
+            merge(page.messages, into: sessionId)
+            cursors[sessionId] = page.nextCursor
+            hasMore[sessionId] = page.hasMore
+        }
+    }
 
     /// Attachments pushed into a session's composer from outside the thread
     /// (e.g., built-in preview browser screenshots or restored prompt stashes).
@@ -672,7 +721,7 @@ final class AgentsStore {
     /// How many agents need the user, are working, and are idle.
     var stateCounts: (needsYou: Int, working: Int, idle: Int) {
         var counts = (needsYou: 0, working: 0, idle: 0)
-        for session in sessions where !session.isSideChat && Self.inFolder(session.cwd, folderFilter) {
+        for session in sessions where !session.isHiddenFromLists && Self.inFolder(session.cwd, folderFilter) {
             switch Self.filterState(session) {
             case .waitingInput: counts.needsYou += 1
             case .busy: counts.working += 1

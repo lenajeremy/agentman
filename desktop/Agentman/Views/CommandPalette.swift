@@ -228,15 +228,20 @@ struct CommandPalette: View {
             commands.append(Command(item: PaletteItem(id: "here-fork", title: "Fork Thread", detail: session.name, icon: "arrow.triangle.branch")) {
                 Task { store.actionError[id] = await store.forkSession(id) }
             })
-            commands.append(Command(item: PaletteItem(id: "here-switch", title: "Switch Agent (Handoff)…", detail: session.name, icon: "arrow.left.arrow.right")) {
-                store.switchAgentSession = id
-            })
+            for kind in NewAgentView.kinds where kind != session.kind {
+                commands.append(Command(
+                    item: PaletteItem(id: "here-switch-\(kind)", title: "Switch to \(AgentName.of(kind))", detail: session.name, agentKind: kind),
+                    keywords: "switch provider handoff \(kind) \(AgentName.of(kind))"
+                ) {
+                    store.stageProviderSwitch(for: id, to: kind)
+                })
+            }
         }
 
         // Tasks: those that need you first, then those working, then the
         // latest; each with how it stands.
         let rank: (Session) -> Int = { AgentsStore.filterState($0) == .waitingInput ? 0 : $0.state == .busy ? 1 : 2 }
-        let tasks = store.sessions.filter { !$0.isSideChat }.sorted {
+        let tasks = store.sessions.filter { !$0.isHiddenFromLists }.sorted {
             (rank($0), -($0.lastActivityAt ?? 0)) < (rank($1), -($1.lastActivityAt ?? 0))
         }
         for session in tasks {

@@ -172,6 +172,10 @@ type Session struct {
 	// Relation describes how this session relates to ParentSessionID:
 	// RelationSide, RelationFork, or RelationHandoff. Empty for normal threads.
 	Relation string `json:"relation,omitempty"`
+	// SupersededBy names the active session that took over this conversation
+	// via an in-place cross-provider handoff. Apps hide superseded sessions
+	// from top-level lists so the thread stays one row in the sidebar.
+	SupersededBy string `json:"supersededBy,omitempty"`
 
 	// AgentPID is the agent's own process, when the adapter knows it. It
 	// never leaves the machine: it is only how the daemon tells which
@@ -285,7 +289,8 @@ func (s Session) SameAs(other Session) bool {
 		s.CanSendQueued == other.CanSendQueued && s.Previous == other.Previous &&
 		s.Handoff == other.Handoff && s.FolderIcon == other.FolderIcon &&
 		s.Project == other.Project && s.Limit.sameAs(other.Limit) &&
-		s.ParentSessionID == other.ParentSessionID && s.Relation == other.Relation
+		s.ParentSessionID == other.ParentSessionID && s.Relation == other.Relation &&
+		s.SupersededBy == other.SupersededBy
 }
 
 // Limit is an agent's plan running out: what the agent said, and when it
@@ -454,16 +459,31 @@ type Message struct {
 	IsSidechain bool `json:"isSidechain,omitempty"`
 	// Notice says what a system row is about, for the apps to style it:
 	// NoticeLimit for a turn that ended at the plan's usage limit,
-	// NoticeError for one that ended with any other error. Empty for every
-	// other row; an app that doesn't know a notice shows its Text as a
-	// plain system row.
+	// NoticeError for one that ended with any other error,
+	// NoticeHandoff for an inline mid-thread provider switch divider. Empty
+	// for every other row; an app that doesn't know a notice shows its Text as
+	// a plain system row.
 	Notice string `json:"notice,omitempty"`
+	// Handoff carries provider metadata for NoticeHandoff timeline dividers.
+	Handoff *HandoffNotice `json:"handoff,omitempty"`
+}
+
+// HandoffNotice describes a mid-thread provider switch rendered as an inline
+// divider inside a unified conversation timeline.
+type HandoffNotice struct {
+	FromKind Kind   `json:"fromKind"`
+	ToKind   Kind   `json:"toKind"`
+	ToModel  string `json:"toModel,omitempty"`
+	// Mode is "full" for a fresh provider handoff or "delta" when resuming an
+	// earlier provider session in the same thread with intervening turns only.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Notices; see Message.Notice.
 const (
-	NoticeLimit = "limit"
-	NoticeError = "error"
+	NoticeLimit   = "limit"
+	NoticeError   = "error"
+	NoticeHandoff = "handoff"
 )
 
 // Page is one screenful of scrollback.

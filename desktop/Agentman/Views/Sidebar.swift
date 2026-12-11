@@ -56,7 +56,7 @@ struct Sidebar: View {
         }
         let earlier = filter.map { filter in
             sections.archived.filter { ProjectGroups.project(of: $0.cwd).id == filter.id }
-                + (store.earlierByProject[filter.id] ?? []).filter { !$0.isSideChat }
+                + (store.earlierByProject[filter.id] ?? []).filter { !$0.isHiddenFromLists }
         } ?? []
         let closed = closed
         let order = chosen.map { $0.sessions.map(\.id) + earlier.map(\.id) }
@@ -212,8 +212,13 @@ struct Sidebar: View {
                 Button("Fork Thread") {
                     Task { _ = await store.forkSession(session.id) }
                 }
-                Button("Switch Agent…") {
-                    store.switchAgentSession = session.id
+                Menu("Switch Provider") {
+                    ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
+                        Button(AgentName.of(kind)) {
+                            store.selection = .agent(session.id)
+                            store.stageProviderSwitch(for: session.id, to: kind)
+                        }
+                    }
                 }
                 Divider()
                 if store.isPinned(session.id) {

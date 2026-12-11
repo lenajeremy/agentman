@@ -347,6 +347,8 @@ type Request struct {
 	VoiceSignIn *VoiceSignIn `json:"voiceSignIn,omitempty"`
 	// Kind and Path select a local agent and a directory relative to home.
 	Kind Kind `json:"kind,omitempty"`
+	// Model is an optional target model id when switching providers in place.
+	Model string `json:"model,omitempty"`
 	// Approve is the verdict on ReqReviewArtifact: true approves the
 	// artifact, false asks for changes, described by Text.
 	Approve bool `json:"approve,omitempty"`

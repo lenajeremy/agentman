@@ -381,7 +381,7 @@ struct TodayAgents: Equatable {
                      now: Date = .now) -> TodayAgents {
         var today = TodayAgents()
         let morning = Calendar.current.startOfDay(for: now)
-        for session in sessions where session.state != .ended && !session.isSideChat {
+        for session in sessions where session.state != .ended && !session.isHiddenFromLists {
             let state = AgentsStore.filterState(session)
             if state == .waitingInput || (waiting.contains(session.id) && state != .busy) {
                 today.needsYou.append(session)

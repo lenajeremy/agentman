@@ -165,6 +165,8 @@ struct DaemonRequest: Codable, Sendable {
     var steps: [ToolCall]?
     /// A note's tier, on the knowledge requests.
     var kind: String?
+    /// Optional target model when switching providers in place.
+    var model: String?
     /// Where a page of commits starts, or a chunk of a file.
     var offset: Int?
     /// The commit a commit_files or commit_diff request is about.
@@ -1297,6 +1299,9 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
     var parentSessionId: String?
     /// How this session relates to `parentSessionId`: "side", "fork", or "handoff".
     var relation: String?
+    /// Set when an in-place cross-provider handoff moved this thread onto
+    /// another active session so lists keep one row per thread.
+    var supersededBy: String?
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.id == rhs.id && lhs.state == rhs.state && lhs.name == rhs.name &&
@@ -1307,7 +1312,8 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
             lhs.artifacts == rhs.artifacts && lhs.artifactsToReview == rhs.artifactsToReview &&
             lhs.servers == rhs.servers && lhs.folderIcon == rhs.folderIcon &&
             lhs.inject == rhs.inject && lhs.handoff == rhs.handoff && lhs.limit == rhs.limit &&
-            lhs.parentSessionId == rhs.parentSessionId && lhs.relation == rhs.relation
+            lhs.parentSessionId == rhs.parentSessionId && lhs.relation == rhs.relation &&
+            lhs.supersededBy == rhs.supersededBy
     }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -1319,11 +1325,15 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
             && startedAt == other.startedAt && modelScope == other.modelScope && contextPercent == other.contextPercent
             && question == other.question && previous == other.previous
             && parentSessionId == other.parentSessionId && relation == other.relation
+            && supersededBy == other.supersededBy
     }
 
     var isSideChat: Bool { relation == "side" }
     var isFork: Bool { relation == "fork" }
     var isHandoff: Bool { relation == "handoff" }
+    var isSuperseded: Bool { supersededBy?.isEmpty == false }
+    /// Hidden from top-level thread lists (sidebar, board, today, command palette).
+    var isHiddenFromLists: Bool { isSideChat || isSuperseded }
 
     /// The same in every field but when it last did something and how full
     /// its context is, which change as it works and which a conversation
@@ -1455,11 +1465,20 @@ struct Message: Codable, Sendable, Identifiable, Hashable {
     /// recorded it, never from its words.
     var images: [String]?
     var isSidechain: Bool?
-    /// What a system row is about: "limit" for a turn that ended at the
-    /// plan's usage limit, "error" for one that ended with another error.
+    /// What a system row is about: "limit", "error", or "handoff".
     var notice: String?
+    /// Provider switch metadata for an inline "handoff" timeline divider.
+    var handoff: HandoffNotice?
 
     var date: Date { Date(timeIntervalSince1970: TimeInterval(ts) / 1000) }
+}
+
+/// Provider metadata for an inline mid-thread switch divider.
+struct HandoffNotice: Codable, Sendable, Hashable {
+    var fromKind: String
+    var toKind: String
+    var toModel: String?
+    var mode: String?
 }
 
 struct Page: Codable, Sendable {

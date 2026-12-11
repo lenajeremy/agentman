@@ -30,15 +30,20 @@ final class T3ParityFeaturesTests: XCTestCase {
                            parentSessionId: "claude:p1", relation: "fork")
         let handoff = Session(id: "codex:h1", kind: "codex", name: "Main task", cwd: "/tmp/repo", state: .idle, lastActivityAt: now + 30,
                               parentSessionId: "claude:p1", relation: "handoff")
+        let superseded = Session(id: "claude:old", kind: "claude", name: "Main task", cwd: "/tmp/repo", state: .idle, lastActivityAt: now + 5,
+                                 supersededBy: "codex:h1")
 
         XCTAssertTrue(side.isSideChat)
         XCTAssertTrue(fork.isFork)
         XCTAssertTrue(handoff.isHandoff)
+        XCTAssertTrue(superseded.isSuperseded)
+        XCTAssertTrue(superseded.isHiddenFromLists)
 
-        let all = [parent, side, fork, handoff]
+        let all = [parent, side, fork, handoff, superseded]
         let sidebar = SidebarSections.make(all, choices: .init())
         let shownSidebar = Set((sidebar.pinned + sidebar.needsYou + sidebar.working + sidebar.active + sidebar.archived).map(\.id))
         XCTAssertFalse(shownSidebar.contains(side.id), "Side chat must not clutter the sidebar")
+        XCTAssertFalse(shownSidebar.contains(superseded.id), "Superseded handoff predecessor must stay hidden so one thread stays one row")
         XCTAssertTrue(shownSidebar.contains(parent.id))
         XCTAssertTrue(shownSidebar.contains(fork.id))
         XCTAssertTrue(shownSidebar.contains(handoff.id))
@@ -46,10 +51,12 @@ final class T3ParityFeaturesTests: XCTestCase {
         let today = TodayAgents.make(all, archived: { _ in false }, news: { _ in false })
         let shownToday = Set((today.needsYou + today.ready + today.working + today.finished).map(\.id))
         XCTAssertFalse(shownToday.contains(side.id), "Side chat must not appear in Today")
+        XCTAssertFalse(shownToday.contains(superseded.id), "Superseded session must not appear in Today")
 
         let board = BoardSections.make(all, choices: .init(), hidden: [])
         let shownBoard = Set((board.needsYou + board.working + board.idle + board.hidden).map(\.id))
         XCTAssertFalse(shownBoard.contains(side.id), "Side chat must not appear on the Board")
+        XCTAssertFalse(shownBoard.contains(superseded.id), "Superseded session must not appear on the Board")
 
         var mutated = parent
         mutated.parentSessionId = "other"
@@ -236,6 +243,103 @@ final class T3ParityFeaturesTests: XCTestCase {
         let casual = SentMessage("What does <referenced_context> mean?")
         XCTAssertEqual(casual.text, "What does <referenced_context> mean?")
         XCTAssertTrue(casual.references.isEmpty)
+        XCTAssertNil(casual.handoff)
+    }
+
+    func testSentMessageExtractsHandoffPreambleAndReferencedContextTogether() {
+        let wrapped = """
+        <agentman-handoff from="claude" to="codex" mode="delta">
+        You (Codex) are resuming this thread after Claude Code handled the intervening turns.
+        <carried_context>
+        Assistant: Fixed retry lock.
+        </carried_context>
+        </agentman-handoff>
+
+        Run the full integration test suite for PR #228
+
+        <referenced_context>
+        Attached context from Agentman mentions:
+        <pull_request number="228" title="Retry lock fix" state="OPEN">
+        Branch: fix/lock -> main
+        </pull_request>
+        </referenced_context>
+        """
+        let sent = SentMessage(wrapped)
+        XCTAssertEqual(sent.text, "Run the full integration test suite for PR #228")
+        XCTAssertEqual(sent.handoff?.fromKind, "claude")
+        XCTAssertEqual(sent.handoff?.toKind, "codex")
+        XCTAssertEqual(sent.handoff?.mode, "delta")
+        XCTAssertTrue(sent.handoff?.body.contains("Fixed retry lock.") == true)
+        XCTAssertEqual(sent.references.count, 1)
+        XCTAssertEqual(sent.references[0].kind, .pr)
+    }
+
+    func testInPlaceProviderStagingLazyHandoffAndStateTransfer() async throws {
+        let client = DaemonClient(socketPath: "/nonexistent/agentman-inplace.sock")
+        nonisolated(unsafe) var captured: [DaemonRequest] = []
+        client.answer = { req in
+            captured.append(req)
+            if req.type == .switchAgent {
+                var ev = DaemonEvent(type: "session_started")
+                ev.sessionId = "codex:h2"
+                return ev
+            }
+            if req.type == .fetchMessages && req.sessionId == "codex:h2" {
+                var ev = DaemonEvent(type: "page")
+                ev.page = Page(
+                    sessionId: "codex:h2",
+                    messages: [
+                        Message(id: "hseg:0:m1", sessionId: "codex:h2", role: .user, ts: 1000, text: "Initial goal"),
+                        Message(id: "handoff-div:1", sessionId: "codex:h2", role: .system, ts: 2000,
+                                text: "Switched from Claude Code to Codex", notice: "handoff",
+                                handoff: HandoffNotice(fromKind: "claude", toKind: "codex", toModel: "gpt-5.4", mode: "full")),
+                        Message(id: "c1", sessionId: "codex:h2", role: .user, ts: 2010, text: "Write unit tests"),
+                    ],
+                    nextCursor: nil,
+                    hasMore: false
+                )
+                return ev
+            }
+            return nil
+        }
+
+        let store = AgentsStore(client: client)
+        var snap = DaemonEvent(type: "sessions")
+        snap.sessions = [
+            Session(id: "claude:p1", kind: "claude", name: "Auth", cwd: "/tmp/auth", state: .idle, inject: "tmux"),
+            Session(id: "codex:h2", kind: "codex", name: "Auth", cwd: "/tmp/auth", state: .idle, inject: "tmux",
+                    parentSessionId: "claude:p1", relation: "handoff"),
+        ]
+        store.apply(snap)
+        store.selection = .agent("claude:p1")
+        store.pin("claude:p1")
+        store.activeSideChat["claude:p1"] = "claude:side-1"
+
+        // 1. Staging another provider is lazy — zero daemon RPCs until send.
+        store.stageProviderSwitch(for: "claude:p1", to: "codex", model: "gpt-5.4")
+        XCTAssertEqual(store.pendingProviderSwitch["claude:p1"], PendingProviderSwitch(kind: "codex", model: "gpt-5.4"))
+        XCTAssertTrue(captured.filter { $0.type == .switchAgent }.isEmpty, "Staging must not spawn a session prematurely")
+
+        // Picking current provider cancels staging cleanly.
+        store.stageProviderSwitch(for: "claude:p1", to: "claude")
+        XCTAssertNil(store.pendingProviderSwitch["claude:p1"])
+
+        // 2. Stage again and execute in-place handoff on send.
+        store.stageProviderSwitch(for: "claude:p1", to: "codex", model: "gpt-5.4")
+        let ref = MentionRef(kind: "pr", name: "Auth PR", number: 42)
+        let err = await store.switchAgent(from: "claude:p1", to: "codex", model: "gpt-5.4", prompt: "Write unit tests", references: [ref])
+        XCTAssertNil(err)
+        XCTAssertNil(store.pendingProviderSwitch["claude:p1"], "Staged switch must clear after send")
+        XCTAssertEqual(store.selection, .agent("codex:h2"))
+        XCTAssertTrue(store.isPinned("codex:h2"), "Pin state must carry over to new active session")
+        XCTAssertFalse(store.isPinned("claude:p1"))
+        XCTAssertEqual(store.activeSideChat["codex:h2"], "claude:side-1")
+        XCTAssertEqual(store.messages["codex:h2"]?.count, 3, "Stitched timeline must be prefetched before switching selection")
+
+        let swReq = try XCTUnwrap(captured.first { $0.type == .switchAgent })
+        XCTAssertEqual(swReq.kind, "codex")
+        XCTAssertEqual(swReq.model, "gpt-5.4")
+        XCTAssertEqual(swReq.references, [ref])
     }
 
     func testSendAndStartAttachMentionReferencesToDaemonRequest() async throws {
@@ -509,9 +613,53 @@ final class T3ParityFeaturesTests: XCTestCase {
 
             for dark in [false, true] {
                 let mode = dark ? "dark" : "light"
-                let sheet = SwitchAgentSheet(session: parent) {}.environment(store)
-                try renderView(sheet, size: CGSize(width: 500, height: 500), dark: dark,
-                               to: out.appendingPathComponent("\(prefix)-switch-agent-\(mode).png"))
+                let handoffPreview = VStack(alignment: .leading, spacing: 14) {
+                    HandoffTimelineDivider(
+                        text: "Switched from Claude Code to Codex · gpt-5.4",
+                        handoff: HandoffNotice(fromKind: "claude", toKind: "codex", toModel: "gpt-5.4", mode: "full")
+                    )
+                    HandoffTimelineDivider(
+                        text: "Switched back to Claude Code",
+                        handoff: HandoffNotice(fromKind: "codex", toKind: "claude", toModel: nil, mode: "delta")
+                    )
+                    HStack {
+                        Spacer()
+                        SentHandoffChip(handoff: SentHandoffContext(
+                            fromKind: "claude", toKind: "codex", mode: "full",
+                            body: "Carried context from Claude Code"
+                        ))
+                    }
+                    StagedProviderBanner(
+                        currentKind: "claude",
+                        target: PendingProviderSwitch(kind: "codex", model: "gpt-5.4"),
+                        cancel: {}
+                    )
+                    HStack {
+                        Spacer()
+                        ProviderModelMenu(
+                            session: parent,
+                            enabled: true,
+                            staged: nil,
+                            allowProviderSwitch: true,
+                            selectModel: { _ in },
+                            stageProvider: { _ in }
+                        )
+                        ProviderModelMenu(
+                            session: parent,
+                            enabled: true,
+                            staged: PendingProviderSwitch(kind: "codex", model: "gpt-5.4"),
+                            allowProviderSwitch: true,
+                            selectModel: { _ in },
+                            stageProvider: { _ in }
+                        )
+                    }
+                }
+                .padding(20)
+                .frame(width: 560)
+                .background(Palette.paper)
+                .environment(store)
+                try renderView(handoffPreview, size: CGSize(width: 560, height: 320), dark: dark,
+                               to: out.appendingPathComponent("\(prefix)-inplace-handoff-\(mode).png"))
 
                 let side = SideChatPanel(parent: parent) { _ in }.environment(store)
                 try renderView(side, size: CGSize(width: 440, height: 540), dark: dark,
