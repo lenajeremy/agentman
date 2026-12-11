@@ -232,11 +232,68 @@ func (d *Daemon) readSegmentMessages(ctx context.Context, seg handoffSegment) ([
 }
 
 func (d *Daemon) lastMessageID(ctx context.Context, sessionID string) string {
+	id, _ := d.lastMessageMeta(ctx, sessionID)
+	return id
+}
+
+func (d *Daemon) lastMessageMeta(ctx context.Context, sessionID string) (string, int64) {
 	page, err := d.registry.Page(ctx, sessionID, "", maxPageMessages)
 	if err != nil || len(page.Messages) == 0 {
-		return ""
+		return "", 0
 	}
-	return page.Messages[len(page.Messages)-1].ID
+	last := page.Messages[len(page.Messages)-1]
+	return last.ID, last.Ts
+}
+
+func (d *Daemon) setHandoffFloor(sessionID string, ts int64) {
+	if sessionID == "" || ts <= 0 {
+		return
+	}
+	d.mu.Lock()
+	if d.handoffFloors == nil {
+		d.handoffFloors = map[string]int64{}
+	}
+	d.handoffFloors[sessionID] = ts
+	d.mu.Unlock()
+}
+
+// clampLiveHandoffMessages ensures live Follow messages for an active
+// handed-off segment never sort above its handoff divider (for example when a
+// newly launched provider records whole-second timestamps earlier than the
+// outgoing segment's millisecond timestamp).
+func (d *Daemon) clampLiveHandoffMessages(sessionID string, batch []protocol.Message) {
+	if len(batch) == 0 {
+		return
+	}
+	thread := d.links.handoffThreadFor(sessionID)
+	if thread == nil || len(thread.Segments) <= 1 {
+		return
+	}
+	lastSeg := thread.Segments[len(thread.Segments)-1]
+	if lastSeg.SessionID != sessionID && lastSeg.NativeKey != sessionID {
+		return
+	}
+	d.mu.Lock()
+	floor := d.handoffFloors[sessionID]
+	if floor == 0 && lastSeg.SessionID != sessionID {
+		floor = d.handoffFloors[lastSeg.SessionID]
+	}
+	d.mu.Unlock()
+	if floor == 0 {
+		floor = lastSeg.StartedAt
+	}
+	if floor <= 0 {
+		return
+	}
+	next := floor + 1
+	for i := range batch {
+		if batch[i].Ts <= floor {
+			batch[i].Ts = next
+			next++
+		} else if batch[i].Ts >= next {
+			next = batch[i].Ts + 1
+		}
+	}
 }
 
 func budgetHandoffTurns(all []handoffTurn, totalBudget, openingMax, turnMax int, keepOpening bool) (opening string, recent []handoffTurn, omitted int) {
@@ -364,47 +421,15 @@ func gitContextSummary(ctx context.Context, cwd string) string {
 }
 
 func buildRelatedPrompt(relation string, parent protocol.Session, targetKind protocol.Kind, opening string, recent []handoffTurn, omitted int, gitInfo, userText string) string {
-	if relation == protocol.RelationHandoff {
+	switch relation {
+	case protocol.RelationHandoff:
 		return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
-	}
-	var b strings.Builder
-	parentLabel := sanitizeHandoffText(parent.Name)
-	if parentLabel == "" {
-		parentLabel = string(parent.Kind)
-	}
-	switch relation {
 	case protocol.RelationSide:
-		fmt.Fprintf(&b, "You are an isolated side chat (/btw) attached to an active %s conversation (%q).\n", parent.Kind, parentLabel)
-		b.WriteString("Answer the user's side question concisely using the context below. Do not modify workspace files or run destructive commands unless explicitly asked.\n")
+		return buildInPlaceHandoffPrompt("side", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
 	case protocol.RelationFork:
-		fmt.Fprintf(&b, "You are a forked branch of a %s conversation (%q), exploring an independent path from this point.\n", parent.Kind, parentLabel)
+		return buildInPlaceHandoffPrompt("fork", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
 	}
-
-	writeCarriedContext(&b, gitInfo, opening, recent, omitted)
-
-	cleaned := sanitizeHandoffText(userText)
-	switch relation {
-	case protocol.RelationSide:
-		if cleaned != "" {
-			b.WriteString("\nSide question:\n")
-			b.WriteString(cleaned)
-		} else {
-			b.WriteString("\nAcknowledge briefly that you have the parent context and are ready for a quick side question.")
-		}
-	case protocol.RelationFork:
-		if cleaned != "" {
-			b.WriteString("\nNext instruction for this fork:\n")
-			b.WriteString(cleaned)
-		} else {
-			b.WriteString("\nContext has been carried over to this forked thread. Briefly summarize where things stand and wait for my next instruction.")
-		}
-	}
-
-	prompt := sanitizeHandoffText(b.String())
-	if len(prompt) > maxMessageBytes-256 {
-		prompt = truncateUTF8(prompt, maxMessageBytes-256, "…")
-	}
-	return prompt
+	return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
 }
 
 func writeCarriedContext(b *strings.Builder, gitInfo, opening string, recent []handoffTurn, omitted int) {
@@ -464,11 +489,20 @@ func buildInPlaceHandoffPrompt(
 		escapeMentionAttr(string(targetKind)),
 		escapeMentionAttr(mode),
 	)
-	if mode == "delta" {
+	switch mode {
+	case "delta":
 		fmt.Fprintf(&header, "You (%s) are resuming this thread after %s handled the intervening turns below in the same workspace.\n",
 			kindDisplayName(targetKind), kindDisplayName(from.Kind))
 		header.WriteString("Continue seamlessly with full awareness of those updates without repeating completed work.\n")
-	} else {
+	case "side":
+		fmt.Fprintf(&header, "You are an isolated side chat (/btw) attached to an active %s conversation (%q).\n",
+			from.Kind, fromLabel)
+		header.WriteString("Answer the user's side question concisely using the context below. Do not modify workspace files or run destructive commands unless explicitly asked.\n")
+	case "fork":
+		fmt.Fprintf(&header, "You are a forked branch of a %s conversation (%q), exploring an independent path from this point.\n",
+			from.Kind, fromLabel)
+		header.WriteString("Continue independently from the context below without repeating already-completed work.\n")
+	default:
 		fmt.Fprintf(&header, "You (%s) are taking over an in-progress conversation (%q) handed off from %s in the same workspace.\n",
 			kindDisplayName(targetKind), fromLabel, kindDisplayName(from.Kind))
 		header.WriteString("Continue seamlessly from the context below without repeating already-completed work.\n")
@@ -487,7 +521,14 @@ func buildInPlaceHandoffPrompt(
 		}
 	}
 	if cleaned == "" {
-		cleaned = "Briefly acknowledge the handoff and where things stand, then wait for my next instruction."
+		switch mode {
+		case "side":
+			cleaned = "Acknowledge briefly that you have the parent context and are ready for a quick side question."
+		case "fork":
+			cleaned = "Context has been carried over to this forked thread. Briefly summarize where things stand and wait for my next instruction."
+		default:
+			cleaned = "Briefly acknowledge the handoff and where things stand, then wait for my next instruction."
+		}
 	}
 
 	// Keep the user's message intact; trim only the handoff preamble if needed.
@@ -643,7 +684,7 @@ func (d *Daemon) switchAgentInPlace(ctx context.Context, req protocol.Request, a
 	}
 
 	userText := d.appendMentionContext(ctx, current.Cwd, req.Text, req.References)
-	fromLastID := d.lastMessageID(ctx, current.ID)
+	fromLastID, fromLastTs := d.lastMessageMeta(ctx, current.ID)
 	gitInfo := gitContextSummary(ctx, current.Cwd)
 
 	existingThread := d.links.handoffThreadFor(current.ID)
@@ -723,6 +764,9 @@ func (d *Daemon) switchAgentInPlace(ctx context.Context, req protocol.Request, a
 	}
 
 	thread, _ := d.links.recordHandoff(current, fromLastID, newActiveID, targetKind, targetModel, appliedMode, toFromMsgID)
+	if fromLastTs > 0 {
+		d.setHandoffFloor(newActiveID, fromLastTs+1)
+	}
 
 	d.mu.Lock()
 	d.launches[req.ClientID] = newActiveID
@@ -808,6 +852,13 @@ func (d *Daemon) fetchStitchedMessages(ctx context.Context, sessionID, before st
 			if divTs == 0 {
 				divTs = time.Now().UnixMilli()
 			}
+			// Anchor the divider strictly right after the outgoing segment's
+			// last message when available so it stays stable before and after
+			// the new provider writes its first message (even if the new
+			// provider records whole-second timestamps).
+			if floorTs > 0 && floorTs+1 < divTs {
+				divTs = floorTs + 1
+			}
 			// If the active segment already has messages with timestamps earlier
 			// than divTs (or clock skew), anchor divTs right before its first message
 			// and shift earlier frozen timestamps back cleanly.
@@ -824,6 +875,9 @@ func (d *Daemon) fetchStitchedMessages(ctx context.Context, sessionID, before st
 				} else {
 					divTs = floorTs + 1
 				}
+			}
+			if isLast {
+				d.setHandoffFloor(sessionID, divTs)
 			}
 			timeline = append(timeline, protocol.Message{
 				ID:        fmt.Sprintf("handoff-div:%s:%d", thread.ThreadID, i),

@@ -101,7 +101,7 @@ struct SentHandoffChip: View {
                         .font(Fonts.sans(13, .semibold))
                         .foregroundStyle(Palette.text)
                     Spacer(minLength: 8)
-                    Text(handoff.mode == "delta" ? "delta" : "full")
+                    Text(modeBadge)
                         .font(Fonts.mono(10.5))
                         .foregroundStyle(Palette.faint)
                 }
@@ -117,6 +117,15 @@ struct SentHandoffChip: View {
             }
             .padding(12)
             .frame(width: 440)
+        }
+    }
+
+    private var modeBadge: String {
+        switch handoff.mode {
+        case "delta": "delta"
+        case "side": "side chat"
+        case "fork": "fork"
+        default: "full"
         }
     }
 }

@@ -48,6 +48,10 @@ var kiroDiffRow = regexp.MustCompile(`^(added|removed) \d+ lines?|^\d+[+-]\s`)
 // knows whether a reply is being written at all; outside one, the last block
 // is the finished reply, which the transcript already has.
 func kiroPartialReply(pane string) string {
+	return kiroPartialReplyWithPrompt(pane, "")
+}
+
+func kiroPartialReplyWithPrompt(pane, lastPrompt string) string {
 	lines := strings.Split(strings.ReplaceAll(pane, "\r\n", "\n"), "\n")
 	lines = dropKiroChrome(lines)
 
@@ -105,7 +109,13 @@ func kiroPartialReply(pane string) string {
 		}
 		text = append(text, strings.TrimPrefix(strings.TrimRight(line, " "), "  "))
 	}
-	return strings.TrimRight(strings.Join(text, "\n"), " \n")
+	reply := strings.TrimRight(strings.Join(text, "\n"), " \n")
+	if reply != "" && lastPrompt != "" {
+		if promptCompact, replyCompact := compactNonSpace(lastPrompt), compactNonSpace(reply); replyCompact != "" && len(replyCompact) >= 24 && strings.Contains(promptCompact, replyCompact) {
+			return ""
+		}
+	}
+	return reply
 }
 
 // dropKiroChrome removes what Kiro pins below the conversation: the prompt or
@@ -182,7 +192,7 @@ func (s *KiroSource) streamingReply(
 	if err != nil {
 		return "", "", 0, false
 	}
-	partial := kiroPartialReply(pane)
+	partial := kiroPartialReplyWithPrompt(pane, p.LastPromptText())
 	if partial == "" {
 		return "", "", 0, false
 	}

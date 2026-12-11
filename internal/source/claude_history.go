@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lenajeremy/agentman/internal/parser"
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
@@ -451,7 +452,7 @@ var injectedPrefixes = []string{
 // prompt and falls back to the folder name, which is a better failure than
 // showing a page of injected XML.
 func usablePrompt(text string) string {
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(parser.StripAgentmanWrappers(text))
 	for strings.HasPrefix(text, "<") {
 		close := strings.IndexByte(text, '>')
 		if close < 0 {

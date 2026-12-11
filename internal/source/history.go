@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lenajeremy/agentman/internal/parser"
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
@@ -207,7 +208,7 @@ func newestTranscripts(dir, suffix string, limit int) []historyEntry {
 // readable prompt falls back to its folder, which is what claudeName does for
 // a live session with no name.
 func historyName(prompt, cwd string) string {
-	prompt = strings.TrimSpace(strings.ReplaceAll(prompt, "\n", " "))
+	prompt = strings.TrimSpace(strings.ReplaceAll(parser.StripAgentmanWrappers(prompt), "\n", " "))
 	for strings.Contains(prompt, "  ") {
 		prompt = strings.ReplaceAll(prompt, "  ", " ")
 	}

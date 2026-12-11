@@ -241,3 +241,132 @@ func TestAntigravityDoesNotStreamFromAnIdlePane(t *testing.T) {
 	case <-time.After(4 * followInterval):
 	}
 }
+
+// Multi-paragraph prompts (handoff envelopes, side chats, forks, mention
+// context) contain blank lines between paragraphs. While agy is thinking,
+// indented continuation lines after the first blank line must never be scraped
+// as a streaming assistant reply; once agy starts writing its answer, only the
+// answer streams.
+func TestAntigravityPartialReplyNeverLeaksMultiParagraphHandoffPrompt(t *testing.T) {
+	prompt := strings.Join([]string{
+		`<agentman-handoff from="claude" to="antigravity" mode="full">`,
+		`You (Antigravity) are taking over an in-progress conversation ("Auth") handed off from Claude Code in the same workspace.`,
+		`Continue seamlessly from the context below without repeating already-completed work.`,
+		``,
+		`<workspace_state>`,
+		`Branch: feat/in-place-provider-handoff`,
+		`</workspace_state>`,
+		``,
+		`<carried_context>`,
+		`User: Audit OAuth token refresh`,
+		``,
+		`Assistant: Checked token.go and found the retry lock.`,
+		`</carried_context>`,
+		`</agentman-handoff>`,
+		``,
+		`hey dude`,
+	}, "\n")
+
+	echoedPrompt := strings.Join([]string{
+		strings.Repeat("─", 60),
+		`> <agentman-handoff from="claude" to="antigravity" mode="full">`,
+		`  You (Antigravity) are taking over an in-progress conversation ("Auth") handed off from Claude Code in the same workspace.`,
+		`  Continue seamlessly from the context below without repeating already-completed work.`,
+		``,
+		`  <workspace_state>`,
+		`  Branch: feat/in-place-provider-handoff`,
+		`  </workspace_state>`,
+		``,
+		`  <carried_context>`,
+		`  User: Audit OAuth token refresh`,
+		``,
+		`  Assistant: Checked token.go and found the retry lock.`,
+		`  </carried_context>`,
+		`  </agentman-handoff>`,
+		``,
+		`  hey dude`,
+	}, "\n")
+	footer := "\n" + strings.Repeat("─", 60) + "\n>\n" + strings.Repeat("─", 60) + "\nesc to cancel                                   Gemini 3.8 Flash · high\n"
+
+	// 1. Still thinking (spinner only, no reply yet): must return "".
+	thinkingPane := echoedPrompt + "\n\n  ⣷ Generating…" + footer
+	if got := antigravityPartialReplyWithPrompt(thinkingPane, prompt); got != "" {
+		t.Fatalf("leaked prompt while thinking (with prompt): %q", got)
+	}
+	if got := antigravityPartialReply(thinkingPane); got != "" {
+		t.Fatalf("leaked prompt while thinking (standalone): %q", got)
+	}
+
+	// 2. Direct reply without a Thought block: only the reply streams.
+	directReplyPane := echoedPrompt + "\n\n  Hey. Ready when you are — what are we working on?" + footer
+	if got := antigravityPartialReplyWithPrompt(directReplyPane, prompt); got != "Hey. Ready when you are — what are we working on?" {
+		t.Fatalf("direct reply = %q", got)
+	}
+	if got := antigravityPartialReply(directReplyPane); got != "Hey. Ready when you are — what are we working on?" {
+		t.Fatalf("direct reply (standalone) = %q", got)
+	}
+
+	// 3. Reply after a Thought block: only the reply streams.
+	thoughtReplyPane := echoedPrompt + "\n\n▸ Thought for 3s\n  Checking handoff context...\n  Hey. Ready when you are." + footer
+	if got := antigravityPartialReplyWithPrompt(thoughtReplyPane, prompt); got != "Hey. Ready when you are." {
+		t.Fatalf("thought reply = %q", got)
+	}
+
+	// 4. Scrollback clipped top of prompt so only an older prompt + clipped tail remain: must not leak.
+	clippedPane := strings.Join([]string{
+		"> older prompt",
+		"",
+		"  <carried_context>",
+		"  User: Audit OAuth token refresh",
+		"  Assistant: Checked token.go and found the retry lock.",
+		"  </carried_context>",
+		"  </agentman-handoff>",
+		"  hey dude",
+		"  ⣷ Generating…",
+	}, "\n") + footer
+	if got := antigravityPartialReplyWithPrompt(clippedPane, prompt); got != "" {
+		t.Fatalf("leaked scrollback-clipped prompt tail: %q", got)
+	}
+
+	// 5. Short reply that happens to be a substring of a single-line prompt still streams cleanly.
+	shortPrompt := "Reply with just the word yes"
+	shortPane := "> Reply with just the word yes\n\n  yes" + footer
+	if got := antigravityPartialReplyWithPrompt(shortPane, shortPrompt); got != "yes" {
+		t.Fatalf("short reply suppressed unexpectedly: %q", got)
+	}
+
+	// 6. End-to-end Follow with a wrapped handoff USER_INPUT: zero bogus stream while thinking,
+	//    then streams only the real reply once agy draws it.
+	var mu sync.Mutex
+	pane := thinkingPane
+	userStep := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-09-27T17:01:00Z","content":"<USER_REQUEST>\n` +
+		strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(prompt) + `\n</USER_REQUEST>"}`
+	_, _, _, out, stop := agyFollow(t, []string{userStep}, func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return pane
+	})
+	defer stop()
+
+	select {
+	case batch := <-out:
+		t.Fatalf("emitted raw handoff prompt while thinking: %+v", batch)
+	case <-time.After(3 * followInterval):
+	}
+
+	mu.Lock()
+	pane = directReplyPane
+	mu.Unlock()
+
+	reply := nextStreamBatch(t, out)
+	if len(reply) != 1 || reply[0].ID != "s000001" || reply[0].Text != "Hey. Ready when you are — what are we working on?" {
+		t.Fatalf("streamed reply = %+v", reply)
+	}
+
+	// 7. firstAntigravityRequest strips <agentman-handoff> so session titles show "hey dude".
+	home := t.TempDir()
+	transcriptPath := writeAntigravityConversation(t, home, agConversation, userStep)
+	if name := firstAntigravityRequest(transcriptPath); name != "hey dude" {
+		t.Fatalf("firstAntigravityRequest = %q, want %q", name, "hey dude")
+	}
+}

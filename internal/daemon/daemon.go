@@ -23,6 +23,7 @@ import (
 
 	"github.com/lenajeremy/agentman/internal/hook"
 	"github.com/lenajeremy/agentman/internal/limits"
+	"github.com/lenajeremy/agentman/internal/parser"
 	"github.com/lenajeremy/agentman/internal/protocol"
 	"github.com/lenajeremy/agentman/internal/push"
 	"github.com/lenajeremy/agentman/internal/search"
@@ -201,7 +202,11 @@ type Daemon struct {
 	serverScanInterval time.Duration
 	// A launch request is never replayed automatically, but a manual retry with
 	// the same client ID must return the original process rather than fork it.
+	// launches remembers launch client IDs for idempotency.
 	launches map[string]string
+	// handoffFloors records each active handed-off session's latest divider
+	// timestamp so live Follow messages never sort above the switch divider.
+	handoffFloors map[string]int64
 
 	// folders remembers the sessions a folder listing returned, so an ended
 	// one can be reopened by naming it rather than by the phone describing
@@ -2018,6 +2023,32 @@ func normalizeDiscoveredSessions(found []protocol.Session) []protocol.Session {
 		if session.NativeID == "" {
 			session.NativeID = strings.TrimPrefix(session.ID, string(session.Kind)+":")
 		}
+		cleanedName := strings.TrimSpace(parser.StripAgentmanWrappers(session.Name))
+		if cleanedName == "" && session.Name != "" {
+			if base := filepath.Base(session.Cwd); base != "" && base != "." && base != string(filepath.Separator) {
+				cleanedName = base
+			} else {
+				cleanedName = string(session.Kind)
+			}
+		}
+		if cleanedName != "" {
+			session.Name = cleanedName
+		}
+		if len(session.Queued) > 0 {
+			cleanedQueued := make([]string, 0, len(session.Queued))
+			for _, q := range session.Queued {
+				stripped := strings.TrimSpace(parser.StripAgentmanWrappers(q))
+				if stripped == "" {
+					if strings.Contains(q, "<agentman-handoff") {
+						stripped = "Handing off context…"
+					} else {
+						continue
+					}
+				}
+				cleanedQueued = append(cleanedQueued, stripped)
+			}
+			session.Queued = cleanedQueued
+		}
 		session.Name = truncateWireText(session.Name, maxWireNameBytes)
 		session.Cwd = truncateWireText(session.Cwd, maxWirePathBytes)
 		session.Model = truncateWireText(session.Model, maxWireNameBytes)
@@ -2178,6 +2209,7 @@ func (d *Daemon) startFollow(subscriberID, sessionID string) error {
 			case <-ctx.Done():
 				return
 			case batch := <-messages:
+				d.clampLiveHandoffMessages(sessionID, batch)
 				d.seen.record(sessionID, batch)
 				describeTools(batch)
 				for len(batch) > 0 {

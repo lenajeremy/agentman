@@ -582,9 +582,11 @@ struct SentHandoffContext: Equatable {
     var body: String
 
     var label: String {
-        mode == "delta"
-            ? "Delta context from \(AgentName.of(fromKind))"
-            : "Context from \(AgentName.of(fromKind))"
+        switch mode {
+        case "delta": "Delta context from \(AgentName.of(fromKind))"
+        case "fork": "Forked from \(AgentName.of(fromKind))"
+        default: "Context from \(AgentName.of(fromKind))"
+        }
     }
 }
 
@@ -645,10 +647,12 @@ struct SentMessage: Equatable {
 
     static func extractHandoff(from message: String) -> (String, SentHandoffContext?) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix(handoffOpenPrefix),
-              let openEnd = trimmed.firstIndex(of: ">"),
-              let closeRange = trimmed.range(of: handoffClose) else {
+        guard trimmed.hasPrefix(handoffOpenPrefix) else {
             return (message, nil)
+        }
+        guard let openEnd = trimmed.firstIndex(of: ">") else {
+            // Pane-clipped opening tag without closing ">": strip raw XML.
+            return ("", SentHandoffContext(fromKind: "", toKind: "", mode: "full", body: ""))
         }
         let attrSlice = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: handoffOpenPrefix.count)..<openEnd])
         var attrs: [String: String] = [:]
@@ -657,6 +661,18 @@ struct SentMessage: Equatable {
             attrs[attrNS.substring(with: match.range(at: 1))] = attrNS.substring(with: match.range(at: 2))
         }
         let bodyStart = trimmed.index(after: openEnd)
+        guard let closeRange = trimmed.range(of: handoffClose) else {
+            // Unclosed/truncated handoff envelope (e.g., from a pane queue preview):
+            // keep the chip metadata and never leak raw XML into the bubble.
+            let body = String(trimmed[bodyStart...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let ctx = SentHandoffContext(
+                fromKind: attrs["from"] ?? "",
+                toKind: attrs["to"] ?? "",
+                mode: attrs["mode"] ?? "full",
+                body: body
+            )
+            return ("", ctx)
+        }
         let body = String(trimmed[bodyStart..<closeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         let rest = String(trimmed[closeRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         let ctx = SentHandoffContext(
@@ -674,7 +690,9 @@ struct SentMessage: Equatable {
         }
         let tail = message[startRange.upperBound...]
         guard let closeRange = tail.range(of: refClose, options: .backwards) else {
-            return (message, [])
+            // Truncated <referenced_context> block without closing tag: strip raw XML.
+            let prefix = message[..<startRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            return (prefix, parseReferenceBlocks(String(tail)))
         }
         let afterClose = tail[closeRange.upperBound...]
         guard afterClose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

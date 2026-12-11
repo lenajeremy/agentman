@@ -518,7 +518,7 @@ struct AgentThreadView: View {
                                                  onSendNow: canSendNow ? { await store.sendQueuedNow(session.id) } : nil)
                                 }
                                 ForEach(Array((store.queued[session.id] ?? []).enumerated()), id: \.offset) { _, message in
-                                    QueuedBubble(text: message.label, note: "Queued — sends when this turn finishes")
+                                    QueuedBubble(text: message.label, note: message.note ?? "Queued — sends when this turn finishes")
                                 }
                                 // Below the last message, so following the thread
                                 // keeps room above the composer.
@@ -1903,6 +1903,10 @@ enum ThreadItem: Identifiable {
     static func latestTurn(in messages: [Message]) -> Turn {
         var turn = Turn()
         for message in messages {
+            if message.role == .system && message.notice == "handoff" {
+                turn = Turn()
+                continue
+            }
             if message.startsTurn { turn = Turn() }
             turn.add(message)
         }
@@ -1939,6 +1943,19 @@ enum ThreadItem: Identifiable {
             pictures = []
         }
         for message in messages {
+            // A provider handoff divider ends the outgoing provider's turn so
+            // its elapsed-time/step summary sits above the divider, never below.
+            if message.role == .system && message.notice == "handoff" {
+                flush()
+                flushPictures()
+                if let seconds = turn.seconds, let start = turn.start {
+                    items.append(.worked(after: start.id, seconds: seconds, steps: turn.steps))
+                }
+                turn = Turn()
+                said = ""
+                items.append(.message(message))
+                continue
+            }
             // The end of a turn, once there's a next one to mark it.
             if message.startsTurn {
                 flush()
@@ -2474,10 +2491,22 @@ private struct QueuedBubble: View {
     @State private var sending = false
 
     var body: some View {
+        let sent = SentMessage(text)
+        let display = sent.text.isEmpty ? (sent.handoff != nil ? "Handing off context…" : text) : sent.text
         HStack {
             Spacer(minLength: 80)
-            VStack(alignment: .trailing, spacing: 4) {
-                QuotedMessage(text: text) {
+            VStack(alignment: .trailing, spacing: 6) {
+                if sent.handoff != nil || !sent.references.isEmpty {
+                    HStack(spacing: 6) {
+                        if let handoff = sent.handoff {
+                            SentHandoffChip(handoff: handoff)
+                        }
+                        if !sent.references.isEmpty {
+                            SentReferenceChips(references: sent.references)
+                        }
+                    }
+                }
+                QuotedMessage(text: display) {
                     TaggedText(text: $0, folder: folder, skills: skills, color: Palette.textSecondary, lineSpacing: 0, selectable: false)
                 }
                     .padding(.horizontal, 14)

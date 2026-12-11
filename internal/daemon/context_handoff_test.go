@@ -136,7 +136,9 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 		t.Fatalf("side reply = %+v", sideReply)
 	}
 	sidePrompt := cursorSrc.launched[1].prompt
-	if !strings.Contains(sidePrompt, "isolated side chat (/btw)") || !strings.Contains(sidePrompt, "Does PKCE need S256?") {
+	if !strings.Contains(sidePrompt, `<agentman-handoff from="claude" to="cursor-cli" mode="side">`) ||
+		!strings.Contains(sidePrompt, "isolated side chat (/btw)") ||
+		!strings.HasSuffix(sidePrompt, "</agentman-handoff>\n\nDoes PKCE need S256?") {
 		t.Fatalf("side prompt unexpected:\n%s", sidePrompt)
 	}
 	sideLink := d.links.apply(protocol.Session{ID: "cursor-cli:acp:side-1", Kind: protocol.KindCursorCLI})
@@ -154,6 +156,11 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 	})
 	if forkReply.Type != protocol.EvtSessionStarted || forkReply.SessionID != "cursor-cli:acp:fork-1" {
 		t.Fatalf("fork reply = %+v", forkReply)
+	}
+	forkPrompt := cursorSrc.launched[2].prompt
+	if !strings.Contains(forkPrompt, `<agentman-handoff from="claude" to="cursor-cli" mode="fork">`) ||
+		!strings.Contains(forkPrompt, "</agentman-handoff>\n\n") {
+		t.Fatalf("fork prompt unexpected:\n%s", forkPrompt)
 	}
 	forkLink := d.links.apply(protocol.Session{ID: "cursor-cli:acp:fork-1", Kind: protocol.KindCursorCLI})
 	if forkLink.ParentSessionID != "claude:parent-1" || forkLink.Relation != protocol.RelationFork {
@@ -438,5 +445,104 @@ func TestLinksLegacyFileFormatStillLoads(t *testing.T) {
 	s := loaded.apply(protocol.Session{ID: "claude:child", Kind: protocol.KindClaude})
 	if s.ParentSessionID != "claude:parent" || s.Relation != protocol.RelationFork {
 		t.Fatalf("legacy link not loaded: %+v", s)
+	}
+}
+
+func TestClampLiveHandoffMessagesAndSessionNormalization(t *testing.T) {
+	dir := t.TempDir()
+	claudeSrc := &handoffTestSource{
+		kind: protocol.KindClaude,
+		sessions: []protocol.Session{{
+			ID:     "claude:c1",
+			Kind:   protocol.KindClaude,
+			Name:   "Auth",
+			Cwd:    dir,
+			State:  protocol.StateIdle,
+			Inject: protocol.InjectTmux,
+		}},
+		messages: map[string][]protocol.Message{
+			"claude:c1": {
+				{ID: "m1", SessionID: "claude:c1", Role: protocol.RoleUser, Ts: 50_000, Text: "Hello"},
+				{ID: "m2", SessionID: "claude:c1", Role: protocol.RoleAssistant, Ts: 50_900, Text: "Done"},
+			},
+		},
+	}
+	agSrc := &handoffTestSource{
+		kind:   protocol.KindCursorCLI,
+		nextID: "cursor-cli:ag-1",
+	}
+
+	reg := source.NewRegistry()
+	reg.Add(claudeSrc)
+	reg.Add(agSrc)
+	sink := &recordingSink{}
+	d := New(reg, sink)
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqSwitchAgent,
+		SessionID: "claude:c1",
+		Kind:      protocol.KindCursorCLI,
+		Text:      "hey dude",
+		ClientID:  "clamp-1",
+	})
+	if reply.Type != protocol.EvtSessionStarted {
+		t.Fatalf("switch reply = %+v", reply)
+	}
+
+	// Prefetch before target writes any messages: divider sits right after claude's last msg (50_901).
+	pageEv := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqFetchMessages,
+		SessionID: "cursor-cli:ag-1",
+		Limit:     40,
+	})
+	if len(pageEv.Page.Messages) != 3 || pageEv.Page.Messages[2].Notice != protocol.NoticeHandoff {
+		t.Fatalf("unexpected initial stitched page: %+v", pageEv.Page.Messages)
+	}
+	divTs := pageEv.Page.Messages[2].Ts
+	if divTs != 50_901 {
+		t.Fatalf("divTs = %d, want 50901", divTs)
+	}
+
+	// Live message arrives with whole-second truncated timestamp (50_000 < 50_901):
+	// clampLiveHandoffMessages must keep it strictly after the divider!
+	batch := []protocol.Message{
+		{ID: "s000000", SessionID: "cursor-cli:ag-1", Role: protocol.RoleUser, Ts: 50_000, Text: "hey dude"},
+		{ID: "s000001", SessionID: "cursor-cli:ag-1", Role: protocol.RoleAssistant, Ts: 50_000, Text: "Hey!"},
+	}
+	d.clampLiveHandoffMessages("cursor-cli:ag-1", batch)
+	if batch[0].Ts <= divTs || batch[1].Ts <= batch[0].Ts {
+		t.Fatalf("live batch was not clamped strictly after divider %d: %+v", divTs, batch)
+	}
+
+	// normalizeDiscoveredSessions must strip raw <agentman-handoff> and <referenced_context>
+	// wrappers from both Name and Queued (including pane-truncated tags).
+	norm := normalizeDiscoveredSessions([]protocol.Session{{
+		ID:       "antigravity:a1",
+		NativeID: "a1",
+		Kind:     protocol.KindAntigravity,
+		Name:     `<agentman-handoff from="claude" to="antigravity" mode="full">You (Antigravity)…`,
+		Cwd:      "/tmp/demo-app",
+		Queued: []string{
+			`<agentman-handoff from="claude" to="antigravity" mode="delta">` + "\nContext\n</agentman-handoff>\n\nhey dude",
+			`<agentman-handoff from="claude" to="antigravity" mode="delta">truncated`,
+			"check PR #42\n\n<referenced_context>\nAttached context from Agentman mentions:\n<pull_request number=\"42\" title=\"Fix\" state=\"OPEN\">\nbody\n</pull_request>\n</referenced_context>",
+		},
+	}})
+	if len(norm) != 1 {
+		t.Fatalf("norm = %+v", norm)
+	}
+	if norm[0].Name != "demo-app" {
+		t.Fatalf("normalized name = %q, want %q", norm[0].Name, "demo-app")
+	}
+	wantQueued := []string{"hey dude", "Handing off context…", "check PR #42"}
+	if len(norm[0].Queued) != len(wantQueued) {
+		t.Fatalf("normalized queued = %#v, want %#v", norm[0].Queued, wantQueued)
+	}
+	for i := range wantQueued {
+		if norm[0].Queued[i] != wantQueued[i] {
+			t.Fatalf("queued[%d] = %q, want %q", i, norm[0].Queued[i], wantQueued[i])
+		}
 	}
 }

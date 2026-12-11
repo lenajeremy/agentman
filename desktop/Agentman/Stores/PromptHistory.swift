@@ -187,7 +187,9 @@ final class PromptHistory {
     /// nil for pictures alone. Files named with @ stay, as the box shows
     /// them as chips.
     nonisolated static func words(_ text: String) -> String? {
-        var rest = Substring(text).drop(while: \.isWhitespace)
+        let (afterHandoff, _) = SentMessage.extractHandoff(from: text)
+        let (stripped, _) = SentMessage.extractReferences(from: afterHandoff)
+        var rest = Substring(stripped).drop(while: \.isWhitespace)
         while let end = rest.firstIndex(where: \.isWhitespace) ?? (rest.isEmpty ? nil : rest.endIndex),
               SentMessage.isKeptImage(rest[..<end]) {
             rest = rest[end...].drop(while: \.isWhitespace)
