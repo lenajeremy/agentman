@@ -497,7 +497,7 @@ func claudeName(file claudeSessionFile) string {
 // while preserving launchCwd when the session has not moved.
 func (s *ClaudeSource) liveCwd(launchCwd string, pid int, transcript, paneCwd string) string {
 	if s.cwds != nil {
-		if c := s.cwds.lookup(transcript, launchCwd, claudeTranscriptLiveCwd); c != "" {
+		if c := s.cwds.lookup(transcript, launchCwd, claudeTranscriptLiveCwdRange); c != "" {
 			if moved := preferLiveDir(launchCwd, c); moved != launchCwd {
 				return moved
 			}

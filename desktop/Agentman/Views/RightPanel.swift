@@ -873,13 +873,7 @@ private enum DiffMetrics {
     }
 
     private static func tint(_ token: CodeHighlighter.Token) -> Color {
-        switch token {
-        case .comment: Palette.codeComment
-        case .string: Palette.codeString
-        case .number: Palette.codeNumber
-        case .keyword: Palette.codeKeyword
-        case .type: Palette.codeType
-        }
+        CodeHighlighter.swiftUIColor(token)
     }
 }
 

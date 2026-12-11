@@ -1646,7 +1646,7 @@ private struct StepDetail: View {
             if let output = output?.trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty, output != "[image]",
                case let diff = output.contains("@@ -") ? DiffRow.parse(output) : [], !diff.isEmpty {
                 // An edit's output is the change it made, read as one.
-                DiffView(rows: diff)
+                DiffView(rows: diff, path: Self.inferredDiffPath(command: command, output: output))
                     .frame(height: min(220, CGFloat(diff.count) * 17 + 16))
                     .background(Palette.toolWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1664,6 +1664,29 @@ private struct StepDetail: View {
                 .background(Palette.toolWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
+    }
+
+    private static func inferredDiffPath(command: String?, output: String) -> String? {
+        for line in output.split(separator: "\n", maxSplits: 6) {
+            if line.hasPrefix("+++ ") || line.hasPrefix("--- ") {
+                var candidate = String(line.dropFirst(4)).trimmingCharacters(in: .whitespaces)
+                if candidate.hasPrefix("a/") || candidate.hasPrefix("b/") {
+                    candidate = String(candidate.dropFirst(2))
+                }
+                if candidate != "/dev/null", CodeHighlighter.language(for: candidate) != nil {
+                    return candidate
+                }
+            }
+        }
+        if let command {
+            for token in command.split(whereSeparator: { $0.isWhitespace }) {
+                let cleaned = String(token).trimmingCharacters(in: CharacterSet(charactersIn: "\"'`,:;()[]"))
+                if CodeHighlighter.language(for: cleaned) != nil {
+                    return cleaned
+                }
+            }
+        }
+        return nil
     }
 }
 

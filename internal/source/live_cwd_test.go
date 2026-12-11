@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -320,5 +321,159 @@ func TestMessagesWorktreeCwd(t *testing.T) {
 	}
 	if got := messagesWorktreeCwd(msgs, repo); !sameDirectory(got, worktree) {
 		t.Fatalf("messagesWorktreeCwd = %q, want %q", got, worktree)
+	}
+}
+
+func TestAntigravityWorktreeSurvivesLargeNeutralAppendsAndBaseCwdCommands(t *testing.T) {
+	repo, worktree := makeGitRepoWithWorktree(t)
+	transcript := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+
+	rec := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	appendLines := func(lines ...string) {
+		t.Helper()
+		f, err := os.OpenFile(transcript, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range lines {
+			if _, err := f.WriteString(l + "\n"); err != nil {
+				f.Close()
+				t.Fatal(err)
+			}
+		}
+		f.Close()
+		future := time.Now().Add(2 * time.Second)
+		_ = os.Chtimes(transcript, future, future)
+	}
+
+	// 1. Agent edits a file inside sibling worktree.
+	appendLines(rec(map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE",
+		"tool_calls": []any{
+			map[string]any{"name": "edit_file", "args": map[string]any{"Path": filepath.Join(worktree, "main.go")}},
+		},
+	}))
+
+	cache := newCwdCache()
+	if got := cache.lookup(transcript, repo, antigravityTranscriptWorktreeCwdRange); !sameDirectory(got, worktree) {
+		t.Fatalf("initial worktree = %q, want %q", got, worktree)
+	}
+
+	// 2. Append > 512KB of neutral read_file / tool results + a neutral run_command
+	// whose default Cwd is repo (main checkout). Neither may flip the session back to main.
+	blob := strings.Repeat("x", 32*1024)
+	for i := 0; i < 18; i++ {
+		appendLines(
+			rec(map[string]any{
+				"step_index": 2 + i*2, "type": "PLANNER_RESPONSE",
+				"tool_calls": []any{
+					map[string]any{"name": "read_file", "args": map[string]any{"Path": filepath.Join(worktree, "main.go")}},
+					map[string]any{"name": "run_command", "args": map[string]any{"CommandLine": "go test ./...", "Cwd": repo}},
+				},
+			}),
+			rec(map[string]any{"step_index": 3 + i*2, "type": "GENERIC", "content": blob}),
+		)
+	}
+
+	// Warm cache (incremental scan) keeps the sibling worktree.
+	if got := cache.lookup(transcript, repo, antigravityTranscriptWorktreeCwdRange); !sameDirectory(got, worktree) {
+		t.Fatalf("warm cache after >512KB neutral appends = %q, want %q", got, worktree)
+	}
+
+	// Cold cache (daemon restart) walks backwards across chunks and finds the sibling worktree.
+	cold := newCwdCache()
+	if got := cold.lookup(transcript, repo, antigravityTranscriptWorktreeCwdRange); !sameDirectory(got, worktree) {
+		t.Fatalf("cold cache after >512KB neutral appends = %q, want %q", got, worktree)
+	}
+
+	// 3. Explicit edit back in main checkout cleanly returns to repo ("").
+	appendLines(rec(map[string]any{
+		"step_index": 99, "type": "PLANNER_RESPONSE",
+		"tool_calls": []any{
+			map[string]any{"name": "edit_file", "args": map[string]any{"Path": filepath.Join(repo, "main.go")}},
+		},
+	}))
+	if got := cache.lookup(transcript, repo, antigravityTranscriptWorktreeCwdRange); got != "" {
+		t.Fatalf("after main edit = %q, want empty (revert to base)", got)
+	}
+}
+
+func TestClaudeAndCodexWorktreesSurviveNeutralTurnsAndDefaultCwdCommands(t *testing.T) {
+	repo, worktree := makeGitRepoWithWorktree(t)
+	rec := func(v any) string {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+
+	// Claude: sibling Edit followed by >512KB of neutral Read turns still carrying cwd=repo.
+	claudeTranscript := filepath.Join(t.TempDir(), "claude.jsonl")
+	var claudeBuf strings.Builder
+	claudeBuf.WriteString(rec(map[string]any{
+		"type": "assistant", "cwd": repo, "isSidechain": false,
+		"message": map[string]any{
+			"role": "assistant",
+			"content": []any{
+				map[string]any{"type": "tool_use", "id": "t1", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(worktree, "main.go")}},
+			},
+		},
+	}) + "\n")
+	if err := os.WriteFile(claudeTranscript, []byte(claudeBuf.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cache := newCwdCache()
+	if got := cache.lookup(claudeTranscript, repo, claudeTranscriptLiveCwdRange); !sameDirectory(got, worktree) {
+		t.Fatalf("claude initial = %q, want %q", got, worktree)
+	}
+	f, err := os.OpenFile(claudeTranscript, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pad := strings.Repeat("a", 32*1024)
+	for i := 0; i < 16; i++ {
+		_, _ = f.WriteString(rec(map[string]any{"type": "user", "cwd": repo, "isSidechain": false, "text": pad}) + "\n")
+	}
+	f.Close()
+	if got := cache.lookup(claudeTranscript, repo, claudeTranscriptLiveCwdRange); !sameDirectory(got, worktree) {
+		t.Fatalf("claude warm after >512KB neutral turns = %q, want %q", got, worktree)
+	}
+	if got := newCwdCache().lookup(claudeTranscript, repo, claudeTranscriptLiveCwdRange); !sameDirectory(got, worktree) {
+		t.Fatalf("claude cold after >512KB neutral turns = %q, want %q", got, worktree)
+	}
+
+	// Codex: FileChange in worktree followed by CommandExecution with default cwd=repo.
+	codexTranscript := filepath.Join(t.TempDir(), "codex.jsonl")
+	lines := strings.Join([]string{
+		rec(map[string]any{"type": "turn_context", "payload": map[string]any{"cwd": repo}}),
+		rec(map[string]any{
+			"type": "event_msg",
+			"payload": map[string]any{
+				"type": "item_completed",
+				"item": map[string]any{
+					"type":    "FileChange",
+					"changes": map[string]any{filepath.Join(worktree, "main.go"): map[string]any{"type": "update"}},
+				},
+			},
+		}),
+		rec(map[string]any{
+			"type": "event_msg",
+			"payload": map[string]any{
+				"type": "item_completed",
+				"item": map[string]any{
+					"type":    "CommandExecution",
+					"cwd":     repo,
+					"command": []string{"/bin/zsh", "-lc", "go test ./..."},
+				},
+			},
+		}),
+	}, "\n") + "\n"
+	if err := os.WriteFile(codexTranscript, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := codexTranscriptLiveCwd(codexTranscript, repo); !sameDirectory(got, worktree) {
+		t.Fatalf("codex after default-cwd command = %q, want %q", got, worktree)
 	}
 }

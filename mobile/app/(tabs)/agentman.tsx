@@ -19,10 +19,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentIcon } from "../../components/AgentIcon";
 import { AttachmentStrip } from "../../components/AttachmentStrip";
 import { BrandMark } from "../../components/BrandMark";
+import { HarnessPickerSheet } from "../../components/HarnessPickerSheet";
 import { ManagerCardView } from "../../components/ManagerCards";
 import { Markdown } from "../../components/Markdown";
 import { MotionPressable } from "../../components/MotionPressable";
-import { Popover, type PopoverItem } from "../../components/Popover";
 import { SwipeToDismiss } from "../../components/SwipeToDismiss";
 import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../../components/ScrollToLatest";
 import { SeenImage } from "../../components/SeenImage";
@@ -32,7 +32,8 @@ import { useStyles, useTheme } from "../../lib/appearance";
 import { hostName, useFleet } from "../../lib/fleet";
 import { useManager } from "../../lib/manager";
 import { chatItems, type ChatItem } from "../../lib/manager-feed";
-import { MANAGER_MODELS, modelName } from "../../lib/manager-models";
+import { modelName } from "../../lib/manager-models";
+import { harnessIconKind, harnessLabel } from "../../lib/review-guide";
 import type { ManagerEntry, ManagerSchedule } from "../../lib/protocol";
 import { useStore } from "../../lib/store";
 import { font, Palette, radius, size, space, scaled } from "../../lib/theme";
@@ -94,19 +95,14 @@ function AgentmanScreen() {
     return () => subscription?.remove();
   }, [inputFocused, addPasted]);
   const settings = manager.settings;
-  const modelItems: PopoverItem[] = MANAGER_MODELS.map((model) => {
-    const keyed = model.provider === "gemini" ? settings?.geminiKeySet : (settings?.anthropicKeySet ?? settings?.keySet);
-    return {
-      key: model.id,
-      label: model.name,
-      checked: settings?.chatModel === model.id,
-      disabled: keyed === false,
-      detail: keyed === false ? "No key" : undefined,
-      onPress: () => {
-        void manager.setChatModel(model.id).then((problem) => problem && images.setError(problem));
-      },
-    };
-  });
+  const activeHarnessId = settings?.activeSubscription || (settings?.subscription && settings.subscription !== "api_key" ? settings.subscription : "");
+  const harnessTitle = settings
+    ? activeHarnessId
+      ? harnessLabel(settings.subscription, settings.activeSubscription, settings.subscriptions)
+      : settings.subscription === "api_key" || settings.keySet
+        ? modelName(settings.chatModel)
+        : "Choose harness"
+    : "";
 
   // Newest first, for a list that opens on the latest and stays there.
   const rows = useMemo(() => chatItems(manager.entries).reverse(), [manager.entries]);
@@ -241,15 +237,14 @@ function AgentmanScreen() {
         {images.error ? <Text style={styles.problem}>{images.error}</Text> : null}
         {manager.needsKey ? (
           <View style={styles.notice}>
-            <Feather name="key" size={14} color={color.muted} />
+            <Feather name="zap" size={14} color={color.muted} />
             <View style={styles.noticeBody}>
               <Text style={styles.noticeText}>
-                {settings?.provider === "gemini" ? "This model uses your Gemini API key." : "This model uses your Anthropic API key."}{" "}
-                Add it in Agentman on your Mac — it stays on your Mac.
+                Pick an installed CLI harness on your Mac, or configure an API key.
               </Text>
               {settings ? (
                 <MotionPressable onPress={() => setModelMenu(true)} pressedScale={0.96} hitSlop={6} style={styles.noticeButton} accessibilityRole="button">
-                  <Text style={styles.noticeAction}>Switch model</Text>
+                  <Text style={styles.noticeAction}>Choose harness</Text>
                 </MotionPressable>
               ) : null}
             </View>
@@ -305,8 +300,9 @@ function AgentmanScreen() {
               <View style={[styles.modelSlot, Boolean(settings) && styles.modelSlotFilled]}>
                 {settings ? (
                   <MotionPressable onPress={() => setModelMenu(true)} style={styles.modelButton} hitSlop={6}
-                    accessibilityRole="button" accessibilityLabel={`Model ${modelName(settings.chatModel)}. Switch model`}>
-                    <Text style={styles.modelText} numberOfLines={1} ellipsizeMode="tail">{modelName(settings.chatModel)}</Text>
+                    accessibilityRole="button" accessibilityLabel={`Harness ${harnessTitle}. Switch harness`}>
+                    {activeHarnessId ? <AgentIcon kind={harnessIconKind(activeHarnessId)} size={14} /> : null}
+                    <Text style={styles.modelText} numberOfLines={1} ellipsizeMode="tail">{harnessTitle}</Text>
                     <Feather name="chevron-down" size={13} color={color.muted} style={styles.modelChevron} />
                   </MotionPressable>
                 ) : null}
@@ -336,14 +332,17 @@ function AgentmanScreen() {
           </View>
         )}
       </View>
-      {modelMenu ? (
-        <Popover
-          visible
-          onDismiss={() => setModelMenu(false)}
-          bottom={composerHeight + space.xs}
-          align="right"
-          title="Model"
-          items={modelItems}
+      {settings ? (
+        <HarnessPickerSheet
+          visible={modelMenu}
+          settings={settings}
+          onSelectSubscription={(id) => {
+            void manager.setSubscription(id).then((problem) => problem && images.setError(problem));
+          }}
+          onSelectModel={(model) => {
+            void manager.setChatModel(model).then((problem) => problem && images.setError(problem));
+          }}
+          onClose={() => setModelMenu(false)}
         />
       ) : null}
     </KeyboardAvoidingView>

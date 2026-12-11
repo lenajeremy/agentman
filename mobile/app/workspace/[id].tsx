@@ -20,7 +20,13 @@ import { MotionPressable } from "../../components/MotionPressable";
 import { Popover, PopoverItem } from "../../components/Popover";
 import { GlassButton } from "../../components/home/Glass";
 import { useGitState } from "../../components/home/gitState";
-import { ReviewActions, ReviewBody } from "../../components/home/ReviewBody";
+import { CommitSheet } from "../../components/review/CommitSheet";
+import { FilterSheet } from "../../components/review/FilterSheet";
+import {
+  GuidedReviewBody,
+  GuidedReviewFooter,
+  type ReviewMode,
+} from "../../components/review/GuidedReviewBody";
 import { TopFade } from "../../components/home/TopFade";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { appendPage, commitMatches } from "../../lib/commits";
@@ -28,9 +34,27 @@ import { askToCompose } from "../../lib/compose";
 import { useFleet } from "../../lib/fleet";
 import { markSeen } from "../../lib/seen";
 import { useManager } from "../../lib/manager";
+import {
+  changeListSignature,
+  composeReviewNotesPrompt,
+  computeReviewBreakdown,
+  localFallbackGuide,
+  visibleGuideChanges,
+} from "../../lib/review-guide";
+import {
+  clearReviewNotes,
+  removeReviewNote,
+  setCachedReviewGuide,
+  setReviewFilters,
+  useSessionReview,
+} from "../../lib/review-store";
 import { projectFolder, projectTitle } from "../../lib/today";
 import {
+  ReviewChapter,
+  ReviewGuide,
+  ReviewLink,
   WorkspaceBranch,
+  WorkspaceChange,
   WorkspaceCommit,
   WorkspaceResult,
 } from "../../lib/protocol";
@@ -117,6 +141,12 @@ export default function WorkspaceScreen() {
 
   // Review: what Agentman made of the work, the branch, and committing it.
   const brief = useManager().briefs[sessionId];
+  const sessionReview = useSessionReview(sessionId);
+  const [reviewMode, setReviewMode] = useState<ReviewMode>("guide");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [commitSheetOpen, setCommitSheetOpen] = useState(false);
+  const [guide, setGuide] = useState<ReviewGuide | null>(null);
+  const [guideLoading, setGuideLoading] = useState(false);
   const sessionCwd = session?.cwd;
   const { git, setGit, read: readGit } = useGitState(
     store,
@@ -158,12 +188,14 @@ export default function WorkspaceScreen() {
       .then((reply) => {
         if (reply.git) setGit(reply.git);
         setMessage(null);
+        setCommitSheetOpen(false);
       })
       .catch((reason: Error) => {
         // Agentman couldn't write the message: say why, and take one here.
         const why = /^write a commit message: (.+)$/i.exec(reason.message)?.[1];
         if (why && request.type === "git_commit") {
           setMessage((written) => written ?? "");
+          setCommitSheetOpen(true);
           setProblem(`${why.charAt(0).toUpperCase()}${why.slice(1).replace(/; write the message yourself$/, "")}. Write it here.`);
           return;
         }
@@ -174,13 +206,25 @@ export default function WorkspaceScreen() {
         setRefresh((value) => value + 1);
       });
   };
-  const commit = () =>
-    act("Committing…", { type: "git_commit", sessionId, text: message?.trim() ?? "", paths: reviewed.map((change) => change.path) });
+  const commitWithMessage = (customMessage: string) =>
+    act("Committing…", {
+      type: "git_commit",
+      sessionId,
+      text: customMessage,
+      paths: reviewed.map((change) => change.path),
+    });
   const push = () => act("Pushing…", { type: "git_push", sessionId });
   // Back to the conversation, its message box ready: the task's own screen
   // if it is under this one, else in this one's place.
   const askForChanges = () => {
     askToCompose(sessionId);
+    router.dismissTo({ pathname: "/session/[id]", params: { id: sessionId } });
+  };
+  const sendQueuedNotes = () => {
+    const prompt = composeReviewNotesPrompt(sessionReview.notes);
+    if (!prompt) return;
+    clearReviewNotes(sessionId);
+    store.sendMessage(sessionId, prompt, []);
     router.dismissTo({ pathname: "/session/[id]", params: { id: sessionId } });
   };
 
@@ -227,6 +271,74 @@ export default function WorkspaceScreen() {
     // The request is keyed to route, cwd, scope and refresh, not to store's changing snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, sessionCwd, folder, tab, diffScope, refresh, shownBranch?.ref]);
+
+  // Guided Review walkthrough: only requested once the agent is idle and settled.
+  const reviewList = tab === "review" ? (result?.changes ?? []) : [];
+  const guideSig = useMemo(
+    () => changeListSignature(sessionCwd, diffScope, reviewList),
+    [sessionCwd, diffScope, reviewList],
+  );
+  const sessionBusy = session?.state === "busy";
+  useEffect(() => {
+    if (tab !== "review" || sessionBusy || reviewList.length === 0) {
+      setGuideLoading(false);
+      if (reviewList.length === 0) setGuide(null);
+      return;
+    }
+    if (sessionReview.guide?.signature === guideSig) {
+      setGuide(sessionReview.guide.guide);
+      setGuideLoading(false);
+      return;
+    }
+    let cancelled = false;
+    // Brief settle delay after a turn completes so momentary state flickers never start a guide write.
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      setGuideLoading(true);
+      store
+        .ask(
+          {
+            type: "review_guide",
+            sessionId,
+            ...(diffScope === "branch" ? { scope: "branch" as const } : {}),
+          },
+          60_000,
+        )
+        .then((reply) => {
+          if (cancelled) return;
+          if (reply.reviewGuide) {
+            setGuide(reply.reviewGuide);
+            setCachedReviewGuide(sessionId, guideSig, reply.reviewGuide);
+          } else {
+            const fallback = localFallbackGuide(
+              reviewList,
+              diffScope,
+              result?.baseBranch ?? git?.defaultBranch,
+            );
+            setGuide(fallback);
+            setCachedReviewGuide(sessionId, guideSig, fallback);
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          const fallback = localFallbackGuide(
+            reviewList,
+            diffScope,
+            result?.baseBranch ?? git?.defaultBranch,
+          );
+          setGuide(fallback);
+          setCachedReviewGuide(sessionId, guideSig, fallback);
+        })
+        .finally(() => {
+          if (!cancelled) setGuideLoading(false);
+        });
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, sessionId, sessionBusy, guideSig, diffScope, store.daemonOnline]);
 
   // A filter typed in one folder means nothing in the next one.
   useEffect(() => setFilter(""), [folder, tab]);
@@ -359,7 +471,35 @@ export default function WorkspaceScreen() {
   }, [branches, shownBranch]);
   const hidden = result?.hidden ?? 0;
   const hiddenLabel = `${hidden} ${hidden === 1 ? "file" : "files"}`;
-  const showFilter = !loading && !error && total >= FILTER_FROM_ENTRIES;
+  // Raw Diff mode has its own inline filter bar; Guide mode uses chapters + FilterSheet.
+  const showFilter = tab !== "review" && !loading && !error && total >= FILTER_FROM_ENTRIES;
+  const breakdown = useMemo(() => computeReviewBreakdown(reviewed), [reviewed]);
+  const visibleReview = useMemo(
+    () => visibleGuideChanges(reviewed, sessionReview.showTests, sessionReview.showGenerated),
+    [reviewed, sessionReview.showTests, sessionReview.showGenerated],
+  );
+  const pillAdded = visibleReview.reduce((sum, item) => sum + (item.added ?? 0), 0);
+  const pillRemoved = visibleReview.reduce((sum, item) => sum + (item.removed ?? 0), 0);
+  const testsPassed = Boolean(
+    brief?.done?.some((line) => /\b(test|tests|pass|passed|green|check)\b/i.test(line)),
+  );
+
+  const openChange = (change: WorkspaceChange, chapter?: ReviewChapter, link?: ReviewLink) => {
+    const totalChapters = guide?.chapters.length ?? 0;
+    router.push({
+      pathname: "/change",
+      params: {
+        session: sessionId,
+        path: change.path,
+        ...(diffScope === "branch" ? { scope: "branch" } : {}),
+        ...(chapter ? { chapterIndex: String(chapter.index), chapterTotal: String(totalChapters), chapterTitle: chapter.title } : {}),
+        ...(link?.text ? { linkText: link.text } : {}),
+        ...(link?.startLine ? { startLine: String(link.startLine) } : {}),
+        ...(link?.endLine ? { endLine: String(link.endLine) } : {}),
+        ...(link?.highlight ? { highlight: link.highlight } : {}),
+      },
+    });
+  };
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
@@ -375,28 +515,63 @@ export default function WorkspaceScreen() {
                 {tab === "files" && crumbs.length > 0 ? crumbs[crumbs.length - 1] : (session?.name ?? "Review")}
               </Text>
               <Text style={styles.subtitle} numberOfLines={1}>
-                {session
-                  ? [projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")
-                  : sessionId}
+                {tab === "review" && reviewMode === "diff" && reviewed.length > 0 ? (
+                  <>
+                    {`${reviewed.length} ${reviewed.length === 1 ? "file" : "files"} · `}
+                    {breakdown.total.added > 0 ? <Text style={{ color: color.added }}>{`+${breakdown.total.added} `}</Text> : null}
+                    {breakdown.total.removed > 0 ? <Text style={{ color: color.removed }}>{`−${breakdown.total.removed}`}</Text> : null}
+                  </>
+                ) : session ? (
+                  [projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")
+                ) : (
+                  sessionId
+                )}
               </Text>
             </View>
+            {tab === "review" && reviewMode === "guide" && reviewed.length > 0 && !sessionBusy ? (
+              <MotionPressable
+                onPress={() => setFilterOpen(true)}
+                pressedScale={0.95}
+                style={[styles.filterPill, filterOpen && styles.filterPillActive]}
+                accessibilityRole="button"
+                accessibilityLabel="Filter review file groups"
+              >
+                <Feather name="sliders" size={11} color={filterOpen ? color.needsYou : color.muted} />
+                {pillAdded > 0 ? <Text style={[styles.filterPillNum, { color: color.added }]}>+{pillAdded}</Text> : null}
+                {pillRemoved > 0 ? <Text style={[styles.filterPillNum, { color: color.removed }]}>−{pillRemoved}</Text> : null}
+              </MotionPressable>
+            ) : null}
           </View>
 
           {/* The board's segmented control: one outlined track, the chosen
               part filled. */}
           <View style={styles.tabs} accessibilityRole="tablist">
-            {TABS.map(({ value, label }) => (
-              <MotionPressable
-                key={value}
-                onPress={() => setTab(value)}
-                pressedScale={0.97}
-                style={[styles.tab, tab === value && styles.tabActive]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === value }}
-              >
-                <Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{label}</Text>
-              </MotionPressable>
-            ))}
+            {TABS.map(({ value, label }) => {
+              const reviewNotesCount = sessionReview.notes.length;
+              const showGreenDot = value === "review" && reviewNotesCount === 0 && reviewed.length > 0 && !sessionBusy;
+              const showNotesBadge = value === "review" && reviewNotesCount > 0;
+              return (
+                <MotionPressable
+                  key={value}
+                  onPress={() => setTab(value)}
+                  pressedScale={0.97}
+                  style={[styles.tab, tab === value && styles.tabActive]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: tab === value }}
+                >
+                  <View style={styles.tabInner}>
+                    <Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{label}</Text>
+                    {showNotesBadge ? (
+                      <View style={styles.tabBadge}>
+                        <Text style={styles.tabBadgeText}>{reviewNotesCount}</Text>
+                      </View>
+                    ) : showGreenDot ? (
+                      <View style={styles.tabDot} />
+                    ) : null}
+                  </View>
+                </MotionPressable>
+              );
+            })}
           </View>
 
           {tab === "files" && crumbs.length > 0 ? (
@@ -665,22 +840,30 @@ export default function WorkspaceScreen() {
           ) : null}
 
           {tab === "review" && !error ? (
-            <ReviewBody
+            <GuidedReviewBody
               session={session}
-              changes={changes}
+              changes={reviewed}
               loading={loading}
+              guide={guide}
+              guideLoading={guideLoading}
               brief={diffScope === "uncommitted" ? brief : undefined}
               git={git}
-              onOpen={(change) =>
-                router.push({
-                  pathname: "/change",
-                  params: {
-                    session: sessionId,
-                    path: change.path,
-                    ...(diffScope === "branch" ? { scope: "branch" } : {}),
-                  },
-                })
-              }
+              mode={reviewMode}
+              showTests={sessionReview.showTests}
+              showGenerated={sessionReview.showGenerated}
+              notes={sessionReview.notes}
+              onModeChange={setReviewMode}
+              onOpenFilter={() => setFilterOpen(true)}
+              onOpenFile={(change, chapter) => openChange(change, chapter)}
+              onOpenLink={(chapter, link) => {
+                const target = reviewed.find((c) => c.path === link.path) ?? {
+                  path: link.path,
+                  status: "M",
+                };
+                openChange(target, chapter, link);
+              }}
+              onRemoveNote={(noteId) => removeReviewNote(sessionId, noteId)}
+              onClearNotes={() => clearReviewNotes(sessionId)}
             />
           ) : null}
 
@@ -744,19 +927,49 @@ export default function WorkspaceScreen() {
           style={[styles.foot, { paddingBottom: Math.max(insets.bottom, 12) }, footStyle]}
           onLayout={(event) => setFootHeight(event.nativeEvent.layout.height)}
         >
-          <ReviewActions
+          <GuidedReviewFooter
+            session={session}
             git={git}
-            changes={diffScope === "uncommitted" ? reviewed.length : 0}
+            changes={diffScope === "uncommitted" ? reviewed : []}
+            notesCount={sessionReview.notes.length}
             busy={acting}
             problem={problem}
-            message={message}
-            onMessage={setMessage}
             onAsk={askForChanges}
-            onCommit={commit}
+            onOpenCommit={() => {
+              setProblem("");
+              setCommitSheetOpen(true);
+            }}
+            onSendNotes={sendQueuedNotes}
             onPush={push}
           />
         </Animated.View>
       ) : null}
+      <FilterSheet
+        visible={filterOpen}
+        breakdown={breakdown}
+        showTests={sessionReview.showTests}
+        showGenerated={sessionReview.showGenerated}
+        testsPassed={testsPassed}
+        scopeLabel={diffScope === "branch" ? "branch" : undefined}
+        onToggleTests={() =>
+          setReviewFilters(sessionId, { showTests: !sessionReview.showTests })
+        }
+        onToggleGenerated={() =>
+          setReviewFilters(sessionId, { showGenerated: !sessionReview.showGenerated })
+        }
+        onClose={() => setFilterOpen(false)}
+      />
+      <CommitSheet
+        visible={commitSheetOpen}
+        branch={git?.branch}
+        breakdown={breakdown}
+        testsPassed={testsPassed}
+        initialMessage={message ?? ""}
+        busy={acting === "Committing…"}
+        problem={problem}
+        onCommit={(text) => commitWithMessage(text)}
+        onClose={() => setCommitSheetOpen(false)}
+      />
     </View>
   );
 }
@@ -1187,6 +1400,34 @@ const makeRedesignStyles = (c: Palette) =>
       backgroundColor: c.card,
     },
     tab: { flex: 1, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+    tabInner: { flexDirection: "row", alignItems: "center", gap: 6 },
+    tabDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.ok },
+    tabBadge: {
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      paddingHorizontal: 5,
+      backgroundColor: c.flood,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    tabBadgeText: { ...font.sansBold, fontSize: scaled(11), color: "#FFFFFF" },
+    filterPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      height: 32,
+      paddingHorizontal: 11,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+    },
+    filterPillActive: {
+      borderColor: c.needsYou,
+      backgroundColor: c.needsYouWash,
+    },
+    filterPillNum: { ...font.monoMedium, fontSize: scaled(12) },
     tabActive: { backgroundColor: c.tile },
     tabText: { ...font.sansMedium, fontSize: scaled(14), color: c.quiet },
     tabTextActive: { ...font.sansBold, color: c.text },

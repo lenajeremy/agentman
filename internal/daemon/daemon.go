@@ -833,7 +833,7 @@ func (d *Daemon) handleHook(event hook.Event) {
 		session.LastActivityAt = event.ReceivedAt
 		changed = true
 	}
-	if known && hookDir != "" && !sameDirPath(session.Cwd, hookDir) {
+	if known && hookDir != "" && !sameDirPath(session.Cwd, hookDir) && !source.IsLinkedWorktreeOfMain(session.Cwd, hookDir) {
 		if d.hookCwds == nil {
 			d.hookCwds = map[string]hookCwd{}
 		}

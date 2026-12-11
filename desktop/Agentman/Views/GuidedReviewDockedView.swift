@@ -421,10 +421,13 @@ struct GuidedDockedDrillInView: View {
                             let lastSpotlightIndex = bounds.last
                             let askInsertAfterIndex = GuidedDiffHelpers.askInsertAfterIndex(items: diff.items, askRange: askRange)
                             let fullRange = 0..<diff.items.count
+                            let noteLayout = GuidedDiffHelpers.noteInsertGroups(items: diff.items, notes: fileNotes, visibleRange: fullRange)
+                            let commentedRanges = GuidedDiffHelpers.commentedRanges(for: fileNotes)
                             let segments = GuidedDiffSegment.build(
                                 range: fullRange,
                                 firstSpotlightIndex: firstSpotlightIndex,
-                                askInsertAfterIndex: askInsertAfterIndex
+                                askInsertAfterIndex: askInsertAfterIndex,
+                                noteInsertGroups: noteLayout.inline
                             )
 
                             ForEach(segments) { seg in
@@ -452,16 +455,28 @@ struct GuidedDockedDrillInView: View {
                                         lastSpotlightIndex: lastSpotlightIndex,
                                         askRange: askRange,
                                         askInsertAfterIndex: askInsertAfterIndex,
+                                        commentedRanges: commentedRanges,
                                         numWidth: numWidth,
                                         signWidth: 15,
-                                        hPad: 12,
+                                        hPad: 22,
                                         codeFontSize: 11.5,
                                         framed: false,
-                                        onAskLine: { lineNumber in
-                                            askRange = (lineNumber, lineNumber)
+                                        onSelectLines: { startLine, endLine in
+                                            askRange = (startLine, endLine)
                                         },
                                         onExpandFold: { fold in
                                             Task { _ = await cache.expandFold(fold, in: path, store: store, session: session.id) }
+                                        }
+                                    )
+                                case .inlineNotes(_, let lineNotes):
+                                    GuidedInlineNotesCard(
+                                        notes: lineNotes,
+                                        framed: false,
+                                        onReply: { note in
+                                            askRange = (note.startLine, note.endLine)
+                                        },
+                                        onRemove: { id in
+                                            work.reviewNotes.removeAll { $0.id == id }
                                         }
                                     )
                                 case .inlineAsk:
@@ -499,6 +514,13 @@ struct GuidedDockedDrillInView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
                             }
+                            if !noteLayout.overflow.isEmpty {
+                                GuidedQueuedNotesStrips(notes: noteLayout.overflow) { id in
+                                    work.reviewNotes.removeAll { $0.id == id }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                            }
                         }
                     } else if let err = slot.error {
                         Text(err)
@@ -511,14 +533,6 @@ struct GuidedDockedDrillInView: View {
                             Text("Loading diff…").font(Fonts.sans(12)).foregroundStyle(GuideInk.muted)
                         }
                         .padding(14)
-                    }
-
-                    if !fileNotes.isEmpty {
-                        GuidedQueuedNotesStrips(notes: fileNotes) { id in
-                            work.reviewNotes.removeAll { $0.id == id }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
                     }
                 }
             }

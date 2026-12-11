@@ -27,6 +27,11 @@ struct TaskPanel: View {
     @State private var rawSplit = false
     @State private var diffCache = GuidedDiffCache()
     @State private var expandedScrollPath: String?
+    @State private var panelWidth: CGFloat = 0
+
+    /// Panel width at or above which Review automatically uses the full two-column
+    /// expanded layout without needing the maximize toggle.
+    static let wideReviewThreshold: CGFloat = 820
 
     init(
         session: Session,
@@ -79,10 +84,14 @@ struct TaskPanel: View {
         return "Branch"
     }
 
-    /// Filling the window in Review renders the Paired Chapters Guided Review
-    /// (or grouped Raw Diff tab) across the full width — only once the agent is done.
+    private var isWideReview: Bool {
+        maximised || panelWidth >= Self.wideReviewThreshold
+    }
+
+    /// Wide enough (or maximized) in Review renders the Paired Chapters Guided Review
+    /// (or grouped Raw Diff tab) across the panel — only once the agent is done.
     private var expandedGuidedReview: Bool {
-        guard maximised, shown == .review, session.state != .busy, !shownChanges.isEmpty else { return false }
+        guard isWideReview, shown == .review, session.state != .busy, !shownChanges.isEmpty else { return false }
         switch route {
         case nil, .diff?: return true
         default: return false
@@ -91,8 +100,13 @@ struct TaskPanel: View {
 
     /// Docked drill-in into a file diff from Guided Review (only once the agent is done).
     private var dockedDiffPath: String? {
-        guard !maximised, session.state != .busy, case .diff(let path)? = route else { return nil }
+        guard !isWideReview, session.state != .busy, case .diff(let path)? = route else { return nil }
         return path
+    }
+
+    private var activeRouteDiffPath: String? {
+        if case .diff(let path)? = route { return path }
+        return nil
     }
 
     var body: some View {
@@ -117,8 +131,9 @@ struct TaskPanel: View {
                         scope = next
                         if case .diff = route { route = nil }
                     },
+                    panelWidth: panelWidth,
                     initialAsk: initialAsk,
-                    initialScrollPath: expandedScrollPath
+                    initialScrollPath: expandedScrollPath ?? activeRouteDiffPath
                 )
             } else if let path = dockedDiffPath {
                 GuidedDockedDrillInView(
@@ -169,6 +184,11 @@ struct TaskPanel: View {
         }
         .background(expandedGuidedReview ? GuideInk.canvas : GuideInk.strip)
         .overlay(alignment: .leading) { Rectangle().fill(GuideInk.hairline).frame(width: 1) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(width - panelWidth) > 1 {
+                panelWidth = width
+            }
+        }
         .alert("Push \(work.state?.branch ?? "the branch")?", isPresented: $pushing) {
             Button("Push") { work.run([.push], store: store, session: session.id) }
             Button("Cancel", role: .cancel) {}
@@ -790,7 +810,7 @@ struct FoldedDiff: View, Equatable {
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    DiffView(rows: rows, truncated: truncated, folds: true).equatable()
+                    DiffView(rows: rows, path: path, truncated: truncated, folds: true).equatable()
                 }
             } else if let error {
                 VStack(spacing: 8) {

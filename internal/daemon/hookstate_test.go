@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -126,5 +129,51 @@ func TestHookUpdatesSessionCwdImmediatelyAndHoldsLeaseAcrossStaleSweep(t *testin
 	d.applyHookCwds(fresh, time.Now())
 	if _, kept := d.hookCwds["claude:s1"]; kept {
 		t.Fatal("expected hookCwd lease to clear once discovery caught up")
+	}
+}
+
+func TestMainCheckoutHookDoesNotClobberSiblingWorktree(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	worktree := filepath.Join(root, "repo-feat")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	runGit(repo, "init", "-q", "-b", "main")
+	runGit(repo, "config", "user.email", "test@example.com")
+	runGit(repo, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(repo, "add", "main.go")
+	runGit(repo, "commit", "-qm", "initial")
+	runGit(repo, "worktree", "add", "-q", "-b", "feat", worktree)
+
+	sink := &hookCwdSink{}
+	d := New(source.NewRegistry(), sink)
+	d.sessions["claude:s1"] = protocol.Session{ID: "claude:s1", Kind: protocol.KindClaude, Cwd: worktree, State: protocol.StateBusy}
+
+	// Hook arrives carrying the process's launch cwd (main checkout).
+	d.handleHook(hook.Event{
+		Kind:       protocol.KindClaude,
+		Name:       hook.NameUserPromptSubmit,
+		SessionID:  "claude:s1",
+		Payload:    hook.Payload{Cwd: repo},
+		ReceivedAt: time.Now().UnixMilli(),
+	})
+
+	if got := d.sessions["claude:s1"].Cwd; !sameDirPath(got, worktree) {
+		t.Fatalf("session cwd clobbered to %q, want sibling worktree %q", got, worktree)
+	}
+	if _, leased := d.hookCwds["claude:s1"]; leased {
+		t.Fatal("main checkout hook should not install a hookCwd lease over a sibling worktree")
 	}
 }

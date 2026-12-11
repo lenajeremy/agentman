@@ -174,6 +174,142 @@ final class GuidedReviewTests: XCTestCase {
         XCTAssertLessThanOrEqual(styledHuge?.count ?? 9999, 1205)
     }
 
+    func testScrollTrackerUpdatesActiveFileWhileScrolling() {
+        let tracker = GuideScrollTracker()
+        tracker.registerCard(section: "ch-1", path: "a.ts", rect: CGRect(x: 0, y: 100, width: 700, height: 320))
+        tracker.registerCard(section: "ch-1", path: "b.ts", rect: CGRect(x: 0, y: 430, width: 700, height: 300))
+        tracker.registerCard(section: "ch-1", path: "c.ts", rect: CGRect(x: 0, y: 740, width: 700, height: 280))
+
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "a.ts")
+
+        // Once a.ts only has its pinned header + cap left (420 - 375 = 45pt <= 54pt), b.ts becomes active.
+        tracker.offsetY = 375
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "b.ts")
+
+        tracker.offsetY = 690
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "c.ts")
+
+        // Scrolling back up restores the earlier file as active.
+        tracker.offsetY = 120
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "a.ts")
+
+        // Short 38pt folded card stays active when aligned at top, advances once scrolled halfway past.
+        tracker.registerCard(section: "ch-fold", path: "first.ts", rect: CGRect(x: 0, y: 100, width: 700, height: 300))
+        tracker.registerCard(section: "ch-fold", path: "folded.ts", rect: CGRect(x: 0, y: 410, width: 700, height: 38))
+        tracker.registerCard(section: "ch-fold", path: "third.ts", rect: CGRect(x: 0, y: 458, width: 700, height: 300))
+        tracker.offsetY = 410
+        XCTAssertEqual(tracker.activeFile(in: "ch-fold"), "folded.ts")
+        tracker.offsetY = 435
+        XCTAssertEqual(tracker.activeFile(in: "ch-fold"), "third.ts")
+
+        // Unpinned Raw Diff section bounds (top + optional bottom) track across open and closed sections.
+        tracker.registerSectionTop(section: "raw", path: "one.go", minY: 20)
+        tracker.registerSectionBottom(section: "raw", path: "one.go", maxY: 420)
+        tracker.registerSectionTop(section: "raw", path: "two.go", minY: 436)
+        tracker.offsetY = 200
+        XCTAssertEqual(tracker.activeFile(in: "raw"), "one.go")
+        tracker.offsetY = 390
+        XCTAssertEqual(tracker.activeFile(in: "raw"), "two.go")
+
+        // Manual click selection highlights and holds briefly during programmatic scroll.
+        tracker.select(section: "ch-1", path: "c.ts", pinDuration: 1.0)
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "c.ts")
+        tracker.offsetY = 125
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "c.ts")
+        tracker.select(section: "ch-1", path: "a.ts", pinDuration: 0)
+        tracker.offsetY = 690
+        XCTAssertEqual(tracker.activeFile(in: "ch-1"), "c.ts")
+
+        // Marking a tall card reviewed collapses its tracked height and skips to the open file right below.
+        tracker.registerCard(section: "ch-collapse", path: "long.ts", rect: CGRect(x: 0, y: 120, width: 700, height: 900))
+        tracker.registerCard(section: "ch-collapse", path: "next.ts", rect: CGRect(x: 0, y: 1030, width: 700, height: 400))
+        XCTAssertEqual(tracker.cardMinY(section: "ch-collapse", path: "long.ts"), 120)
+        tracker.offsetY = 120
+        tracker.markCollapsed(section: "ch-collapse", path: "long.ts")
+        tracker.registerCard(section: "ch-collapse", path: "next.ts", rect: CGRect(x: 0, y: 168, width: 700, height: 400))
+        XCTAssertEqual(tracker.activeFile(in: "ch-collapse"), "next.ts")
+    }
+
+    func testInlineNotesAndBlockSelectionSegments() {
+        let rawDiff = """
+        --- a/foo.go
+        +++ b/foo.go
+        @@ -10,5 +10,7 @@
+         func run() {
+        +  step1()
+        +  step2()
+        +  step3()
+           done()
+         }
+        """
+        let loaded = GuidedDiffCache.buildSync(path: "foo.go", raw: rawDiff, truncated: false, expanded: [], fileLines: nil)
+        let note1 = QueuedReviewNote(path: "foo.go", startLine: 11, endLine: 12, text: "Combine step1 and step2.")
+        let noteHidden = QueuedReviewNote(path: "foo.go", startLine: 999, endLine: 999, text: "Off-screen note.")
+        let layout = GuidedDiffHelpers.noteInsertGroups(
+            items: loaded.items,
+            notes: [note1, noteHidden],
+            visibleRange: 0..<loaded.items.count
+        )
+        XCTAssertEqual(layout.inline.count, 1)
+        XCTAssertEqual(layout.overflow.map(\.id), [noteHidden.id])
+
+        let commented = GuidedDiffHelpers.commentedRanges(for: [note1])
+        XCTAssertTrue(GuidedDiffHelpers.isInCommentedRanges(targetLine: 11, ranges: commented))
+        XCTAssertTrue(GuidedDiffHelpers.isInCommentedRanges(targetLine: 12, ranges: commented))
+        XCTAssertFalse(GuidedDiffHelpers.isInCommentedRanges(targetLine: 13, ranges: commented))
+
+        let askAfter = GuidedDiffHelpers.askInsertAfterIndex(items: loaded.items, askRange: (11, 13))
+        let segments = GuidedDiffSegment.build(
+            range: 0..<loaded.items.count,
+            firstSpotlightIndex: nil,
+            askInsertAfterIndex: askAfter,
+            noteInsertGroups: layout.inline
+        )
+        let hasInlineNotes = segments.contains {
+            if case .inlineNotes(_, let notes) = $0.kind { return notes.count == 1 }
+            return false
+        }
+        let hasInlineAsk = segments.contains {
+            if case .inlineAsk = $0.kind { return true }
+            return false
+        }
+        XCTAssertTrue(hasInlineNotes)
+        XCTAssertTrue(hasInlineAsk)
+    }
+
+    func testDiffSyntaxHighlightingTokens() throws {
+        let goLang = try XCTUnwrap(CodeHighlighter.language(for: "internal/source/antigravity.go"))
+        let goLine = #"    if wt := s.cwds.lookup(transcript, cwd); wt != "" { s.lsofMu.Lock(); return nil } // keep worktree"#
+        let goTokens = CodeHighlighter.tokens(in: goLine, language: goLang)
+        let goTexts = goTokens.map { ((goLine as NSString).substring(with: $0.0), $0.1) }
+        XCTAssertTrue(goTexts.contains { $0.0 == "if" && $0.1 == .keyword })
+        XCTAssertTrue(goTexts.contains { $0.0 == "cwds" && $0.1 == .property })
+        XCTAssertTrue(goTexts.contains { $0.0 == "lookup" && $0.1 == .function })
+        XCTAssertTrue(goTexts.contains { $0.0 == "lsofMu" && $0.1 == .property })
+        XCTAssertTrue(goTexts.contains { $0.0 == "Lock" && $0.1 == .function })
+        XCTAssertTrue(goTexts.contains { $0.0 == #""""# && $0.1 == .string })
+        XCTAssertTrue(goTexts.contains { $0.1 == .comment })
+
+        let goSig = "func parse(path string) error { return slot.error }"
+        let goSigTokens = CodeHighlighter.tokens(in: goSig, language: goLang)
+        let goSigTexts = goSigTokens.map { ((goSig as NSString).substring(with: $0.0), $0.1) }
+        XCTAssertTrue(goSigTexts.contains { $0.0 == "string" && $0.1 == .type })
+        XCTAssertTrue(goSigTexts.contains { $0.0 == "error" && $0.1 == .type })
+        // Return type `error` is a type token; property access `.error` is a property token, not a type.
+        XCTAssertTrue(goSigTexts.contains { $0.0 == "error" && $0.1 == .property })
+        let errorTypeMatches = goSigTexts.filter { $0.0 == "error" && $0.1 == .type }
+        XCTAssertEqual(errorTypeMatches.count, 1)
+
+        let tsLang = try XCTUnwrap(CodeHighlighter.language(for: "mobile/components/review/InlineAskSheet.tsx"))
+        let tsLine = "  visible: boolean; path: string; startLine: number; notes: QueuedReviewNote[];"
+        let tsTokens = CodeHighlighter.tokens(in: tsLine, language: tsLang)
+        let tsTexts = tsTokens.map { ((tsLine as NSString).substring(with: $0.0), $0.1) }
+        XCTAssertTrue(tsTexts.contains { $0.0 == "boolean" && $0.1 == .type })
+        XCTAssertTrue(tsTexts.contains { $0.0 == "string" && $0.1 == .type })
+        XCTAssertTrue(tsTexts.contains { $0.0 == "number" && $0.1 == .type })
+        XCTAssertTrue(tsTexts.contains { $0.0 == "QueuedReviewNote" && $0.1 == .type })
+    }
+
     func testProtocolDecodesReviewGuideAndSubscriptions() throws {
         let guideJSON = """
         {
@@ -628,6 +764,8 @@ final class GuidedReviewTests: XCTestCase {
                 .environment(store)
                 try renderView(tallGuide, size: CGSize(width: 1168, height: 830), dark: false, scrollY: 320,
                                to: out.appendingPathComponent("scrolled-sticky-guide.png"))
+                try renderView(tallGuide, size: CGSize(width: 1168, height: 830), dark: false, scrollY: 720,
+                               to: out.appendingPathComponent("scrolled-second-file-guide.png"))
 
                 let tallRaw = TaskPanel(
                     session: session,
@@ -644,6 +782,115 @@ final class GuidedReviewTests: XCTestCase {
                 .environment(store)
                 try renderView(tallRaw, size: CGSize(width: 1168, height: 830), dark: false, scrollY: 280,
                                to: out.appendingPathComponent("scrolled-sticky-raw.png"))
+
+                // Verify DiffView syntax highlighting on Go code (the < Review antigravity.go view).
+                let goDiffSample = """
+                @@ -275,7 +275,7 @@
+                 \t}
+                 \tcwd = preferLiveDir(cwd, procFn(pid))
+                 \tif s.cwds != nil {
+                -\t\tif wt := s.cwds.lookup(transcript, cwd, antigravityTranscriptWorktreeCwd); wt != "" {
+                +\t\tif wt := s.cwds.lookup(transcript, cwd, antigravityTranscriptWorktreeCwdRange); wt != "" {
+                 \t\t\tcwd = preferLiveDir(cwd, wt)
+                 \t\t}
+                 \t}
+                @@ -488,8 +488,11 @@
+                 \t}
+                 \theld := s.openConversations(ctx, s.home, pids)
+                 \tif held == nil {
+                -\t\t// lsof missing or timed out: do not remember a blank answer as if it
+                -\t\t// were a real one, or every session would vanish for the whole TTL.
+                +\t\t// lsof missing or timed out: reuse the last known map when available so
+                +\t\t// pane-backed sessions do not flash back to their raw pane title/cwd.
+                +\t\tif cached.held != nil {
+                +\t\t\treturn cached.held
+                +\t\t}
+                 \t\treturn nil
+                 \t}
+                 \ts.lsofMu.Lock()
+                """
+                let diffViewGo = DiffView(
+                    rows: DiffRow.folded(DiffRow.parse(goDiffSample)),
+                    path: "internal/source/antigravity.go",
+                    folds: true
+                )
+                .background(Palette.surface)
+                try renderView(diffViewGo, size: CGSize(width: 920, height: 480), dark: false,
+                               to: out.appendingPathComponent("diff-view-go-light.png"))
+                try renderView(diffViewGo, size: CGSize(width: 920, height: 480), dark: true,
+                               to: out.appendingPathComponent("diff-view-go-dark.png"))
+
+                // 8. Responsive wide docked panel (maximised: false, width: 920 >= 820) auto-expands.
+                let wideDocked = TaskPanel(
+                    session: session,
+                    work: workDirB,
+                    tab: .constant(.diff),
+                    maximised: .constant(false),
+                    route: .constant(nil),
+                    commit: { _ in },
+                    askForChanges: {},
+                    initialReviewMode: .guide,
+                    seededCache: cache,
+                    close: {}
+                )
+                .environment(store)
+                try renderView(wideDocked, size: CGSize(width: 920, height: 830), dark: true,
+                               to: out.appendingPathComponent("responsive-wide-docked-dark.png"))
+
+                // 9. Inline review comment card on diff lines + multi-line block selection + indented folded notes.
+                let workComments = TaskWork()
+                workComments.show(
+                    git: git,
+                    changes: changes,
+                    guide: guide,
+                    notes: [
+                        QueuedReviewNote(path: "internal/daemon/handoff.go", startLine: 145, endLine: 147, text: "Trim by rune count instead of raw bytes so UTF-8 messages never split mid-character."),
+                        QueuedReviewNote(path: "internal/daemon/session.go", startLine: 41, endLine: 42, text: "Guard concurrent cursor writes with a mutex."),
+                        QueuedReviewNote(path: "internal/daemon/session.go", startLine: 43, endLine: 43, text: "Keep plain English naming here."),
+                    ],
+                    reviewed: ["internal/daemon/session.go"]
+                )
+                let commentsView = TaskPanel(
+                    session: session,
+                    work: workComments,
+                    tab: .constant(.diff),
+                    maximised: .constant(true),
+                    route: .constant(nil),
+                    commit: { _ in },
+                    askForChanges: {},
+                    initialReviewMode: .guide,
+                    seededCache: cache,
+                    initialAsk: (path: "internal/daemon/handoff.go", start: 92, end: 95, draft: "Skip empty system turns when computing the delta."),
+                    close: {}
+                )
+                .environment(store)
+                try renderView(commentsView, size: CGSize(width: 1168, height: 920), dark: false,
+                               to: out.appendingPathComponent("inline-comments-light.png"))
+                try renderView(commentsView, size: CGSize(width: 1168, height: 920), dark: true,
+                               to: out.appendingPathComponent("inline-comments-dark.png"))
+
+                // 10. Folded reviewed file with indented queued notes underneath (dark & light).
+                let foldedWithNotes = VStack(alignment: .leading, spacing: 12) {
+                    GuidedFoldedStrip(
+                        change: WorkspaceChange(path: "mobile/app/agentman-settings/models.tsx", status: "M", category: "code", added: 112, removed: 5),
+                        scope: .uncommitted,
+                        isSplit: false,
+                        fileNotes: [
+                            QueuedReviewNote(path: "mobile/app/agentman-settings/models.tsx", startLine: 44, endLine: 44, text: "Use plain English here."),
+                            QueuedReviewNote(path: "mobile/app/agentman-settings/models.tsx", startLine: 50, endLine: 50, text: "Keep the previous shorter wording."),
+                        ],
+                        onToggleReviewed: {},
+                        onOpenInEditor: {},
+                        onToggleSplit: {},
+                        onExpandUnchanged: {},
+                        onUndoFile: {},
+                        onRemoveNote: { _ in }
+                    )
+                }
+                .padding(20)
+                .background(GuideInk.canvas)
+                try renderView(foldedWithNotes, size: CGSize(width: 900, height: 220), dark: true,
+                               to: out.appendingPathComponent("folded-notes-dark.png"))
             }
         }
     }

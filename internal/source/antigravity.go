@@ -275,7 +275,7 @@ func (s *AntigravitySource) Discover(ctx context.Context) ([]protocol.Session, e
 		}
 		cwd = preferLiveDir(cwd, procFn(pid))
 		if s.cwds != nil {
-			if wt := s.cwds.lookup(transcript, cwd, antigravityTranscriptWorktreeCwd); wt != "" {
+			if wt := s.cwds.lookup(transcript, cwd, antigravityTranscriptWorktreeCwdRange); wt != "" {
 				cwd = preferLiveDir(cwd, wt)
 			}
 		}
@@ -488,8 +488,11 @@ func (s *AntigravitySource) heldConversations(ctx context.Context, pids []int) m
 	}
 	held := s.openConversations(ctx, s.home, pids)
 	if held == nil {
-		// lsof missing or timed out: do not remember a blank answer as if it
-		// were a real one, or every session would vanish for the whole TTL.
+		// lsof missing or timed out: reuse the last known map when available so
+		// pane-backed sessions do not flash back to their raw pane title/cwd.
+		if cached.held != nil {
+			return cached.held
+		}
 		return nil
 	}
 	s.lsofMu.Lock()
