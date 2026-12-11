@@ -120,7 +120,24 @@ final class AskCardTests: XCTestCase {
                        "Kiro needs approval")
 
         XCTAssertTrue(AskCard.saysOnlyProceed("Do you want to proceed?"))
+        XCTAssertTrue(AskCard.saysOnlyProceed("Run this command?"))
+        XCTAssertTrue(AskCard.saysOnlyProceed("Run command?"))
         XCTAssertFalse(AskCard.saysOnlyProceed("Do you want to make this edit to migrate.sql?"))
+
+        // Antigravity: leading Reason line separates cleanly from the command and redundant prompt drops.
+        let ag = AskWords.make(
+            Question(
+                id: "ag-cmd",
+                prompt: "Run this command?",
+                title: "Run command",
+                detail: "Reason: Deletes and overwrites /Applications/Glassine.app outside the workspace.\nrm -rf /Applications/Glassine.app && ditto build/Glassine.app /Applications/Glassine.app",
+                options: []
+            ),
+            agent: "Antigravity"
+        )
+        XCTAssertEqual(ag.heading, "Antigravity wants to run a command")
+        XCTAssertEqual(ag.command, "rm -rf /Applications/Glassine.app && ditto build/Glassine.app /Applications/Glassine.app")
+        XCTAssertEqual(ag.notes, ["Reason: Deletes and overwrites /Applications/Glassine.app outside the workspace."])
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertEqual(AskCard.waiting(now.addingTimeInterval(-720), now: now), "waiting 12m")
         XCTAssertEqual(AskCard.waiting(now.addingTimeInterval(-5), now: now), "just asked")

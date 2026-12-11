@@ -1943,6 +1943,10 @@ enum ThreadItem: Identifiable {
             pictures = []
         }
         for message in messages {
+            // Never render a withdrawn streaming preview or let it split a tool run.
+            if AgentsStore.isWithdrawn(message) {
+                continue
+            }
             // A provider handoff divider ends the outgoing provider's turn so
             // its elapsed-time/step summary sits above the divider, never below.
             if message.role == .system && message.notice == "handoff" {
@@ -2985,32 +2989,34 @@ private struct AgentReply: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            MarkdownView(text)
-                .equatable()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .quotable()
-            Button {
-                Clipboard.copy(text)
-                copied = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    copied = false
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+                MarkdownView(text)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .quotable()
+                Button {
+                    Clipboard.copy(text)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    VectorIcon(glyph: copied ? .check : .copy, size: 12.5)
+                        .foregroundStyle(copied ? Palette.ok : Palette.muted)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                VectorIcon(glyph: copied ? .check : .copy, size: 12.5)
-                    .foregroundStyle(copied ? Palette.ok : Palette.muted)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .opacity(hovering || copied ? 1 : 0)
+                .help(copied ? "Copied" : "Copy reply")
             }
-            .buttonStyle(.plain)
-            .opacity(hovering || copied ? 1 : 0)
-            .help(copied ? "Copied" : "Copy reply")
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .contextMenu {
-            Button("Copy") { Clipboard.copy(text) }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .contextMenu {
+                Button("Copy") { Clipboard.copy(text) }
+            }
         }
     }
 }
