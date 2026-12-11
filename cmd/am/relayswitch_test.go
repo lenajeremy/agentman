@@ -58,16 +58,16 @@ func TestCheckingARelay(t *testing.T) {
 	if !ok.OK || ok.Version != "0.51.1" || ok.Error != "" {
 		t.Fatalf("a relay: %+v", ok)
 	}
-	if other := checkRelay(context.Background(), notRelay.Client(), notRelay.URL); other.OK || !strings.Contains(other.Error, "not as an Agentman relay") {
+	if other := checkRelay(context.Background(), notRelay.Client(), notRelay.URL); other.OK || !strings.Contains(other.Error, "isn't an Agentman relay") {
 		t.Fatalf("not a relay: %+v", other)
 	}
-	if generic := checkRelay(context.Background(), genericHealth.Client(), genericHealth.URL); generic.OK || !strings.Contains(generic.Error, "not as an Agentman relay") {
+	if generic := checkRelay(context.Background(), genericHealth.Client(), genericHealth.URL); generic.OK || !strings.Contains(generic.Error, "isn't an Agentman relay") {
 		t.Fatalf("generic /health must not pass as a relay: %+v", generic)
 	}
-	if bounced := checkRelay(context.Background(), nil, redirect.URL); bounced.OK || !strings.Contains(bounced.Error, "not as an Agentman relay") {
+	if bounced := checkRelay(context.Background(), nil, redirect.URL); bounced.OK || !strings.Contains(bounced.Error, "isn't an Agentman relay") {
 		t.Fatalf("a redirect must not pass as a relay: %+v", bounced)
 	}
-	if gone := checkRelay(context.Background(), nil, "http://127.0.0.1:1"); gone.OK || gone.Error != "It doesn't answer." {
+	if gone := checkRelay(context.Background(), nil, "http://127.0.0.1:1"); gone.OK || gone.Error != "Couldn't reach this server." {
 		t.Fatalf("nothing there: %+v", gone)
 	}
 	if bad := checkRelay(context.Background(), nil, "ftp://relay.example.com"); bad.OK || bad.Error == "" {
@@ -86,7 +86,7 @@ func TestSwitchingTheRelayLetsThePairedDevicesGoAndSavesIt(t *testing.T) {
 		checkRelay: func(url string) protocol.RelayInfo {
 			normal, _ := normalizeRelayURL(url)
 			if strings.Contains(url, "down") {
-				return protocol.RelayInfo{URL: normal, Error: "It doesn't answer."}
+				return protocol.RelayInfo{URL: normal, Error: "Couldn't reach this server."}
 			}
 			return protocol.RelayInfo{URL: normal, OK: true, Default: sameRelay(normal, DefaultRelay)}
 		},
@@ -97,7 +97,7 @@ func TestSwitchingTheRelayLetsThePairedDevicesGoAndSavesIt(t *testing.T) {
 	if info := ask(protocol.Request{Type: protocol.ReqRelay}); info.Relay == nil || !info.Relay.Default || info.Relay.URL != DefaultRelay {
 		t.Fatalf("relay: %+v", info.Relay)
 	}
-	if down := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay.down.example"}); down.Type != protocol.EvtError || down.Error != "That relay can't be used: it doesn't answer." || len(saved) != 0 {
+	if down := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay.down.example"}); down.Type != protocol.EvtError || down.Error != "Can't use this relay: couldn't reach this server." || len(saved) != 0 {
 		t.Fatalf("a relay that doesn't answer isn't switched to: %+v %v", down, saved)
 	}
 	if same := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: ""}); same.Type != protocol.EvtRelay || len(saved) != 0 || newIdentities != 0 {

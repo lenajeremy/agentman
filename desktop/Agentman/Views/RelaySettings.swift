@@ -65,18 +65,18 @@ struct RelayCard: View {
                 Loader(size: 11)
             } else if relay.fixedBy == nil, relay.off != true {
                 if relay.isDefault == true {
-                    SmallButton(title: "Use my own…") { open(prefill: "") }
+                    SmallButton(title: "Use custom…") { open(prefill: "") }
                 } else {
                     HStack(spacing: 8) {
-                        SmallButton(title: "Use Agentman's…") { confirmingBack = true }
+                        SmallButton(title: "Use default…") { confirmingBack = true }
                         SmallButton(title: "Change…") { open(prefill: relay.url) }
                     }
                 }
             }
         }
         .padding(14)
-        .confirmationDialog("Go back to Agentman's relay?", isPresented: $confirmingBack) {
-            Button("Use Agentman's Relay", role: .destructive) { Task { await switchTo("") } }
+        .confirmationDialog("Switch to the default relay?", isPresented: $confirmingBack) {
+            Button("Use Default Relay", role: .destructive) { Task { await switchTo("") } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(Self.goingBack(phones: phones))
@@ -89,17 +89,17 @@ struct RelayCard: View {
         HStack(alignment: .top, spacing: 12) {
             glyph
             VStack(alignment: .leading, spacing: 0) {
-                Text(relay.isOwn ? "Change relay server" : "Use your own relay")
+                Text(relay.isOwn ? "Change relay server" : "Use a custom relay")
                     .font(Fonts.sans(13.5, .semibold))
                     .foregroundStyle(Palette.text)
                 Text(relay.isOwn
-                    ? "Your phones will reach this Mac through the new address."
-                    : "Your phones will reach this Mac through it instead of Agentman's.")
+                    ? "Connect phones through a different relay server."
+                    : "Connect phones through your own relay server instead of Agentman's.")
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
-                Text("Address")
+                Text("Server URL")
                     .font(Fonts.sans(12, .medium))
                     .foregroundStyle(Palette.text)
                     .padding(.top, 14)
@@ -179,7 +179,7 @@ struct RelayCard: View {
         let typed = address.trimmingCharacters(in: .whitespaces)
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if typed.isEmpty {
-                Text("Where your relay runs, as your phones would reach it.")
+                Text("Enter the public URL of your relay server.")
                     .foregroundStyle(Palette.faint)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let checked, checkedAddress == typed {
@@ -190,7 +190,7 @@ struct RelayCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.errorText)
-                    Text(checked.error ?? "It doesn't answer.")
+                    Text(checked.error ?? "Couldn't reach this server.")
                         .foregroundStyle(Palette.errorText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
@@ -209,7 +209,7 @@ struct RelayCard: View {
                 }
             } else {
                 Loader(size: 9)
-                Text("Asking it…").foregroundStyle(Palette.muted)
+                Text("Checking…").foregroundStyle(Palette.muted)
             }
         }
         .font(Fonts.sans(12))
@@ -284,48 +284,47 @@ struct RelayCard: View {
     static func detail(_ relay: RelayInfo) -> String {
         if relay.off == true {
             if let fixedBy = relay.fixedBy {
-                return "Off, set by \(fixedBy). This Mac runs without a relay, so your phones can't reach it."
+                return "Off (set by \(fixedBy)). Phones can't connect without a relay."
             }
-            return "Off: this Mac runs without one, so your phones can't reach it."
+            return "Off. Phones can't connect without a relay."
         }
         if let fixedBy = relay.fixedBy {
-            return "\(relay.host), set by \(fixedBy). Change it there."
+            return "\(relay.host) (set by \(fixedBy)). Change it there to switch."
         }
         if relay.isDefault == true {
-            return "Agentman's relay. Your phones reach this Mac through it; the codes above point to it."
+            return "Default Agentman relay."
         }
-        return "\(relay.host), your own. Your phones reach this Mac through it; scan the code above to add one."
+        return "\(relay.host) (custom). Scan a QR code above to pair a phone."
     }
 
     static func answer(_ checked: RelayInfo, current: RelayInfo) -> String {
         if checked.url.lowercased() == current.url.lowercased() {
-            return "It answers. It's the relay this Mac uses now."
+            return "Connected. Already using this relay."
         }
         if checked.isDefault == true {
-            return "It answers. That's Agentman's relay."
+            return "Connected. This is the default Agentman relay."
         }
-        // A release says its version; one built from source says "dev" or
-        // a commit, which mean nothing here.
+        // Show release versions; skip "dev" or commit hashes.
         guard let version = checked.version, version.range(of: #"^v?\d+\.\d+"#, options: .regularExpression) != nil else {
-            return "It answers as an Agentman relay."
+            return "Connected. Valid Agentman relay."
         }
-        return "It answers. Agentman relay \(version.hasPrefix("v") ? String(version.dropFirst()) : version)."
+        return "Connected. Agentman relay \(version.hasPrefix("v") ? String(version.dropFirst()) : version)."
     }
 
     static func warning(phones: Int) -> String {
-        let typing = "Typing the code only works with Agentman's relay; with your own, scan it."
+        let typing = "Manual code entry only works with the default relay. Custom relays require scanning the QR code."
         switch phones {
         case 0: return typing
-        case 1: return "Your phone will lose this Mac until it scans the new code. " + typing
-        default: return "Your \(phones) phones will lose this Mac until they scan the new code. " + typing
+        case 1: return "Your phone will be disconnected until you scan the new QR code. " + typing
+        default: return "Your \(phones) phones will be disconnected until you scan the new QR code. " + typing
         }
     }
 
     static func goingBack(phones: Int) -> String {
         switch phones {
-        case 0: return "Your phones will reach this Mac through Agentman's relay, and the codes will point to it."
-        case 1: return "Your phone will lose this Mac until it pairs again: scan the new code, or type it."
-        default: return "Your \(phones) phones will lose this Mac until they pair again: scan the new code, or type it."
+        case 0: return "Phones will connect through Agentman's default relay."
+        case 1: return "Your phone will be disconnected and will need to pair again."
+        default: return "Your \(phones) phones will be disconnected and will need to pair again."
         }
     }
 }

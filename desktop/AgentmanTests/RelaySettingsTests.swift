@@ -31,35 +31,35 @@ final class RelaySettingsTests: XCTestCase {
     }
 
     func testEachRelayIsSaidPlainly() {
-        XCTAssertTrue(RelayCard.detail(Self.agentmans).hasPrefix("Agentman's relay."))
-        XCTAssertTrue(RelayCard.detail(Self.own).hasPrefix("relay.mycompany.dev, your own."))
+        XCTAssertEqual(RelayCard.detail(Self.agentmans), "Default Agentman relay.")
+        XCTAssertTrue(RelayCard.detail(Self.own).hasPrefix("relay.mycompany.dev (custom)."))
         XCTAssertEqual(RelayCard.detail(RelayInfo(url: "https://env.example.com", fixedBy: "AGENTMAN_RELAY")),
-                       "env.example.com, set by AGENTMAN_RELAY. Change it there.")
+                       "env.example.com (set by AGENTMAN_RELAY). Change it there to switch.")
         XCTAssertEqual(RelayInfo(url: "HTTPS://Relay.MyCompany.Dev").host, "Relay.MyCompany.Dev")
         XCTAssertTrue(RelayCard.detail(RelayInfo(url: "", off: true)).hasPrefix("Off"))
         XCTAssertEqual(RelayCard.detail(RelayInfo(url: "", fixedBy: "the -relay flag", off: true)),
-                       "Off, set by the -relay flag. This Mac runs without a relay, so your phones can't reach it.")
+                       "Off (set by the -relay flag). Phones can't connect without a relay.")
 
         var answered = Self.own
         answered.ok = true
         answered.version = "0.51.1"
-        XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "It answers. Agentman relay 0.51.1.")
-        XCTAssertEqual(RelayCard.answer(answered, current: Self.own), "It answers. It's the relay this Mac uses now.")
+        XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "Connected. Agentman relay 0.51.1.")
+        XCTAssertEqual(RelayCard.answer(answered, current: Self.own), "Connected. Already using this relay.")
         answered.version = nil
-        XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "It answers as an Agentman relay.")
+        XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "Connected. Valid Agentman relay.")
         for built in ["dev", "b58ebd184a72d9821b57379936a31e759416472b"] {
             answered.version = built
-            XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "It answers as an Agentman relay.", built)
+            XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "Connected. Valid Agentman relay.", built)
         }
         answered.version = "v0.52.0"
-        XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "It answers. Agentman relay 0.52.0.")
+        XCTAssertEqual(RelayCard.answer(answered, current: Self.agentmans), "Connected. Agentman relay 0.52.0.")
 
-        XCTAssertEqual(RelayCard.warning(phones: 0), "Typing the code only works with Agentman's relay; with your own, scan it.")
-        XCTAssertTrue(RelayCard.warning(phones: 1).hasPrefix("Your phone will lose this Mac until it scans"))
-        XCTAssertTrue(RelayCard.warning(phones: 2).hasPrefix("Your 2 phones will lose this Mac until they scan"))
-        XCTAssertTrue(RelayCard.goingBack(phones: 0).contains("Agentman's relay"))
-        XCTAssertTrue(RelayCard.goingBack(phones: 1).hasPrefix("Your phone will lose this Mac until it pairs again"))
-        XCTAssertTrue(RelayCard.goingBack(phones: 2).hasPrefix("Your 2 phones will lose this Mac until they pair again"))
+        XCTAssertEqual(RelayCard.warning(phones: 0), "Manual code entry only works with the default relay. Custom relays require scanning the QR code.")
+        XCTAssertTrue(RelayCard.warning(phones: 1).hasPrefix("Your phone will be disconnected until you scan"))
+        XCTAssertTrue(RelayCard.warning(phones: 2).hasPrefix("Your 2 phones will be disconnected until you scan"))
+        XCTAssertTrue(RelayCard.goingBack(phones: 0).contains("default relay"))
+        XCTAssertTrue(RelayCard.goingBack(phones: 1).hasPrefix("Your phone will be disconnected"))
+        XCTAssertTrue(RelayCard.goingBack(phones: 2).hasPrefix("Your 2 phones will be disconnected"))
     }
 
     // MARK: Pictures
@@ -70,7 +70,7 @@ final class RelaySettingsTests: XCTestCase {
         var answered = Self.own
         answered.ok = true
         answered.version = "0.51.1"
-        let refused = RelayInfo(url: "https://example.com", error: "It answers, but not as an Agentman relay.")
+        let refused = RelayInfo(url: "https://example.com", error: "Server responded, but it isn't an Agentman relay.")
         let longError = RelayInfo(url: "http://relay.mycompany.dev",
                                   error: "Plaintext relay transport is allowed only on loopback; use HTTPS for relay.mycompany.dev.")
         for dark in [false, true] {

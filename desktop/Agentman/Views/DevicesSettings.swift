@@ -22,7 +22,7 @@ struct DevicesSettings: View {
         SettingsPageView(title: "Your phone") {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Your phone").font(Fonts.sans(15, .semibold)).foregroundStyle(Palette.text)
-                Text("See and answer your agents from anywhere. Only this Mac and your phones can read what they say.")
+                Text("Monitor and reply to your agents from your phone. Messages are end-to-end encrypted.")
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +39,7 @@ struct DevicesSettings: View {
                     PhoneCard {
                         HStack(spacing: 10) {
                             Loader(size: 11)
-                            Text("Looking…").font(TextStyle.caption).foregroundStyle(Palette.muted)
+                            Text("Loading devices…").font(TextStyle.caption).foregroundStyle(Palette.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -55,8 +55,8 @@ struct DevicesSettings: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Add a phone").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
                             Text(store.relay?.isOwn == true
-                                ? "Open the Agentman app on your phone and scan the code this shows."
-                                : "Open the Agentman app on your phone and scan the code this shows, or type the numbers under it.")
+                                ? "Open Agentman on your phone and scan the QR code."
+                                : "Open Agentman on your phone and scan the QR code or enter the code.")
                                 .font(Fonts.sans(12))
                                 .foregroundStyle(Palette.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -65,7 +65,7 @@ struct DevicesSettings: View {
                         if pairing {
                             SmallButton(title: "Cancel") { pairing = false }
                         } else {
-                            SmallButton(title: "Show a code", symbol: "qrcode") { pairing = true }
+                            SmallButton(title: "Show code", symbol: "qrcode") { pairing = true }
                         }
                     }
                     .padding(14)
@@ -146,13 +146,13 @@ private struct EncryptionLabel: View {
         HStack(spacing: 4) {
             Image(systemName: encrypted ? "lock.fill" : "lock.open")
                 .font(.system(size: 9.5, weight: .semibold))
-            Text(encrypted ? "End-to-end encrypted" : "Not encrypted · update Agentman on it")
+            Text(encrypted ? "End-to-end encrypted" : "Not encrypted · update app")
                 .font(TextStyle.caption)
         }
         .foregroundStyle(encrypted ? Palette.muted : Palette.needsYouText)
         .help(encrypted
-            ? "What it and this Mac say to each other, the relay between them can't read."
-            : "Its app is from before encryption, so the relay can read what it and this Mac say. It's encrypted once it updates.")
+            ? "End-to-end encrypted. The relay cannot read messages between this Mac and your phone."
+            : "This device is running an older version without end-to-end encryption. Update the app to enable it.")
     }
 }
 
@@ -208,7 +208,7 @@ private struct DeviceRow: View {
                     Loader(size: 11)
                 } else {
                     SmallButton(title: "Remove…") { confirming = true }
-                        .help("Cut \(DeviceLabel.name(device)) off from this Mac")
+                        .help("Disconnect \(DeviceLabel.name(device)) from this Mac")
                 }
             }
             .padding(.horizontal, 16)
@@ -217,7 +217,7 @@ private struct DeviceRow: View {
                 Button("Remove", role: .destructive) { Task { await remove() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("It loses access to this Mac's agents at once, and its notifications stop. To use it again, pair it again.")
+                Text("This device will immediately lose access to your agents and stop receiving notifications. You can pair it again anytime.")
             }
             if divider {
                 Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 50)
@@ -254,7 +254,7 @@ private struct ResetPairingsRow: View {
                 Text("Lost a phone?")
                     .font(Fonts.sans(13.5, .medium))
                     .foregroundStyle(Palette.text)
-                Text(problem ?? "Disconnect every phone at once. You'll scan again on the ones you keep.")
+                Text(problem ?? "Disconnect all devices immediately. You'll need to pair them again.")
                     .font(TextStyle.caption)
                     .foregroundStyle(problem == nil ? Palette.muted : Palette.errorText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -278,7 +278,7 @@ private struct ResetPairingsRow: View {
             Button("Reset All Pairings", role: .destructive) { Task { await reset() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every device paired with this Mac loses access to its agents at once, and its notifications stop. You'll need to pair each one you want again.")
+            Text("All paired devices will immediately lose access to your agents and stop receiving notifications. You'll need to pair them again.")
         }
     }
 
@@ -328,7 +328,7 @@ struct PairingPanel: View {
                         Text("\(DeviceLabel.name(connected)) is connected")
                             .font(TextStyle.bodyMedium)
                             .foregroundStyle(Palette.text)
-                        Text("Agentman tells it when an agent finishes or needs you.")
+                        Text("Notifications are enabled for finished turns and questions.")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                     }
@@ -352,7 +352,7 @@ struct PairingPanel: View {
             } else {
                 HStack(spacing: 10) {
                     Loader(size: 11)
-                    Text("Making a code…").font(TextStyle.caption).foregroundStyle(Palette.muted)
+                    Text("Generating code…").font(TextStyle.caption).foregroundStyle(Palette.muted)
                     Spacer()
                 }
                 .frame(height: 28)
@@ -392,8 +392,8 @@ struct PairingPanel: View {
                         .font(TextStyle.bodyMedium)
                         .foregroundStyle(Palette.text)
                     Text(ownRelay
-                        ? "On the phone, tap Scan QR code. Typing the code only works with Agentman's relay."
-                        : "On the phone, tap Scan QR code, or Enter the code instead and type it.")
+                        ? "Tap Scan QR code in the Agentman app. Manual code entry only works with the default relay."
+                        : "Tap Scan QR code in the Agentman app, or enter the code below.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -421,7 +421,7 @@ struct PairingPanel: View {
                     // Pictures hold it 42 seconds from running out.
                     let now = asks ? context.date : code.expires.addingTimeInterval(-42)
                     let left = Int(max(0, code.expires.timeIntervalSince(now)).rounded(.up))
-                    Text("Works for 0:\(String(format: "%02d", left)) · a new one follows")
+                    Text("Expires in 0:\(String(format: "%02d", left)) · refreshes automatically")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.faint)
                         .monospacedDigit()

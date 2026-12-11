@@ -14,11 +14,11 @@ extension AgentsStore {
         if reply.type == "error" {
             let message = reply.error ?? ""
             if message.contains("unsupported request") {
-                throw WorkspaceError(message: "Update agentman on your Mac to connect devices here, or run am pair in a terminal.")
+                throw WorkspaceError(message: "Update Agentman to pair devices here, or run am pair in Terminal.")
             }
             throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
-        guard let code = reply.pairCode else { throw WorkspaceError(message: "The daemon didn't give a code.") }
+        guard let code = reply.pairCode else { throw WorkspaceError(message: "Couldn't get a pairing code from the daemon.") }
         return code
     }
 
@@ -31,7 +31,7 @@ extension AgentsStore {
         if reply.type == "error" {
             let message = reply.error ?? ""
             if message.contains("unsupported request") {
-                throw WorkspaceError(message: "Update agentman on your Mac to remove devices.")
+                throw WorkspaceError(message: "Update Agentman to remove devices.")
             }
             throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
@@ -45,7 +45,7 @@ extension AgentsStore {
         if reply.type == "error" {
             let message = reply.error ?? ""
             if message.contains("unsupported request") {
-                throw WorkspaceError(message: "Update agentman on your Mac to reset pairings.")
+                throw WorkspaceError(message: "Update Agentman to reset pairings.")
             }
             throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
@@ -63,14 +63,14 @@ extension AgentsStore {
         var request = DaemonRequest(.checkRelay)
         request.relayUrl = address
         guard let reply = try? await client.request(request, timeout: 15) else {
-            return RelayInfo(url: address, error: "Agentman couldn't ask.")
+            return RelayInfo(url: address, error: "Couldn't check relay.")
         }
         if reply.type == "error" {
             let message = (reply.error ?? "").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
             return RelayInfo(url: address, error: message.contains("unsupported request")
-                ? "Update agentman on your Mac to use your own relay." : message)
+                ? "Update Agentman to use a custom relay." : message)
         }
-        return reply.relay ?? RelayInfo(url: address, error: "Agentman couldn't ask.")
+        return reply.relay ?? RelayInfo(url: address, error: "Couldn't check relay.")
     }
 
     /// Switches this Mac to a relay ("" is Agentman's own): the daemon lets
@@ -82,12 +82,12 @@ extension AgentsStore {
         if reply.type == "error" {
             let message = reply.error ?? ""
             if message.contains("unsupported request") {
-                throw WorkspaceError(message: "Update agentman on your Mac to use your own relay.")
+                throw WorkspaceError(message: "Update Agentman to use a custom relay.")
             }
             throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
         if let problem = await DaemonRestart.restart() {
-            throw WorkspaceError(message: "The relay is saved, but the daemon didn't start again: \(problem)")
+            throw WorkspaceError(message: "Relay saved, but the daemon failed to restart: \(problem)")
         }
         devices = []
         relay = reply.relay

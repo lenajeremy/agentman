@@ -47,14 +47,14 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 		switch req.Type {
 		case protocol.ReqPairCode:
 			if client == nil {
-				return protocol.Event{Type: protocol.EvtError, Error: "Connecting a device needs the relay, and this daemon runs without it."}
+				return protocol.Event{Type: protocol.EvtError, Error: "Pairing requires a relay, but the relay is disabled."}
 			}
 			control, err := client.PairCode(ctx)
 			if errors.Is(err, daemon.ErrNoRelay) {
-				return protocol.Event{Type: protocol.EvtError, Error: "Agentman can't reach the relay right now. Check the internet connection and try again."}
+				return protocol.Event{Type: protocol.EvtError, Error: "Can't reach the relay right now. Check your internet connection and try again."}
 			}
 			if err != nil {
-				return protocol.Event{Type: protocol.EvtError, Error: "The relay couldn't give a code: " + err.Error() + "."}
+				return protocol.Event{Type: protocol.EvtError, Error: "Couldn't generate a pairing code: " + err.Error() + "."}
 			}
 			link := PairingURL(relayURL, control.Token)
 			if hooks.secure != nil {
@@ -83,7 +83,7 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 			return protocol.Event{Type: protocol.EvtRelay, Relay: &info}
 		case protocol.ReqSetRelay:
 			if hooks.saveRelay == nil {
-				return protocol.Event{Type: protocol.EvtError, Error: "Switching the relay needs am serve to be this Mac's own."}
+				return protocol.Event{Type: protocol.EvtError, Error: "Changing the relay requires a local am serve daemon."}
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -114,7 +114,7 @@ func removeDevice(id string, client *daemon.Client, devices *daemon.Devices, hoo
 		return protocol.Event{Type: protocol.EvtError, Error: err.Error() + "."}
 	}
 	if err != nil {
-		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't remove it: " + err.Error() + "."}
+		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't remove device: " + err.Error() + "."}
 	}
 	if hooks.forgetPush != nil {
 		hooks.forgetPush(tokens)
@@ -142,7 +142,7 @@ func removeDevice(id string, client *daemon.Client, devices *daemon.Devices, hoo
 // removed rather than offline.
 func resetPairings(client *daemon.Client, devices *daemon.Devices, hooks *deviceHooks) protocol.Event {
 	if hooks.newIdentity == nil {
-		return protocol.Event{Type: protocol.EvtError, Error: "Resetting pairings needs am serve to be this Mac's own."}
+		return protocol.Event{Type: protocol.EvtError, Error: "Resetting pairings requires a local am serve daemon."}
 	}
 	if client != nil {
 		_ = client.SendRemoved(devices.AllTokens())
@@ -150,7 +150,7 @@ func resetPairings(client *daemon.Client, devices *daemon.Devices, hooks *device
 	}
 	token, err := hooks.newIdentity()
 	if err != nil {
-		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't make a new identity: " + err.Error() + "."}
+		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't reset relay identity: " + err.Error() + "."}
 	}
 	devices.ForgetAll()
 	if hooks.forgetAllPush != nil {
@@ -160,7 +160,7 @@ func resetPairings(client *daemon.Client, devices *daemon.Devices, hooks *device
 		// A new key too: a QR code made before shows one no phone can open
 		// a session with.
 		if err := hooks.secure.NewIdentity(); err != nil {
-			return protocol.Event{Type: protocol.EvtError, Error: "Couldn't make a new key: " + err.Error() + "."}
+			return protocol.Event{Type: protocol.EvtError, Error: "Couldn't generate a new encryption key: " + err.Error() + "."}
 		}
 	}
 	for _, switchTo := range hooks.switchTo {
