@@ -131,6 +131,10 @@ enum RequestType: String, Codable, Sendable {
     case listCommands = "list_commands"
     case commandPanel = "command_panel"
     case attachFile = "attach_file"
+    case listPRs = "list_prs"
+    case startSideChat = "start_side_chat"
+    case forkSession = "fork_session"
+    case switchAgent = "switch_agent"
 }
 
 struct DaemonRequest: Codable, Sendable {
@@ -306,8 +310,24 @@ struct DaemonEvent: Codable, Sendable {
     var panel: CommandPanel?
     /// A file part received, or where the file is kept, on "attached".
     var attached: AttachedFile?
+    /// Pull requests in a repository, answering "list_prs".
+    var prs: [PullRequest]?
     /// The editor's language servers, on "lsp_status".
     var languages: LanguagesState?
+}
+
+/// A GitHub pull request returned by list_prs for `#` mentions in the composer.
+struct PullRequest: Codable, Sendable, Identifiable, Hashable {
+    var number: Int
+    var title: String
+    var state: String
+    var branch: String?
+    var author: String?
+    var url: String?
+    var draft: Bool?
+    var updatedAt: String?
+
+    var id: Int { number }
 }
 
 /// The editor's language servers and where each comes from.
@@ -1257,6 +1277,11 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
     /// Set while the agent is out of usage: its last turn ended at its
     /// plan's limit and the reset it named hasn't come.
     var limit: AgentLimit?
+    /// Parent session ID when this session branched from another (side chat,
+    /// fork, or cross-provider handoff).
+    var parentSessionId: String?
+    /// How this session relates to `parentSessionId`: "side", "fork", or "handoff".
+    var relation: String?
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.id == rhs.id && lhs.state == rhs.state && lhs.name == rhs.name &&
@@ -1266,7 +1291,8 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
             lhs.modes == rhs.modes && lhs.models == rhs.models && lhs.originalName == rhs.originalName &&
             lhs.artifacts == rhs.artifacts && lhs.artifactsToReview == rhs.artifactsToReview &&
             lhs.servers == rhs.servers && lhs.folderIcon == rhs.folderIcon &&
-            lhs.inject == rhs.inject && lhs.handoff == rhs.handoff && lhs.limit == rhs.limit
+            lhs.inject == rhs.inject && lhs.handoff == rhs.handoff && lhs.limit == rhs.limit &&
+            lhs.parentSessionId == rhs.parentSessionId && lhs.relation == rhs.relation
     }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -1277,7 +1303,12 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
         self == other && kind == other.kind && alerts == other.alerts && cwd == other.cwd && inject == other.inject
             && startedAt == other.startedAt && modelScope == other.modelScope && contextPercent == other.contextPercent
             && question == other.question && previous == other.previous
+            && parentSessionId == other.parentSessionId && relation == other.relation
     }
+
+    var isSideChat: Bool { relation == "side" }
+    var isFork: Bool { relation == "fork" }
+    var isHandoff: Bool { relation == "handoff" }
 
     /// The same in every field but when it last did something and how full
     /// its context is, which change as it works and which a conversation

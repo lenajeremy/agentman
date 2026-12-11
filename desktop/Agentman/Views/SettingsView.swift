@@ -81,10 +81,10 @@ private struct SettingsTab: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: page.icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selected ? Palette.text : Palette.muted)
-                    .frame(width: 18)
+                let tint = VectorGlyph.accent(for: page.icon) ?? (selected ? Palette.text : Palette.textSecondary)
+                AppIcon(symbol: page.icon, size: 17, weight: .duotone)
+                    .foregroundStyle(selected ? tint : tint.opacity(0.82))
+                    .frame(width: 19)
                 Text(page.title)
                     .font(Fonts.sans(13.5, selected ? .medium : .regular))
                     .foregroundStyle(Palette.text)

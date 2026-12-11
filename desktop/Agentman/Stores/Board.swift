@@ -23,7 +23,7 @@ nonisolated struct BoardSections: Equatable, Sendable {
     static func make(_ sessions: [Session], choices: SidebarSections.Choices, hidden: Set<String>, waiting: Set<String> = [],
                      folder: String? = nil, matching: Set<String>? = nil, now: Date = .now) -> BoardSections {
         var sections = BoardSections()
-        for session in sessions where session.state != .ended && AgentsStore.inFolder(session.cwd, folder)
+        for session in sessions where session.state != .ended && !session.isSideChat && AgentsStore.inFolder(session.cwd, folder)
             && (matching?.contains(session.id) ?? true) {
             let state = AgentsStore.filterState(session)
             if state == .waitingInput || (waiting.contains(session.id) && state != .busy) {

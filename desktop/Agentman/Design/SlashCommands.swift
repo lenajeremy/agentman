@@ -34,10 +34,25 @@ final class SlashCommands {
 
     static let shown = 9
 
-    init(triggers: Set<Character> = ["/"], load: @escaping () async -> Result<[SlashCommand], TerminalProblem>) {
+    /// Client-side built-in commands available on every thread regardless of
+    /// whether the underlying CLI exposes slash commands.
+    static let clientBuiltins: [SlashCommand] = [
+        SlashCommand(name: "btw", prefix: "/", description: "Ask a quick side question without polluting this thread",
+                     argumentHint: "<question>", source: "builtin", panel: false, skill: false, path: nil),
+        SlashCommand(name: "side", prefix: "/", description: "Open a side chat with this thread's context",
+                     argumentHint: "<question>", source: "builtin", panel: false, skill: false, path: nil),
+    ]
+
+    init(triggers: Set<Character> = ["/"], includeBuiltins: Bool = true, load: @escaping () async -> Result<[SlashCommand], TerminalProblem>) {
         self.triggers = triggers
+        self.includeBuiltins = includeBuiltins
         self.load = load
+        if includeBuiltins {
+            self.commands = Self.clientBuiltins
+        }
     }
+
+    @ObservationIgnored private let includeBuiltins: Bool
 
     var isOpen: Bool { query != nil && (!results.isEmpty || (problem != nil && !skillsOnly)) }
 
@@ -73,7 +88,12 @@ final class SlashCommands {
         Task {
             switch await load() {
             case .success(let list):
-                commands = list
+                if includeBuiltins {
+                    let existing = Set(list.map(\.name))
+                    commands = list + Self.clientBuiltins.filter { !existing.contains($0.name) }
+                } else {
+                    commands = list
+                }
                 problem = nil
             case .failure(let failure):
                 askedAt = nil
@@ -164,13 +184,22 @@ final class SlashCommands {
     enum Send: Equatable {
         case panel(String)
         case model
+        case sideChat(String)
         case message
     }
 
     static func send(_ text: String, commands: [SlashCommand]) -> Send {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("/"), trimmed.count > 1, !trimmed.contains(where: \.isWhitespace) else { return .message }
-        let name = String(trimmed.dropFirst())
+        guard trimmed.hasPrefix("/"), trimmed.count > 1 else { return .message }
+        let body = trimmed.dropFirst()
+        let parts = body.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+        guard let first = parts.first else { return .message }
+        let name = String(first).lowercased()
+        let arg = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        if name == "btw" || name == "side" {
+            return .sideChat(arg)
+        }
+        guard arg.isEmpty else { return .message }
         if commands.first(where: { $0.name == name })?.panel == true { return .panel(name) }
         if name == "model" { return .model }
         return .message

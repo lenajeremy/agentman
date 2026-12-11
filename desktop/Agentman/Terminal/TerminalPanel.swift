@@ -33,7 +33,7 @@ struct TerminalPanel: View {
                                         split: store.splitPartner(of: session.id) != nil)
                         }
                         EditorBarButton(help: "New terminal (⌃⇧`)") { store.newTerminal() } label: {
-                            Image(systemName: "plus").font(.system(size: 11.5, weight: .medium))
+                            VectorIcon(glyph: .plus, size: 13.5)
                         }
                         .padding(.horizontal, 4)
                     }
@@ -46,22 +46,22 @@ struct TerminalPanel: View {
                     }
                     if store.splitPartner(of: store.activeTerminalID) == nil {
                         EditorBarButton(help: "Split terminal right") { store.splitTerminal() } label: {
-                            Image(systemName: "square.split.2x1").font(.system(size: 12))
+                            VectorIcon(glyph: .columns, size: 13.5)
                         }
                         .disabled(store.activeTerminal == nil)
                     } else {
                         EditorBarButton(help: "Close right split", on: true) { store.unsplitTerminal() } label: {
-                            Image(systemName: "square.split.2x1.fill").font(.system(size: 12))
+                            VectorIcon(glyph: .columns, size: 13.5, lineWidth: 1.8)
                         }
                     }
                     if let move {
                         EditorBarButton(help: move.help, action: move.action) {
-                            Image(systemName: move.symbol).font(.system(size: 12))
+                            AppIcon(symbol: move.symbol, size: 13.5)
                         }
                     }
                     if let hide {
                         EditorBarButton(help: "Hide terminal (⌃`)", action: hide) {
-                            Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
+                            VectorIcon(glyph: .close, size: 12.5)
                         }
                     }
                 }
@@ -138,8 +138,7 @@ private struct TerminalTab: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: split ? "square.split.2x1" : "terminal")
-                .font(.system(size: 10.5, weight: .medium))
+            VectorIcon(glyph: split ? .columns : .terminal, size: 12)
                 .foregroundStyle(active ? Palette.muted : Palette.faint)
             Text(session.title)
                 .font(Fonts.sans(12, active ? .medium : .regular))
@@ -150,8 +149,7 @@ private struct TerminalTab: View {
                 if let right = store.splitPartner(of: session.id) { store.closeTerminal(right) }
                 store.closeTerminal(session)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                VectorIcon(glyph: .close, size: 9.5, lineWidth: 1.6)
                     .foregroundStyle(Palette.muted)
                     .frame(width: 16, height: 16)
                     .background(hoveringClose ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))

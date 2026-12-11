@@ -162,6 +162,100 @@ final class SkillChip: NSTextAttachmentCell, PlainChip {
     override func wantsToTrackMouse() -> Bool { false }
 }
 
+/// An inline composer chip for `@thread`, `@project`, and `#PR` mentions.
+/// Serializes back to its underlying `token` via `PlainChip` and resolves to
+/// rich context when sent.
+final class ReferenceChip: NSTextAttachmentCell, PlainChip {
+    enum Kind: String {
+        case thread, project, pr
+
+        var symbol: String {
+            switch self {
+            case .thread: "bubble.left"
+            case .project: "folder"
+            case .pr: "arrow.triangle.pull"
+            }
+        }
+
+        @MainActor var color: NSColor {
+            switch self {
+            case .thread: NSColor(Palette.skillTag)
+            case .project: NSColor(Palette.mention)
+            case .pr: NSColor(Palette.needsYouText)
+            }
+        }
+    }
+
+    let kind: Kind
+    let token: String
+    let displayTitle: String
+    var plain: String { token }
+    private let label: NSAttributedString
+    private let textFont: NSFont
+
+    init(kind: Kind, token: String, title: String, font: NSFont) {
+        self.kind = kind
+        self.token = token
+        self.displayTitle = title
+        self.textFont = font
+        self.label = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: kind.color])
+        super.init(textCell: "")
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    static func text(kind: Kind, token: String, title: String, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let font = attributes[.font] as? NSFont ?? .systemFont(ofSize: NSFont.systemFontSize)
+        let attachment = NSTextAttachment()
+        attachment.attachmentCell = ReferenceChip(kind: kind, token: token, title: title, font: font)
+        let chip = NSMutableAttributedString(attachment: attachment)
+        chip.addAttributes(attributes, range: NSRange(location: 0, length: chip.length))
+        return chip
+    }
+
+    private func icon() -> NSImage? {
+        switch kind {
+        case .thread:
+            return VectorGlyph.sideChat.nsImage(size: 13, color: kind.color)
+        case .pr:
+            return VectorGlyph.gitPullRequest.nsImage(size: 13, color: kind.color)
+        case .project:
+            return NSImage(systemSymbolName: kind.symbol, accessibilityDescription: kind.rawValue)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [kind.color])))
+        }
+    }
+
+    override func cellSize() -> NSSize {
+        NSSize(width: ceil(FileChip.iconSize + FileChip.gap + label.size().width + 1), height: ceil(textFont.ascender - textFont.descender))
+    }
+
+    override func cellBaselineOffset() -> NSPoint {
+        NSPoint(x: 0, y: textFont.descender)
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        let middle = cellFrame.minY + textFont.ascender - textFont.capHeight / 2
+        let size = FileChip.iconSize
+        if let icon = icon() {
+            let scale = min(size / max(icon.size.width, 1), size / max(icon.size.height, 1))
+            let drawn = NSSize(width: icon.size.width * scale, height: icon.size.height * scale)
+            icon.draw(in: NSRect(x: cellFrame.minX + (size - drawn.width) / 2, y: (middle - drawn.height / 2).rounded(),
+                                 width: drawn.width, height: drawn.height),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        label.draw(at: NSPoint(x: cellFrame.minX + size + FileChip.gap, y: cellFrame.minY))
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
+                       layoutManager: NSLayoutManager) {
+        draw(withFrame: cellFrame, in: controlView)
+    }
+
+    override func wantsToTrackMouse() -> Bool { false }
+}
+
 /// Sent text with each `@path` naming a file drawn as the message box drew
 /// it: the file's icon and name. Paths are as the reader got them, inside
 /// the agent's folder or in full; a word that names no file stays as typed.

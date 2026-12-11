@@ -219,12 +219,24 @@ struct CommandPalette: View {
             commands.append(Command(item: PaletteItem(id: "here-rename", title: "Rename…", detail: session.name, icon: "pencil")) {
                 store.renaming = id
             })
+            commands.append(Command(item: PaletteItem(id: "here-sidechat", title: "Open Side Chat (/btw)", detail: session.name, icon: "bubble.left.and.bubble.right"), keywords: "btw side question") {
+                RightPanel.show(.sideChat)
+            })
+            commands.append(Command(item: PaletteItem(id: "here-preview", title: "Open Preview Browser", detail: session.name, icon: "globe"), keywords: "browser localhost inspect element screenshot") {
+                RightPanel.show(.preview)
+            })
+            commands.append(Command(item: PaletteItem(id: "here-fork", title: "Fork Thread", detail: session.name, icon: "arrow.triangle.branch")) {
+                Task { store.actionError[id] = await store.forkSession(id) }
+            })
+            commands.append(Command(item: PaletteItem(id: "here-switch", title: "Switch Agent (Handoff)…", detail: session.name, icon: "arrow.left.arrow.right")) {
+                store.switchAgentSession = id
+            })
         }
 
         // Tasks: those that need you first, then those working, then the
         // latest; each with how it stands.
         let rank: (Session) -> Int = { AgentsStore.filterState($0) == .waitingInput ? 0 : $0.state == .busy ? 1 : 2 }
-        let tasks = store.sessions.sorted {
+        let tasks = store.sessions.filter { !$0.isSideChat }.sorted {
             (rank($0), -($0.lastActivityAt ?? 0)) < (rank($1), -($1.lastActivityAt ?? 0))
         }
         for session in tasks {

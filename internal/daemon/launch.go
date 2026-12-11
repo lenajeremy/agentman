@@ -139,20 +139,7 @@ func (d *Daemon) startLocalSession(ctx context.Context, req protocol.Request) (s
 	if err != nil {
 		return "", err
 	}
-	var id string
-	if req.Kind == protocol.KindCursorCLI {
-		id, err = d.registry.LaunchCursor(ctx, dir, req.Text)
-	} else if req.Kind == protocol.KindOpenCode {
-		id, err = startOpenCodeSession(ctx, dir, req.Text)
-	} else if req.Kind == protocol.KindCodex {
-		id, err = d.startCodexSession(ctx, dir, req.Text)
-	} else if req.Kind == protocol.KindKiro {
-		id, err = d.startKiroSession(ctx, dir, req.Text)
-	} else if req.Kind == protocol.KindMuse {
-		id, err = d.registry.LaunchMuse(ctx, dir, req.Text)
-	} else {
-		id, err = startTerminalSession(ctx, req.Kind, dir, req.Text)
-	}
+	id, err := d.launchInDirectory(ctx, req.Kind, dir, req.Text)
 	if err != nil {
 		return "", err
 	}
@@ -160,6 +147,24 @@ func (d *Daemon) startLocalSession(ctx context.Context, req protocol.Request) (s
 	d.launches[req.ClientID] = id
 	d.mu.Unlock()
 	return id, nil
+}
+
+// launchInDirectory starts an agent of kind inside an already-verified folder.
+func (d *Daemon) launchInDirectory(ctx context.Context, kind protocol.Kind, dir, prompt string) (string, error) {
+	switch kind {
+	case protocol.KindCursorCLI:
+		return d.registry.LaunchCursor(ctx, dir, prompt)
+	case protocol.KindOpenCode:
+		return startOpenCodeSession(ctx, dir, prompt)
+	case protocol.KindCodex:
+		return d.startCodexSession(ctx, dir, prompt)
+	case protocol.KindKiro:
+		return d.startKiroSession(ctx, dir, prompt)
+	case protocol.KindMuse:
+		return d.registry.LaunchMuse(ctx, dir, prompt)
+	default:
+		return startTerminalSession(ctx, kind, dir, prompt)
+	}
 }
 
 // startCodexSession starts Codex on its shared daemon when Agentman is

@@ -121,9 +121,8 @@ struct VoiceButton: View {
             Group {
                 switch recorder.state {
                 case .idle:
-                    Image(systemName: "mic")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Palette.muted)
+                    VectorIcon(glyph: .mic, size: 15.5, weight: .bold)
+                        .foregroundStyle(Palette.textSecondary)
                         .frame(width: size, height: size)
                         .background(Palette.fill, in: Circle())
                 case .recording(let since):

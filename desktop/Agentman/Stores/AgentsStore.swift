@@ -268,9 +268,9 @@ final class AgentsStore {
         }
     }
 
-    var needsYou: [Session] { sessions.filter { $0.state == .waitingInput } }
-    var working: [Session] { sessions.filter { $0.state == .busy } }
-    var idle: [Session] { sessions.filter { $0.state == .idle } }
+    var needsYou: [Session] { sessions.filter { !$0.isSideChat && $0.state == .waitingInput } }
+    var working: [Session] { sessions.filter { !$0.isSideChat && $0.state == .busy } }
+    var idle: [Session] { sessions.filter { !$0.isSideChat && $0.state == .idle } }
 
     /// The sidebar's agents in sections: pinned, active, working, archived.
     /// See SidebarSections. Search and the filters apply first.
@@ -377,6 +377,25 @@ final class AgentsStore {
     /// Passages of what an agent said, waiting to go with the next message
     /// to it, by session; ReplyQuotes.agentman holds Agentman's own.
     var replyQuotes: [String: [ReplyQuote]] = [:]
+
+    /// Active side chat shown in the right panel, keyed by parent session ID.
+    var activeSideChat: [String: String] = [:]
+
+    /// Prefilled text/quote waiting for a parent thread's side chat composer.
+    var pendingSideChatDraft: [String: String] = [:]
+
+    /// Question currently being launched into a new side chat, keyed by parent session ID.
+    var startingSideChat: [String: String] = [:]
+
+    /// The session currently opening the cross-provider Switch Agent sheet.
+    var switchAgentSession: String?
+
+    /// Attachments pushed into a session's composer from outside the thread
+    /// (e.g., built-in preview browser screenshots or restored prompt stashes).
+    var pendingAttachments: [String: [Attachment]] = [:]
+
+    /// URL requested to open in a session's built-in preview browser tab.
+    var pendingPreviewURL: [String: URL] = [:]
 
     /// The Board's columns, for the folder the sidebar is filtered to.
     var board: BoardSections {
@@ -652,7 +671,7 @@ final class AgentsStore {
     /// How many agents need the user, are working, and are idle.
     var stateCounts: (needsYou: Int, working: Int, idle: Int) {
         var counts = (needsYou: 0, working: 0, idle: 0)
-        for session in sessions where Self.inFolder(session.cwd, folderFilter) {
+        for session in sessions where !session.isSideChat && Self.inFolder(session.cwd, folderFilter) {
             switch Self.filterState(session) {
             case .waitingInput: counts.needsYou += 1
             case .busy: counts.working += 1
@@ -745,7 +764,7 @@ final class AgentsStore {
     }
 
     /// Opens a session that has just started, once the daemon lists it.
-    private func open(started id: String) async {
+    func open(started id: String) async {
         for _ in 0..<40 where sessions.first(where: { $0.id == id }) == nil {
             try? await Task.sleep(for: .milliseconds(250))
         }
@@ -918,6 +937,7 @@ final class AgentsStore {
             if reply.type == "error" {
                 return (reply.error ?? "Couldn't end the session.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
             }
+            PreviewBrowserRegistry.shared.remove(for: sessionId)
             // Its page stays, read-only, to be resumed from there.
             if selection == .agent(sessionId), let session = session(sessionId) {
                 let ended = Self.ended(session)

@@ -166,7 +166,7 @@ struct GitActionsRow: View {
         let idle: Bool = { if case .idle = action { true } else { false } }()
         VStack(alignment: .leading, spacing: 2) {
             CardRow(running ?? action.label, action: idle || running != nil ? nil : { start(action) }) {
-                Image(systemName: action.symbol)
+                AppIcon(symbol: action.symbol, size: 13.5)
             } trailing: {
                 if running != nil { ProgressView().controlSize(.mini) }
                 // Room for the menu laid over the row's end.
@@ -182,8 +182,7 @@ struct GitActionsRow: View {
                     Button { confirming = .createPR } label: { Label("Create PR", systemImage: "arrow.triangle.pull") }
                         .disabled(!GitAction.canCreatePR(state))
                 } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                    VectorIcon(glyph: .chevronDown, size: 10.5)
                         .foregroundStyle(Palette.faint)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
@@ -208,7 +207,7 @@ struct GitActionsRow: View {
                             .buttonStyle(.link)
                     }
                     Button { self.outcome = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                        VectorIcon(glyph: .close, size: 9.5, lineWidth: 1.6)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Palette.faint)

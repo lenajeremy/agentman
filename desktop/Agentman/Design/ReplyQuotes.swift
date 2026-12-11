@@ -78,9 +78,10 @@ extension View {
         background(QuotableMarker())
     }
 
-    /// Offers to quote text selected in the `quotable` messages within.
-    func offersQuotes(when enabled: Bool, add: @escaping (String) -> Void) -> some View {
-        modifier(QuoteOffering(enabled: enabled, add: add))
+    /// Offers to quote text selected in the `quotable` messages within, and
+    /// optionally ask about the selection in an isolated side chat.
+    func offersQuotes(when enabled: Bool, add: ((String) -> Void)?, askSideChat: ((String) -> Void)? = nil) -> some View {
+        modifier(QuoteOffering(enabled: enabled && (add != nil || askSideChat != nil), add: add, askSideChat: askSideChat))
     }
 }
 
@@ -92,20 +93,39 @@ private final class WatcherHandle {
 
 private struct QuoteOffering: ViewModifier {
     let enabled: Bool
-    let add: (String) -> Void
+    let add: ((String) -> Void)?
+    var askSideChat: ((String) -> Void)?
     @State private var offer: QuoteOffer?
     @State private var watcher = WatcherHandle()
 
+    private var barSize: CGSize {
+        switch (add != nil, askSideChat != nil) {
+        case (true, true): QuoteButton.dualSize
+        case (false, true): QuoteButton.sideOnlySize
+        default: QuoteButton.size
+        }
+    }
+
     func body(content: Content) -> some View {
         content
-            .background(SelectionWatcher(enabled: enabled, handle: watcher) { offer = $0 })
+            .background(SelectionWatcher(enabled: enabled, barSize: barSize, handle: watcher) { offer = $0 })
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     if let offer {
-                        QuoteButton {
-                            add(offer.text)
-                            watcher.view?.dismiss()
-                        }
+                        QuoteButton(
+                            reply: add.map { handler in
+                                {
+                                    handler(offer.text)
+                                    watcher.view?.dismiss()
+                                }
+                            },
+                            sideChat: askSideChat.map { handler in
+                                {
+                                    handler(offer.text)
+                                    watcher.view?.dismiss()
+                                }
+                            }
+                        )
                         .offset(x: offer.origin.x, y: offer.origin.y)
                         .transition(.opacity)
                     }
@@ -116,32 +136,63 @@ private struct QuoteOffering: ViewModifier {
 }
 
 /// The small chip that floats under a selection, in the look of the
-/// Board's.
-private struct QuoteButton: View {
+/// Board's, optionally paired with "Side chat".
+struct QuoteButton: View {
     static let size = CGSize(width: 68, height: 24)
+    static let sideOnlySize = CGSize(width: 88, height: 24)
+    static let dualSize = CGSize(width: 156, height: 24)
     private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-    let action: () -> Void
-    @State private var hovering = false
+    var reply: (() -> Void)?
+    var sideChat: (() -> Void)?
+    @State private var hoveringReply = false
+    @State private var hoveringSide = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "arrowshape.turn.up.left")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Palette.muted)
-                Text("Reply")
-                    .font(Fonts.sans(12))
-                    .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
+        HStack(spacing: 0) {
+            if let reply {
+                Button(action: reply) {
+                    HStack(spacing: 5) {
+                        VectorIcon(glyph: .reply, size: 11.5)
+                            .foregroundStyle(Palette.muted)
+                        Text("Reply")
+                            .font(Fonts.sans(12))
+                            .foregroundStyle(hoveringReply ? Palette.text : Palette.textSecondary)
+                    }
+                    .frame(width: Self.size.width, height: Self.size.height)
+                    .background(hoveringReply ? AskInk.chip : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringReply = $0 }
+                .help("Quote in reply")
             }
-            .frame(width: Self.size.width, height: Self.size.height)
-            .background(hovering ? Palette.fill : Palette.surface, in: Self.shape)
-            .overlay(Self.shape.strokeBorder(Palette.line))
-            .contentShape(Self.shape)
+
+            if reply != nil, sideChat != nil {
+                Rectangle().fill(AskInk.hairline).frame(width: 1, height: 14)
+            }
+
+            if let sideChat {
+                Button(action: sideChat) {
+                    HStack(spacing: 5) {
+                        VectorIcon(glyph: .sideChat, size: 11.5)
+                            .foregroundStyle(Palette.muted)
+                        Text("Side chat")
+                            .font(Fonts.sans(12))
+                            .foregroundStyle(hoveringSide ? Palette.text : Palette.textSecondary)
+                    }
+                    .frame(width: reply == nil ? Self.sideOnlySize.width : Self.dualSize.width - Self.size.width - 1,
+                           height: Self.size.height)
+                    .background(hoveringSide ? AskInk.chip : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringSide = $0 }
+                .help("Ask about this passage in a side chat")
+            }
         }
-        .buttonStyle(.plain)
-        .shadow(color: .black.opacity(0.07), radius: 4, y: 1)
-        .onHover { hovering = $0 }
-        .help("Quote in reply")
+        .clipShape(Self.shape)
+        .edged(6, fill: Palette.surface, depth: 2)
+        .classicShadow(color: .black.opacity(0.07), radius: 4, y: 1)
     }
 }
 
@@ -157,17 +208,20 @@ final class QuotableMarkerView: NSView {
 
 private struct SelectionWatcher: NSViewRepresentable {
     let enabled: Bool
+    let barSize: CGSize
     let handle: WatcherHandle
     let offered: (QuoteOffer?) -> Void
 
     func makeNSView(context: Context) -> SelectionWatcherView {
         let view = SelectionWatcherView()
+        view.barSize = barSize
         handle.view = view
         return view
     }
 
     func updateNSView(_ view: SelectionWatcherView, context: Context) {
         view.enabled = enabled
+        view.barSize = barSize
         view.offered = offered
     }
 }
@@ -180,6 +234,7 @@ final class SelectionWatcherView: NSView {
     var enabled = true {
         didSet { if oldValue, !enabled { show(nil) } }
     }
+    var barSize: CGSize = QuoteButton.size
     var offered: (QuoteOffer?) -> Void = { _ in }
     private(set) var offer: QuoteOffer?
     private var monitor: Any?
@@ -269,7 +324,7 @@ final class SelectionWatcherView: NSView {
     /// Under the point, so what is being read above it stays in view; over
     /// it only where there is no room below.
     private func origin(below point: NSPoint) -> CGPoint {
-        let size = QuoteButton.size
+        let size = barSize
         let x = min(max(point.x - size.width / 2, 8), max(bounds.width - size.width - 8, 8))
         let y = point.y + 14
         return CGPoint(x: x, y: y + size.height > bounds.height - 4 ? point.y - size.height - 12 : y)
@@ -277,7 +332,7 @@ final class SelectionWatcherView: NSView {
 
     private func overButton(_ event: NSEvent) -> Bool {
         guard let offer else { return false }
-        return NSRect(origin: offer.origin, size: QuoteButton.size)
+        return NSRect(origin: offer.origin, size: barSize)
             .insetBy(dx: -4, dy: -4)
             .contains(convert(event.locationInWindow, from: nil))
     }
@@ -328,8 +383,7 @@ struct QuoteStrip: View {
             Button {
                 withAnimation(.easeOut(duration: 0.12)) { quotes.removeAll { $0.id == quote.id } }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 7.5, weight: .bold))
+                VectorIcon(glyph: .close, size: 9, lineWidth: 1.6)
                     .foregroundStyle(Palette.needsYouText.opacity(0.8))
                     .frame(width: 12, height: 12)
                     .contentShape(Rectangle())
@@ -361,8 +415,7 @@ struct QuoteStrip: View {
                     quotes.removeAll { $0.id == quote.id }
                 }
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                VectorIcon(glyph: .close, size: 9.5, lineWidth: 1.6)
                     .foregroundStyle(Palette.muted)
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())

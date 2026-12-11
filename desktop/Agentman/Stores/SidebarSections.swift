@@ -29,7 +29,7 @@ nonisolated struct SidebarSections: Equatable, Sendable {
     static func make(_ sessions: [Session], choices: Choices, now: Date = .now) -> SidebarSections {
         var sections = SidebarSections()
         var pinned: [String: Session] = [:]
-        for session in sessions {
+        for session in sessions where !session.isSideChat {
             if isArchived(session, choices: choices, now: now) {
                 sections.archived.append(session)
             } else if choices.pinned.contains(session.id) {

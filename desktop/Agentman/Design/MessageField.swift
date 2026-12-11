@@ -35,6 +35,12 @@ struct MessageField: NSViewRepresentable {
     var slash: SlashCommands?
     /// What was said to the agent before, for ↑ and ↓.
     var history: PromptHistory?
+    /// Stashes or restores the prompt on `⌘S` (or `⇧⌘S` when `allowCmdSStash` is false).
+    var onStash: (() -> Bool)?
+    /// Whether bare `⌘S` invokes `onStash` (disabled inside Editor's agent panel so `⌘S` saves files).
+    var allowCmdSStash = true
+    /// Converts a pasted string >= 32 KiB into a file attachment instead of inserting inline.
+    var onLargePaste: ((String) -> Bool)?
 
     static let lineSpacing: CGFloat = 3
 
@@ -129,6 +135,9 @@ struct MessageField: NSViewRepresentable {
         textView.slash = slash
         slash?.textView = textView
         textView.history = history
+        textView.onStash = onStash
+        textView.allowCmdSStash = allowCmdSStash
+        textView.onLargePaste = onLargePaste
     }
 
     /// As tall as its lines, from one to `maxLines`. Measured on the text
@@ -335,6 +344,10 @@ final class MessageTextView: NSTextView {
     var mentions: FileMentions?
     var slash: SlashCommands?
     var history: PromptHistory?
+    var onStash: (() -> Bool)?
+    var allowCmdSStash = true
+    var onLargePaste: ((String) -> Bool)?
+    private var forceInlinePaste = false
     /// Focus asked for before the box was in a window, given when it is.
     private var wantsFocus = false
     var autofocus = false
@@ -385,6 +398,25 @@ final class MessageTextView: NSTextView {
     }
 
     // MARK: Keys
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, isEditable else { return super.performKeyEquivalent(with: event) }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        // ⌘S (in main window) or ⇧⌘S (anywhere): stash or restore prompt draft.
+        if key == "s", let onStash,
+           (allowCmdSStash && flags == .command) || flags == [.command, .shift] {
+            if onStash() { return true }
+        }
+        // ⇧⌘V: force inline paste even for >= 32 KiB text.
+        if key == "v", flags == [.command, .shift] {
+            forceInlinePaste = true
+            defer { forceInlinePaste = false }
+            pasteAsPlainText(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
@@ -512,19 +544,30 @@ final class MessageTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         if takeImages(from: .general) { return }
+        if takeLargePaste(from: .general) { return }
         super.paste(sender)
         makeChips(all: true)
     }
 
     override func pasteAsPlainText(_ sender: Any?) {
         if takeImages(from: .general) { return }
+        if takeLargePaste(from: .general) { return }
         super.pasteAsPlainText(sender)
         makeChips(all: true)
     }
 
     override func pasteAsRichText(_ sender: Any?) {
         if takeImages(from: .general) { return }
+        if takeLargePaste(from: .general) { return }
         super.pasteAsPlainText(sender)
+    }
+
+    /// Converts clipboard text >= 32 KiB into a file attachment unless ⇧⌘V bypassed it.
+    func takeLargePaste(from pasteboard: NSPasteboard) -> Bool {
+        guard !forceInlinePaste, let onLargePaste, isEditable,
+              let text = pasteboard.string(forType: .string),
+              text.utf8.count >= Attachments.largePasteThreshold else { return false }
+        return onLargePaste(text)
     }
 
     /// Paste stays available with only an image on the pasteboard: a plain
@@ -635,9 +678,14 @@ final class MessageTextView: NSTextView {
         }
         let attributes = typingAttributes.filter { $0.key != .attachment }
         var tags: [(range: NSRange, chip: NSAttributedString)] = []
-        if let mentions, string.contains("@") {
-            for chip in mentions.chips(in: string) where !typing(chip.range) {
-                tags.append((chip.range, FileChip.text(chip.path, attributes: attributes)))
+        if let mentions, string.contains("@") || string.contains("#") {
+            if string.contains("@") {
+                for chip in mentions.chips(in: string) where !typing(chip.range) {
+                    tags.append((chip.range, FileChip.text(chip.path, attributes: attributes)))
+                }
+            }
+            for ref in mentions.referenceChips(in: string) where !typing(ref.range) {
+                tags.append((ref.range, ReferenceChip.text(kind: ref.kind, token: ref.token, title: ref.title, attributes: attributes)))
             }
         }
         // A skill's name typed in full: the agent's skills, as `/` lists them.
@@ -648,8 +696,13 @@ final class MessageTextView: NSTextView {
             }
         }
         tags.sort { $0.range.location < $1.range.location }
-        let found = tags.map(\.range)
-        let chips = tags.map(\.chip)
+        var nonOverlapping: [(range: NSRange, chip: NSAttributedString)] = []
+        for tag in tags {
+            if let last = nonOverlapping.last, NSMaxRange(last.range) > tag.range.location { continue }
+            nonOverlapping.append(tag)
+        }
+        let found = nonOverlapping.map(\.range)
+        let chips = nonOverlapping.map(\.chip)
         guard !found.isEmpty else { return }
         // Its own step to undo: typing before and after doesn't run into it.
         if notify { breakUndoCoalescing() }

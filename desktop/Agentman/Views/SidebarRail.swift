@@ -27,8 +27,7 @@ struct SidebarRail: View {
             // Under the window's buttons.
             Color.clear.frame(height: 30)
             RailTile(help: "New task (⌘N)") { store.newAgent(in: nil) } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .semibold))
+                VectorIcon(glyph: .plus, size: 18, weight: .bold)
                     .foregroundStyle(SidebarInk.text)
                     .frame(width: Self.tile, height: Self.tile)
                     .background(SidebarInk.fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -75,10 +74,10 @@ struct SidebarRail: View {
             RailTile(help: "Usage & limits", selected: store.selection == .usage) {
                 store.selection = .usage
             } label: {
-                RailSymbol(name: "chart.xyaxis.line")
+                RailSymbol(name: "chart.xyaxis.line", active: store.selection == .usage)
             }
             RailTile(help: "Settings (⌘,)", selected: store.selection == .settings) { store.showSettings() } label: {
-                RailSymbol(name: "gearshape")
+                RailSymbol(name: "gearshape", active: store.selection == .settings)
             }
             .padding(.bottom, 10)
         }
@@ -130,11 +129,11 @@ struct SidebarRail: View {
 /// page's white, edged, as the site's buttons are; the Mac's grey in Classic.
 private struct RailSymbol: View {
     let name: String
+    var active = false
 
     var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(Palette.text)
+        AppIcon(symbol: name, size: 18.5, weight: active ? .duotone : .bold)
+            .foregroundStyle(active ? (Look.site ? Palette.prompt : Palette.working) : Palette.text)
             .frame(width: SidebarRail.tile, height: SidebarRail.tile)
             .look {
                 $0.edged(11, fill: Palette.surface)
@@ -294,8 +293,7 @@ struct ProjectRailTile: View {
                 .background(Palette.surface, in: Circle())
                 .overlay(Circle().strokeBorder(Palette.sidebar, lineWidth: 2))
         } else if group.sessions.contains(where: { SeenAgents.shared.hasNews($0) }) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 7.5, weight: .heavy))
+            VectorIcon(glyph: .check, size: 9, lineWidth: 1.7)
                 .foregroundStyle(Palette.ok)
                 .frame(width: 15, height: 15)
                 .background(Palette.surface, in: Circle())
@@ -340,7 +338,7 @@ private struct ProjectPopover: View {
             Divider().padding(.vertical, 4)
             PopoverRow { store.newAgent(in: group.folder); close() } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                    VectorIcon(glyph: .plus, size: 12.5)
                     Text("New task in \(group.name)").font(Fonts.sans(13))
                     Spacer(minLength: 0)
                 }

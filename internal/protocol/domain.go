@@ -166,12 +166,25 @@ type Session struct {
 	// said it resets, when it said one, has not come. The apps mark the
 	// agent so a quiet thread isn't taken for one still thinking.
 	Limit *Limit `json:"limit,omitempty"`
+	// ParentSessionID names the session this one branched from: a side chat
+	// (/btw), a forked thread, or a cross-provider handoff.
+	ParentSessionID string `json:"parentSessionId,omitempty"`
+	// Relation describes how this session relates to ParentSessionID:
+	// RelationSide, RelationFork, or RelationHandoff. Empty for normal threads.
+	Relation string `json:"relation,omitempty"`
 
 	// AgentPID is the agent's own process, when the adapter knows it. It
 	// never leaves the machine: it is only how the daemon tells which
 	// listening ports that agent's commands opened.
 	AgentPID int `json:"-"`
 }
+
+// How a session relates to Session.ParentSessionID.
+const (
+	RelationSide    = "side"
+	RelationFork    = "fork"
+	RelationHandoff = "handoff"
+)
 
 // Where a session can be handed off to; see Session.Handoff.
 const (
@@ -271,7 +284,8 @@ func (s Session) SameAs(other Session) bool {
 		slices.Equal(s.Queued, other.Queued) && slices.Equal(s.QueuedMessageIDs, other.QueuedMessageIDs) &&
 		s.CanSendQueued == other.CanSendQueued && s.Previous == other.Previous &&
 		s.Handoff == other.Handoff && s.FolderIcon == other.FolderIcon &&
-		s.Project == other.Project && s.Limit.sameAs(other.Limit)
+		s.Project == other.Project && s.Limit.sameAs(other.Limit) &&
+		s.ParentSessionID == other.ParentSessionID && s.Relation == other.Relation
 }
 
 // Limit is an agent's plan running out: what the agent said, and when it

@@ -93,8 +93,16 @@ func (d *Daemon) attachFile(req protocol.Request) protocol.Event {
 	_, known := d.sessions[req.SessionID]
 	store, _ := d.attachments.(fileSaver)
 	d.mu.Unlock()
-	if !known {
-		return workspaceError(req, "that session is no longer available")
+	bucket := req.SessionID
+	if bucket == "" {
+		if _, err := launchDirectory(req.Path, false); err != nil {
+			return workspaceError(req, "that folder is unavailable")
+		}
+		bucket = "draft"
+	} else if !known {
+		if _, historical := d.folders.get(req.SessionID); !historical {
+			return workspaceError(req, "that session is no longer available")
+		}
 	}
 	if store == nil {
 		return workspaceError(req, "this Mac can't keep files right now")
@@ -105,7 +113,7 @@ func (d *Daemon) attachFile(req protocol.Request) protocol.Event {
 	}
 	answer := &protocol.AttachedFile{ID: req.File.ID, Done: done}
 	if done {
-		path, err := store.SaveFile(req.SessionID, name, data)
+		path, err := store.SaveFile(bucket, name, data)
 		if err != nil {
 			return workspaceError(req, strings.TrimPrefix(err.Error(), "attachments: "))
 		}

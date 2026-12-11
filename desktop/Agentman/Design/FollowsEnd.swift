@@ -353,8 +353,7 @@ struct JumpToLatest: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.down")
-                .font(.system(size: 13, weight: .semibold))
+            VectorIcon(glyph: .arrowDown, size: 14.5, lineWidth: 1.8)
                 .foregroundStyle(Palette.text)
                 .frame(width: 32, height: 32)
                 .background(Palette.surface, in: Circle())

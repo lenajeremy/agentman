@@ -82,6 +82,10 @@ targets:
         NSHumanReadableCopyright: "Agentman is open source under the MIT license."
         # Voice prompts: what the user says is written out by Celery.
         NSMicrophoneUsageDescription: "Agentman listens while you record with the mic button, so you can speak a message to an agent or to Agentman instead of typing it. Celery writes it out."
+        # Built-in preview browser loads local dev servers (localhost, LAN IPs, custom .test domains).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsInWebContent: true
         # Text and code open in the editor (Editor/FileOpener.swift) when the
         # user picks Agentman for them: Open With, Get Info's Change All, or
         # Settings ▸ General ▸ Editor. Alternate, so Agentman never becomes

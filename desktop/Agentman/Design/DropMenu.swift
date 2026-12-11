@@ -154,9 +154,15 @@ extension DropMenuRow where Icon == EmptyView {
     }
 }
 
-extension DropMenuRow where Icon == Image {
+extension DropMenuRow where Icon == AnyView {
     init(_ title: String, symbol: String, trailing: String? = nil, enabled: Bool = true, action: @escaping () -> Void) {
+        let accent = VectorGlyph.accent(for: symbol)
         self.init(title: title, note: nil, trailing: trailing, enabled: enabled,
-                  icon: { Image(systemName: symbol) }, action: action)
+                  icon: {
+                      AnyView(
+                          AppIcon(symbol: symbol, size: 15, weight: accent != nil ? .duotone : .bold)
+                              .foregroundStyle(accent ?? Palette.textSecondary)
+                      )
+                  }, action: action)
     }
 }

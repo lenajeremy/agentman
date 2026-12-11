@@ -807,8 +807,7 @@ private struct ManagerComposer: View {
             }
             HStack(alignment: .bottom, spacing: 10) {
                 Button(action: attach) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
+                    VectorIcon(glyph: .plus, size: 14.5, lineWidth: 1.8)
                         .foregroundStyle(Palette.muted)
                         .frame(width: large ? 32 : 28, height: large ? 32 : 28)
                         .background(Palette.fill, in: Circle())
@@ -841,11 +840,18 @@ private struct ManagerComposer: View {
                 Button {
                     thinking ? onStop() : onSend()
                 } label: {
-                    Image(systemName: thinking ? "stop.fill" : "arrow.up")
-                        .font(.system(size: thinking ? 11 : 13, weight: .bold))
-                        .foregroundStyle(Look.site ? (canSend || thinking ? Color.white : Palette.muted) : Palette.onInverse)
-                        .frame(width: large ? 32 : 28, height: large ? 32 : 28)
-                        .background(Look.site ? (thinking ? Palette.inverse : canSend ? Palette.flood : Palette.fillStrong) : Palette.inverse.opacity(canSend || thinking ? 1 : 0.25), in: Circle())
+                    Group {
+                        if thinking {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(Look.site ? Color.white : Palette.onInverse)
+                                .frame(width: 10, height: 10)
+                        } else {
+                            VectorIcon(glyph: .arrowUp, size: 14.5, lineWidth: 2.0)
+                                .foregroundStyle(Look.site ? (canSend ? Color.white : Palette.muted) : Palette.onInverse)
+                        }
+                    }
+                    .frame(width: large ? 32 : 28, height: large ? 32 : 28)
+                    .background(Look.site ? (thinking ? Palette.inverse : canSend ? Palette.flood : Palette.fillStrong) : Palette.inverse.opacity(canSend || thinking ? 1 : 0.25), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!thinking && !canSend)

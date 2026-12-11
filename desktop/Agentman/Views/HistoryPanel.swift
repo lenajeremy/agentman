@@ -138,14 +138,21 @@ struct HistoryPanel: View, Equatable {
                         }
                     }
                 } label: {
-                    (Text(Image(systemName: "point.3.connected.trianglepath.dotted"))
-                     + Text(" " + (model.branches.first { $0.ref == ref }?.name ?? model.branch ?? "Current branch") + " ")
-                     + Text(Image(systemName: "chevron.down")).font(.system(size: 8, weight: .semibold)))
-                        .lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 5) {
+                        VectorIcon(glyph: .gitBranch, size: 12.5)
+                            .foregroundStyle(Palette.muted)
+                        Text(model.branches.first { $0.ref == ref }?.name ?? model.branch ?? "Current branch")
+                            .lineLimit(1).truncationMode(.middle)
+                        VectorIcon(glyph: .chevronDown, size: 9.5, lineWidth: 1.5)
+                            .foregroundStyle(Palette.faint)
+                    }
                     .font(TextStyle.captionMedium)
+                    .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
+                .fixedSize()
                 .foregroundStyle(Palette.text)
                 .help("Browse a branch’s history without checking it out")
                 Spacer(minLength: 8)

@@ -18,17 +18,20 @@ struct TaskPanel: View {
     @Binding var route: WorkspaceRoute?
     let commit: (CommitSheet.Then) -> Void
     let askForChanges: () -> Void
+    var attachToComposer: (Attachment?, ReplyQuote?) -> Void = { _, _ in }
     let close: () -> Void
     @State private var pushing = false
     @State private var scope: DiffScope = .uncommitted
 
-    enum Shown: Hashable { case review, files, history, terminal }
+    enum Shown: Hashable { case review, files, history, preview, terminal, sideChat }
 
     private var shown: Shown {
         switch tab {
         case .files: .files
         case .history: .history
+        case .preview: .preview
         case .terminal: .terminal
+        case .sideChat: .sideChat
         case .diff: .review
         }
     }
@@ -87,6 +90,9 @@ struct TaskPanel: View {
                 case .files:
                     FilesPanel(folder: session.cwd).equatable().id(session.cwd)
                 case .history: history
+                case .preview:
+                    PreviewBrowserView(session: session, attachToComposer: attachToComposer)
+                        .id(session.id)
                 case .terminal:
                     FolderTerminal(folder: session.cwd, move: .toBottom, topLine: false) {
                         tab = .diff
@@ -94,6 +100,11 @@ struct TaskPanel: View {
                     }
                     .equatable()
                     .id(session.cwd)
+                case .sideChat:
+                    SideChatPanel(parent: session) { quote in
+                        attachToComposer(nil, quote)
+                    }
+                    .id(session.id)
                 }
             }
         }
@@ -109,7 +120,7 @@ struct TaskPanel: View {
             BranchScopeWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, active: scope == .branch, work: work)
         )
         .onChange(of: tab) { _, now in
-            if now == .terminal { route = nil }
+            if now != .diff { route = nil }
         }
     }
 
@@ -122,20 +133,30 @@ struct TaskPanel: View {
     // MARK: - Tabs
 
     private var tabs: some View {
-        HStack(alignment: .bottom, spacing: 18) {
-            tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
-            tabButton("Files", .files)
-            tabButton("History", .history)
-            tabButton("Terminal", .terminal)
-            Spacer(minLength: 8)
+        let sides = store.sideChats(for: session.id)
+        let hasServers = !(session.servers ?? []).isEmpty
+        return HStack(alignment: .bottom, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: 14) {
+                    tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
+                    tabButton("Files", .files)
+                    tabButton("History", .history)
+                    tabButton("Preview", .preview, mark: hasServers)
+                    tabButton("Terminal", .terminal)
+                    if !sides.isEmpty || tab == .sideChat {
+                        tabButton("Side", .sideChat, mark: sides.contains { $0.state == .busy })
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.trailing, 4)
+            }
             ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          help: maximised ? "Restore panel" : "Maximize panel", active: maximised) {
                 maximised.toggle()
             }
             .padding(.bottom, 6)
+            .padding(.trailing, 10)
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 10)
         .frame(height: 44, alignment: .bottom)
     }
 
@@ -1006,7 +1027,7 @@ struct BranchButton: View {
         if let state, let branch = state.branch {
             DropMenu(open: $open, width: 290) {
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Palette.muted)
+                    VectorIcon(glyph: .gitBranch, size: 12.5).foregroundStyle(Palette.muted)
                     Text(branch).foregroundStyle(Palette.textSecondary).lineLimit(1)
                     if let running = work.running {
                         ProgressView().controlSize(.mini)
@@ -1017,7 +1038,7 @@ struct BranchButton: View {
                     } else if state.ahead > 0 {
                         Text("↑\(state.ahead)").foregroundStyle(Palette.workingText)
                     }
-                    Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold)).foregroundStyle(Palette.faint)
+                    VectorIcon(glyph: .chevronDown, size: 9.5, lineWidth: 1.5).foregroundStyle(Palette.faint)
                 }
                 .font(Fonts.mono(12))
                 .padding(.horizontal, 8)
