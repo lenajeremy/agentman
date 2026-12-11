@@ -139,7 +139,8 @@ func (d *Daemon) startLocalSession(ctx context.Context, req protocol.Request) (s
 	if err != nil {
 		return "", err
 	}
-	id, err := d.launchInDirectory(ctx, req.Kind, dir, req.Text)
+	prompt := d.appendMentionContext(ctx, dir, req.Text, req.References)
+	id, err := d.launchInDirectory(ctx, req.Kind, dir, prompt)
 	if err != nil {
 		return "", err
 	}

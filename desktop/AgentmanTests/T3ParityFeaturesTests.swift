@@ -184,12 +184,96 @@ final class T3ParityFeaturesTests: XCTestCase {
         XCTAssertEqual(foundChip?.plain, "#228")
         XCTAssertEqual(textView.plainText, "Check #228 ", "PlainChip serialization must round-trip cleanly")
 
-        let resolved = mentions.resolve("Compare @App.swift with @thread:claude:auth-1 in @project:Agentman, #228 and casual #22", folder: dir.path)
-        XCTAssertTrue(resolved.contains("@App.swift"))
-        XCTAssertTrue(resolved.contains("Thread \"OAuth Refactor\""))
-        XCTAssertTrue(resolved.contains("/Users/mac/Desktop/all/agentman"))
-        XCTAssertTrue(resolved.contains("PR #228 (\"Mac 0.53.0 release\""))
-        XCTAssertTrue(resolved.contains("casual #22"), "Unpicked #22 must remain untouched on send")
+        let resolved = mentions.resolveWithReferences(
+            "Compare @App.swift with @thread:claude:auth-1, @thread:claude:auth-1 in @project:Agentman, #228 and casual #22",
+            folder: dir.path
+        )
+        XCTAssertTrue(resolved.text.contains("@App.swift"))
+        XCTAssertTrue(resolved.text.contains("Thread \"OAuth Refactor\""))
+        XCTAssertTrue(resolved.text.contains("Project \"Agentman\""))
+        XCTAssertTrue(resolved.text.contains("PR #228 (\"Mac 0.53.0 release\")"))
+        XCTAssertTrue(resolved.text.contains("casual #22"), "Unpicked #22 must remain untouched on send")
+        // Structured references are deduplicated and preserve mention order.
+        XCTAssertEqual(resolved.references.count, 3)
+        XCTAssertEqual(resolved.references[0], MentionRef(kind: "thread", id: "claude:auth-1", name: "OAuth Refactor", path: "/tmp/auth"))
+        XCTAssertEqual(resolved.references[1], MentionRef(kind: "project", name: "Agentman", path: "/Users/mac/Desktop/all/agentman"))
+        XCTAssertEqual(resolved.references[2], MentionRef(kind: "pr", name: "Mac 0.53.0 release", number: 228, branch: "site/mac-0.53.0", url: "https://github.com/lenajeremy/agentman/pull/228"))
+    }
+
+    func testSentMessageExtractsReferencedContextAndPreservesCasualMention() {
+        let wrapped = """
+        Compare Thread "OAuth Refactor" with PR #228
+
+        <referenced_context>
+        Attached context from Agentman mentions:
+        <thread id="claude:auth-1" name="OAuth Refactor" agent="claude" folder="/tmp/auth">
+        User: Fix PKCE
+        Assistant: Done.
+        </thread>
+
+        <project name="Agentman" path="/Users/mac/Desktop/all/agentman">
+        Git branch: main
+        </project>
+
+        <pull_request number="228" title="Mac 0.53.0 release" state="MERGED">
+        Branch: site/mac-0.53.0 -> main
+        </pull_request>
+        </referenced_context>
+        """
+        let sent = SentMessage(wrapped)
+        XCTAssertEqual(sent.text, "Compare Thread \"OAuth Refactor\" with PR #228")
+        XCTAssertEqual(sent.references.count, 3)
+        XCTAssertEqual(sent.references[0].kind, .thread)
+        XCTAssertEqual(sent.references[0].title, "OAuth Refactor")
+        XCTAssertEqual(sent.references[0].agentKind, "claude")
+        XCTAssertTrue(sent.references[0].body.contains("Fix PKCE"))
+        XCTAssertEqual(sent.references[1].kind, .project)
+        XCTAssertEqual(sent.references[1].title, "Agentman")
+        XCTAssertEqual(sent.references[2].kind, .pr)
+        XCTAssertEqual(sent.references[2].title, "#228 Mac 0.53.0 release")
+        XCTAssertEqual(sent.references[2].state, "MERGED")
+
+        let casual = SentMessage("What does <referenced_context> mean?")
+        XCTAssertEqual(casual.text, "What does <referenced_context> mean?")
+        XCTAssertTrue(casual.references.isEmpty)
+    }
+
+    func testSendAndStartAttachMentionReferencesToDaemonRequest() async throws {
+        let client = DaemonClient(socketPath: "/nonexistent/agentman-refs.sock")
+        nonisolated(unsafe) var captured: [DaemonRequest] = []
+        client.answer = { req in
+            captured.append(req)
+            if req.type == .sendMessage {
+                var ev = DaemonEvent(type: "send_result")
+                ev.sessionId = req.sessionId
+                ev.clientId = req.clientId
+                ev.status = .delivered
+                return ev
+            }
+            if req.type == .startSession {
+                var ev = DaemonEvent(type: "session_started")
+                ev.sessionId = "claude:started-ref"
+                return ev
+            }
+            return nil
+        }
+        let store = AgentsStore(client: client)
+        var snap = DaemonEvent(type: "sessions")
+        snap.sessions = [
+            Session(id: "claude:cur", kind: "claude", name: "Cur", cwd: "/tmp/cur", state: .idle),
+            Session(id: "claude:started-ref", kind: "claude", name: "Started", cwd: "/tmp/cur", state: .idle),
+        ]
+        store.apply(snap)
+        let ref = MentionRef(kind: "thread", id: "claude:prev", name: "Prev", path: "/tmp/prev")
+        let ok = await store.send("Check Thread \"Prev\"", references: [ref], to: "claude:cur")
+        XCTAssertTrue(ok)
+        let sendReq = try XCTUnwrap(captured.first { $0.type == .sendMessage })
+        XCTAssertEqual(sendReq.references, [ref])
+
+        let startErr = await store.startAgent(kind: "claude", folder: NSHomeDirectory() + "/Desktop", message: "Start with ref", references: [ref])
+        XCTAssertNil(startErr)
+        let startReq = try XCTUnwrap(captured.first { $0.type == .startSession })
+        XCTAssertEqual(startReq.references, [ref])
     }
 
     func testLargePasteCreatesFileAttachmentAndEncodedSkipsFiles() throws {

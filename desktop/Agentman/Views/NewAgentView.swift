@@ -441,10 +441,12 @@ struct NewAgentView: View {
                     }
                 }
             }
-            let resolved = mentions?.resolve(message, folder: folder) ?? message
+            let resolvedResult = mentions?.resolveWithReferences(message, folder: folder)
+            let resolved = resolvedResult?.text ?? message
+            let mentionRefs = resolvedResult?.references ?? []
             let words = fileRefs.isEmpty ? resolved
                 : fileRefs.joined(separator: " ") + (resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n" + resolved)
-            problem = await store.startAgent(kind: kind, folder: target, message: words)
+            problem = await store.startAgent(kind: kind, folder: target, message: words, references: mentionRefs)
             starting = false
             // Started: the next task starts as this one was set up, on a
             // fresh copy.
