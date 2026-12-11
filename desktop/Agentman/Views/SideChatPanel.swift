@@ -14,6 +14,8 @@ struct SideChatPanel: View {
     @State private var starting = false
     @State private var problem: String?
     @State private var inputFocused = false
+    @State private var switcherOpen = false
+    @State private var agentPickerOpen = false
 
     private var sideChats: [Session] { store.sideChats(for: parent.id) }
 
@@ -73,22 +75,7 @@ struct SideChatPanel: View {
     private var header: some View {
         HStack(spacing: 6) {
             if sideChats.count > 1, let side = active {
-                Menu {
-                    ForEach(sideChats) { item in
-                        Button {
-                            composingNew = false
-                            store.activeSideChat[parent.id] = item.id
-                        } label: {
-                            if item.id == side.id {
-                                Label(item.name, systemImage: "checkmark")
-                            } else {
-                                Text(item.name)
-                            }
-                        }
-                    }
-                    Divider()
-                    Button("New Side Chat") { startBlankComposer() }
-                } label: {
+                DropMenu(open: $switcherOpen, edge: .leading, width: 268) {
                     HStack(spacing: 5) {
                         AgentMark(kind: side.kind, size: 12)
                         Text(side.name)
@@ -99,17 +86,31 @@ struct SideChatPanel: View {
                             .frame(maxWidth: 200, alignment: .leading)
                             .fixedSize(horizontal: true, vertical: false)
                         VectorIcon(glyph: .chevronDown, size: 10, lineWidth: 1.5)
-                            .foregroundStyle(Palette.faint)
+                            .foregroundStyle(switcherOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                            .rotationEffect(.degrees(switcherOpen ? 180 : 0))
+                            .animation(.spring(response: 0.2, dampingFraction: 0.85), value: switcherOpen)
                     }
                     .padding(.horizontal, 7)
                     .frame(height: 24)
-                    .background(AskInk.chip.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(AskInk.wellEdge))
+                    .background(switcherOpen && Look.site ? Palette.cream : AskInk.chip.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(switcherOpen && Look.site ? Palette.edge : AskInk.wellEdge))
                     .contentShape(Rectangle())
+                } header: {
+                    DropMenuHeader(eyebrow: "Side Chats", title: "\(sideChats.count) threads")
+                } content: {
+                    ForEach(sideChats) { item in
+                        DropMenuRow(
+                            title: item.name,
+                            checked: item.id == side.id,
+                            icon: { AgentMark(kind: item.kind, size: 14) }
+                        ) {
+                            composingNew = false
+                            store.activeSideChat[parent.id] = item.id
+                        }
+                    }
+                    DropMenuDivider()
+                    DropMenuRow("New Side Chat", glyph: .newChat) { startBlankComposer() }
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize()
             } else if let side = active {
                 HStack(spacing: 5) {
@@ -267,34 +268,41 @@ struct SideChatPanel: View {
                 .padding(.horizontal, 3)
 
                 HStack(spacing: 8) {
-                    Menu {
-                        ForEach(NewAgentView.kinds, id: \.self) { option in
-                            Button {
-                                targetKind = option
-                            } label: {
-                                if option == effectiveKind {
-                                    Label(AgentName.of(option), systemImage: "checkmark")
-                                } else {
-                                    Text(AgentName.of(option))
-                                }
-                            }
-                        }
-                    } label: {
+                    DropMenu(open: $agentPickerOpen, edge: .leading, preferredVerticalEdge: .top, width: 224) {
                         HStack(spacing: 5) {
                             AgentMark(kind: effectiveKind, size: 12)
                             Text(AgentName.of(effectiveKind))
                                 .font(Fonts.sans(12, .medium))
                                 .foregroundStyle(Palette.textSecondary)
                             VectorIcon(glyph: .chevronDown, size: 9.5, lineWidth: 1.5)
-                                .foregroundStyle(Palette.faint)
+                                .foregroundStyle(agentPickerOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                                .rotationEffect(.degrees(agentPickerOpen ? 180 : 0))
+                                .animation(.spring(response: 0.2, dampingFraction: 0.85), value: agentPickerOpen)
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 26)
-                        .background(AskInk.chip, in: Capsule())
+                        .background(agentPickerOpen && Look.site ? Palette.cream : AskInk.chip, in: Capsule())
+                        .overlay {
+                            if agentPickerOpen && Look.site {
+                                Capsule().strokeBorder(Palette.edge.opacity(0.6), lineWidth: 1)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    } header: {
+                        DropMenuHeader(eyebrow: "Side Chat Agent", title: AgentName.of(effectiveKind)) {
+                            AgentMark(kind: effectiveKind, size: 16)
+                        }
+                    } content: {
+                        ForEach(NewAgentView.kinds, id: \.self) { option in
+                            DropMenuRow(
+                                title: AgentName.of(option),
+                                checked: option == effectiveKind,
+                                icon: { AgentMark(kind: option, size: 14) }
+                            ) {
+                                targetKind = option
+                            }
+                        }
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
                     .fixedSize()
 
                     Spacer()

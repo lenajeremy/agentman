@@ -217,84 +217,135 @@ struct ProviderModelMenu: View {
     }
 
     private var accent: Color { Look.site ? Palette.prompt : Palette.working }
+    @State private var open = false
 
     var body: some View {
-        Menu {
-            Section(AgentName.of(session.kind)) {
-                if !models.isEmpty {
-                    ForEach(models, id: \.self) { value in
-                        Button {
-                            stageProvider(nil)
-                            if value != session.model { selectModel(value) }
-                        } label: {
-                            if staged == nil && value == session.model {
-                                Label(SessionLabels.model(value), systemImage: "checkmark")
-                            } else {
-                                Text(SessionLabels.model(value))
-                            }
-                        }
-                    }
-                } else {
-                    Button {
-                        stageProvider(nil)
-                    } label: {
-                        if staged == nil {
-                            Label(AgentName.of(session.kind), systemImage: "checkmark")
-                        } else {
-                            Text(AgentName.of(session.kind))
-                        }
-                    }
-                }
-            }
-            if allowProviderSwitch {
-                Divider()
-                Section("Switch provider in thread") {
-                    ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
-                        Button {
-                            stageProvider(kind)
-                        } label: {
-                            if staged?.kind == kind {
-                                Label(AgentName.of(kind), systemImage: "checkmark")
-                            } else {
-                                Text(AgentName.of(kind))
-                            }
-                        }
-                    }
-                }
-            }
-        } label: {
+        DropMenu(open: $open, edge: .trailing, preferredVerticalEdge: .top, width: 274) {
             HStack(spacing: 5) {
                 AgentMark(kind: effectiveKind, size: 13.5)
                 Text(effectiveTitle)
                     .lineLimit(1)
                 VectorIcon(glyph: .chevronDown, size: 10, lineWidth: 1.5)
-                    .foregroundStyle(staged != nil ? accent : Palette.faint)
+                    .foregroundStyle(staged != nil || open ? accent : Palette.faint)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .animation(.spring(response: 0.2, dampingFraction: 0.85), value: open)
             }
             .font(TextStyle.caption)
-            .foregroundStyle(staged != nil ? Palette.text : Palette.textSecondary)
-            .padding(.horizontal, staged != nil ? 8 : 6)
+            .foregroundStyle(staged != nil || open ? Palette.text : Palette.textSecondary)
+            .padding(.horizontal, staged != nil || open ? 8 : 6)
             .frame(height: 26)
             .background {
-                if staged != nil {
+                if staged != nil || open {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Look.site ? Palette.cream : Palette.workingWash)
                 }
             }
             .overlay {
-                if staged != nil {
+                if staged != nil || open {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(Look.site ? Palette.edge.opacity(0.45) : Palette.working.opacity(0.4), lineWidth: 1)
                 }
             }
             .contentShape(Rectangle())
+        } header: {
+            DropMenuHeader(
+                eyebrow: staged != nil ? "Staged Handoff" : "Active Model",
+                title: effectiveTitle
+            ) {
+                AgentMark(kind: effectiveKind, size: 17)
+            }
+        } content: {
+            DropMenuSection(AgentName.of(session.kind))
+            if !models.isEmpty {
+                ForEach(models, id: \.self) { value in
+                    DropMenuRow(
+                        SessionLabels.model(value),
+                        glyph: .sparkles,
+                        checked: staged == nil && value == session.model
+                    ) {
+                        stageProvider(nil)
+                        if value != session.model { selectModel(value) }
+                    }
+                }
+            } else {
+                DropMenuRow(
+                    title: AgentName.of(session.kind),
+                    checked: staged == nil,
+                    icon: { AgentMark(kind: session.kind, size: 14) }
+                ) {
+                    stageProvider(nil)
+                }
+            }
+            if allowProviderSwitch {
+                DropMenuDivider()
+                DropMenuSection("Switch provider in thread")
+                ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
+                    DropMenuRow(
+                        title: AgentName.of(kind),
+                        trailing: staged?.kind == kind ? "staged" : nil,
+                        checked: staged?.kind == kind,
+                        icon: { AgentMark(kind: kind, size: 14) }
+                    ) {
+                        stageProvider(kind)
+                    }
+                }
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(!enabled)
         .help(staged != nil
               ? "Next message will switch to \(AgentName.of(effectiveKind)) in place"
               : "Switch model or continue this thread on another provider")
+    }
+}
+
+/// Composer mode / effort dropdown opening upward with origin-aware spring.
+struct ComposerSwitchMenu: View {
+    let values: [String]
+    let current: String?
+    let label: (String) -> String
+    var unset: String = "Choose"
+    var eyebrow: String = "Mode"
+    let help: String
+    let enabled: Bool
+    let choose: (String) -> Void
+    @State private var open = false
+
+    var body: some View {
+        DropMenu(open: $open, edge: .leading, preferredVerticalEdge: .top, width: 224) {
+            HStack(spacing: 4) {
+                Text(current.map(label) ?? unset)
+                VectorIcon(glyph: .chevronDown, size: 10, lineWidth: 1.5)
+                    .foregroundStyle(open ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .animation(.spring(response: 0.2, dampingFraction: 0.85), value: open)
+            }
+            .font(TextStyle.caption)
+            .foregroundStyle(open ? Palette.text : Palette.textSecondary)
+            .padding(.horizontal, 6)
+            .frame(height: 26)
+            .background {
+                if open {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Look.site ? Palette.cream : AskInk.chip)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Look.site ? Palette.edge.opacity(0.4) : AskInk.wellEdge, lineWidth: 1)
+                        }
+                }
+            }
+            .contentShape(Rectangle())
+        } header: {
+            DropMenuHeader(eyebrow: eyebrow, title: current.map(label) ?? unset)
+        } content: {
+            ForEach(values, id: \.self) { value in
+                DropMenuRow(label(value), checked: value == current) {
+                    if value != current { choose(value) }
+                }
+            }
+        }
+        .fixedSize()
+        .disabled(!enabled)
+        .help(help)
     }
 }

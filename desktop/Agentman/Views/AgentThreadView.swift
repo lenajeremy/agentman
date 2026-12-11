@@ -35,6 +35,7 @@ struct AgentThreadView: View {
     @State private var committing: CommitSheet.Then?
     @State private var renameTick = 0
     @State private var openInOpen = false
+    @State private var moreOpen = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.detailHeaderLeading) private var headerLeading
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -250,6 +251,7 @@ struct AgentThreadView: View {
                 if let route = Self.pictureRoute { panelRoute = route }
                 if Self.pictureMaximised { panelMaximised = true }
                 if Self.pictureMenu == "openIn" { openInOpen = true }
+                if Self.pictureMenu == "more" { moreOpen = true }
                 #endif
             }
             .onChange(of: panelOpen) { _, open in if !open { panelRoute = nil } }
@@ -303,10 +305,7 @@ struct AgentThreadView: View {
                     panelRoute = nil
                     panelOpen = true
                 }
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.muted)
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
+                .fixedSize()
             }
             if folderExists { openInMenu }
             ChromeButton(symbol: "sidebar.right", help: panelOpen ? "Hide task panel (⇧⌘E)" : "Review, files and history (⇧⌘E)",
@@ -315,43 +314,60 @@ struct AgentThreadView: View {
                 if !panelOpen { panelMaximised = false }
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            Menu {
-                Button("Rename…") { renameTick += 1 }
-                Divider()
-                Button("Side Chat (/btw)") {
+            DropMenu(open: $moreOpen, edge: .trailing, width: 268) {
+                VectorIcon(glyph: .moreHorizontal, size: 18, weight: .bold)
+                    .foregroundStyle(moreOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .background {
+                        if moreOpen {
+                            if Look.site {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Palette.cream)
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.2))
+                            } else {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Palette.fill.opacity(0.65))
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
+            } header: {
+                DropMenuHeader(eyebrow: AgentName.of(session.kind), title: session.name) {
+                    AgentMark(kind: session.kind, size: 17)
+                } trailing: {
+                    MenuHeaderPill.status(session.state)
+                }
+            } content: {
+                DropMenuSection("Thread")
+                DropMenuRow("Rename…", glyph: .annotatePen) { renameTick += 1 }
+                DropMenuRow("Side Chat", glyph: .sideChat, shortcut: "/btw") {
                     panelTab = .sideChat
                     panelRoute = nil
                     panelOpen = true
                 }
-                Button("Fork Thread") {
+                DropMenuRow("Fork Thread", glyph: .gitFork) {
                     Task { store.actionError[session.id] = await store.forkSession(session.id) }
                 }
-                Menu("Switch Provider") {
+                DropMenuSubmenu(title: "Switch Provider", glyph: .handoff, width: 224) {
+                    DropMenuSection("Continue thread on")
                     ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
-                        Button(AgentName.of(kind)) {
+                        DropMenuRow(title: AgentName.of(kind), icon: { AgentMark(kind: kind, size: 14) }) {
                             store.stageProviderSwitch(for: session.id, to: kind)
                             composer.focusTick += 1
                         }
                     }
                 }
                 if let item = Self.handoffItem(session, moving: moving) {
-                    Divider()
-                    Button(item.title) { if item.confirms { confirmTakeOver = true } else { move() } }
-                        .disabled(!item.enabled)
+                    DropMenuDivider()
+                    DropMenuRow(item.title, glyph: .handoff, enabled: item.enabled) {
+                        if item.confirms { confirmTakeOver = true } else { move() }
+                    }
                 }
                 if Self.endable(session) {
-                    Divider()
-                    Button("End Session…") { store.confirmEnd = session.id }
+                    DropMenuDivider()
+                    DropMenuRow("End Session…", glyph: .xCircle, role: .destructive) { store.confirmEnd = session.id }
                 }
-            } label: {
-                VectorIcon(glyph: .moreHorizontal, size: 18, weight: .bold)
-                    .foregroundStyle(Palette.textSecondary)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .help("More")
         }
@@ -366,7 +382,7 @@ struct AgentThreadView: View {
             Group {
                 Button("Terminal") { toggleTerminal() }
                     .keyboardShortcut("`", modifiers: .control)
-                Button("Copy folder path") { copyPath() }
+                Button("Copy terminal command") { copyTerminalCommand() }
                     .keyboardShortcut("c", modifiers: [.command, .option])
                 Button("Review") {
                     if panelOpen, panelTab == .diff { panelOpen = false } else { panelTab = .diff; panelOpen = true }
@@ -381,58 +397,119 @@ struct AgentThreadView: View {
     /// Where the task's folder opens: the editor, a terminal under the
     /// conversation, Finder, the agent's own terminal; or its path, copied.
     private var openInMenu: some View {
-        DropMenu(open: $openInOpen, edge: .trailing, width: 320) {
+        DropMenu(open: $openInOpen, edge: .trailing, width: 312) {
             HStack(spacing: 5) {
                 Text("Open in")
                 VectorIcon(glyph: .chevronDown, size: 11, weight: .bold)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(openInOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                    .rotationEffect(.degrees(openInOpen ? 180 : 0))
+                    .animation(.spring(response: 0.2, dampingFraction: 0.85), value: openInOpen)
             }
             .font(Fonts.sans(12.5, .medium))
-            .foregroundStyle(Palette.textSecondary)
+            .foregroundStyle(openInOpen ? Palette.text : Palette.textSecondary)
             .padding(.horizontal, 10)
             .frame(height: 26)
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(openInOpen ? AskInk.chip : .clear)
-                    .strokeBorder(AskInk.wellEdge)
+                if Look.site {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(openInOpen ? Palette.cream : .clear)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(openInOpen ? Palette.edge : AskInk.wellEdge, lineWidth: openInOpen ? 1.2 : 1)
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(openInOpen ? AskInk.chip : .clear)
+                        .strokeBorder(AskInk.wellEdge)
+                }
             }
             .contentShape(Rectangle())
+        } header: {
+            DropMenuHeader(
+                eyebrow: "Open Workspace",
+                title: (session.cwd as NSString).abbreviatingWithTildeInPath,
+                mono: true
+            )
         } content: {
-            DropMenuHeading(text: (session.cwd as NSString).abbreviatingWithTildeInPath, mono: true)
-            DropMenuRow("Agentman Editor", symbol: "chevron.left.forwardslash.chevron.right") {
+            DropMenuRow("Agentman Editor", glyph: .code) {
                 EditorOpener.open(folder: session.cwd, with: openWindow)
             }
-            DropMenuRow(terminalShows ? "Hide terminal" : "Terminal", symbol: "terminal", trailing: "⌃`") {
+            DropMenuRow(terminalShows ? "Hide terminal" : "Terminal", glyph: .terminal, shortcut: "⌃`") {
                 toggleTerminal()
             }
             if sideTerminalShows {
-                DropMenuRow("Dock terminal at bottom", symbol: "rectangle.bottomhalf.inset.filled") {
+                DropMenuRow("Dock terminal at bottom", glyph: .panelBottom) {
                     RightPanel.dockTerminal(.bottom)
                 }
             } else {
-                DropMenuRow("Dock terminal on side", symbol: "rectangle.righthalf.inset.filled") {
+                DropMenuRow("Dock terminal on side", glyph: .panelRight) {
                     RightPanel.startTerminal(in: session.cwd)
                     RightPanel.dockTerminal(.side)
                 }
             }
-            DropMenuRow("Finder", symbol: "folder") {
+            DropMenuRow("Finder", glyph: .folder) {
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
             }
             if session.inject == "tmux" {
-                DropMenuRow(title: "\(AgentName.of(session.kind)) terminal", icon: { AgentMark(kind: session.kind, size: 13) }) {
+                DropMenuRow(title: "\(AgentName.of(session.kind)) terminal", icon: { AgentMark(kind: session.kind, size: 14) }) {
                     showAgentTerminal()
                 }
             }
             DropMenuDivider()
-            DropMenuRow("Copy folder path", symbol: "doc.on.doc", trailing: "⌥⌘C") { copyPath() }
+            DropMenuRow(
+                "Copy terminal command",
+                glyph: .copy,
+                subtitle: Self.terminalCommand(for: session),
+                subtitleMono: true,
+                shortcut: "⌥⌘C"
+            ) {
+                copyTerminalCommand()
+            }
         }
         .fixedSize()
         .help("Open project folder")
     }
 
-    private func copyPath() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(session.cwd, forType: .string)
+    private func copyTerminalCommand() {
+        Clipboard.copy(Self.terminalCommand(for: session))
+    }
+
+    /// Shell command to open or attach this session in any external terminal
+    /// (Ghostty, iTerm, Kitty, Terminal.app, etc.).
+    nonisolated static func terminalCommand(for session: Session) -> String {
+        if session.inject == "tmux", session.state != .ended {
+            return "am attach \(shellQuote(session.id))"
+        }
+        let cdPrefix = "cd \(shellQuote(session.cwd))"
+        let nativeID = session.id.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+        if !nativeID.isEmpty, !nativeID.hasPrefix("tmux-") {
+            switch session.kind {
+            case "muse":
+                return "\(cdPrefix) && am muse resume \(shellQuote(nativeID))"
+            case "claude", "codex", "kiro", "antigravity":
+                return "\(cdPrefix) && am \(session.kind) --resume \(shellQuote(nativeID))"
+            case "cursor-cli":
+                return "\(cdPrefix) && am cursor --resume \(shellQuote(nativeID))"
+            default:
+                break
+            }
+        }
+        return cdPrefix
+    }
+
+    nonisolated static func shellQuote(_ value: String) -> String {
+        guard !value.isEmpty else { return "''" }
+        let safe = value.unicodeScalars.allSatisfy { scalar in
+            switch scalar.value {
+            case 48...57, 65...90, 97...122, // 0-9, A-Z, a-z
+                 45, 46, 47, 58, 64, 95:     // - . / : @ _
+                true
+            default:
+                false
+            }
+        }
+        if safe { return value }
+        return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private func toggleTerminal() {
@@ -1379,20 +1456,30 @@ struct ServersMenu: View {
     let session: Session
     let servers: [Server]
     var openPreview: ((URL) -> Void)? = nil
+    @State private var open = false
     @State private var stopping: Server?
     @State private var hovering = false
 
     var body: some View {
-        Menu {
-            ForEach(servers) { server in
-                serverSection(server)
-            }
-        } label: {
+        DropMenu(open: $open, edge: .trailing, width: 276) {
             serverLabel
+        } header: {
+            DropMenuHeader(
+                eyebrow: servers.count == 1 ? "Live Dev Server" : "Live Dev Servers",
+                title: servers.count == 1 ? Self.heading(servers[0]) : "\(servers.count) running servers"
+            ) {
+                Circle()
+                    .fill(Palette.ok)
+                    .frame(width: 8, height: 8)
+            } trailing: {
+                MenuHeaderPill(text: ports, dot: Palette.ok, tint: Palette.ok)
+            }
+        } content: {
+            ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
+                if index > 0 { DropMenuDivider() }
+                serverSection(server, showHeading: servers.count > 1)
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering = $0 }
         .accessibilityLabel("Dev servers, " + ports)
@@ -1413,25 +1500,27 @@ struct ServersMenu: View {
         }
     }
 
-    @ViewBuilder private func serverSection(_ server: Server) -> some View {
+    @ViewBuilder private func serverSection(_ server: Server, showHeading: Bool) -> some View {
         let browserLabel = openPreview == nil ? "Open in browser" : "Open in external browser"
-        Section(Self.heading(server)) {
-            if let openPreview {
-                Button("Open in Preview") {
-                    if let url = URL(string: "http://localhost:\(server.port)") { openPreview(url) }
-                }
-            }
-            Button(browserLabel) {
-                if let url = URL(string: "http://localhost:\(server.port)") { NSWorkspace.shared.open(url) }
-            }
-            if let link = server.link {
-                Button("Copy share link") { copy(link) }
-                Button("Stop sharing") { store.unshareServer(session.id, port: server.port) }
-            } else {
-                Button("Share a link…") { share(server) }
-            }
-            Button("Stop server…", role: .destructive) { stopping = server }
+        if showHeading {
+            DropMenuSection(Self.heading(server))
         }
+        if let openPreview {
+            DropMenuRow("Open in Preview", glyph: .globe) {
+                if let url = URL(string: "http://localhost:\(server.port)") { openPreview(url) }
+            }
+        }
+        DropMenuRow(browserLabel, glyph: .externalLink) {
+            if let url = URL(string: "http://localhost:\(server.port)") { NSWorkspace.shared.open(url) }
+        }
+        if let link = server.link {
+            DropMenuRow("Copy share link", glyph: .copy) { copy(link) }
+            DropMenuRow("Stop sharing", glyph: .eyeOff) { store.unshareServer(session.id, port: server.port) }
+        } else {
+            DropMenuRow("Share a link…", glyph: .link) { share(server) }
+        }
+        DropMenuDivider()
+        DropMenuRow("Stop server…", glyph: .xCircle, role: .destructive) { stopping = server }
     }
 
     private var ports: String { servers.map { ":" + String($0.port) }.joined(separator: ", ") }
@@ -2904,35 +2993,16 @@ struct Composer: View {
     private func switchMenu(values: [String], current: String?, label: @escaping (String) -> String,
                             unset: String = "Choose", help: String,
                             choose: @escaping (String) -> Void) -> some View {
-        Menu {
-            ForEach(values, id: \.self) { value in
-                Button {
-                    if value != current { choose(value) }
-                } label: {
-                    if value == current {
-                        Label(label(value), systemImage: "checkmark")
-                    } else {
-                        Text(label(value))
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(current.map(label) ?? unset)
-                VectorIcon(glyph: .chevronDown, size: 10, lineWidth: 1.5)
-                    .foregroundStyle(Palette.faint)
-            }
-            .font(TextStyle.caption)
-            .foregroundStyle(Palette.textSecondary)
-            .padding(.horizontal, 5)
-            .frame(height: 28)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .disabled(!enabled)
-        .help(help)
+        ComposerSwitchMenu(
+            values: values,
+            current: current,
+            label: label,
+            unset: unset,
+            eyebrow: unset == "Effort" ? "Reasoning Effort" : "Mode",
+            help: help,
+            enabled: enabled,
+            choose: choose
+        )
     }
 
     private func apply(model: Bool, _ value: String) async {

@@ -28,6 +28,8 @@ struct BoardView: View {
     @State private var sending = false
     @State private var dropping = false
     @State private var confirmNewChat = false
+    @State private var colorMenuOpen = false
+    @State private var folderMenuOpen = false
     @FocusState private var searchFocused: Bool
 
     private var manager: ManagerStore { store.manager }
@@ -82,15 +84,31 @@ struct BoardView: View {
             Spacer()
             HandledButton()
             TonightButton()
-            Menu { AgentColorMenuItems() } label: {
+            DropMenu(open: $colorMenuOpen, edge: .trailing, width: 220) {
                 VectorIcon(glyph: .palette, size: 14)
-                    .foregroundStyle(colorBy == .none ? Palette.muted : Palette.text)
+                    .foregroundStyle(colorMenuOpen ? (Look.site ? Palette.prompt : Palette.text) : (colorBy == .none ? Palette.muted : Palette.text))
                     .frame(width: 28, height: 28)
+                    .background {
+                        if colorMenuOpen {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Look.site ? Palette.cream : Palette.fill.opacity(0.65))
+                                .overlay {
+                                    if Look.site {
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.2)
+                                    }
+                                }
+                        }
+                    }
                     .contentShape(Rectangle())
+            } header: {
+                DropMenuHeader(eyebrow: "Appearance", title: "Color agents by")
+            } content: {
+                ForEach(AgentColorBy.allCases) { choice in
+                    DropMenuRow(choice.title, glyph: .palette, checked: choice == colorBy) {
+                        colorBy = choice
+                    }
+                }
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .help("Color agents by state, project or folder")
             .accessibilityLabel("Color agents by")
@@ -174,33 +192,39 @@ struct BoardView: View {
     }
 
     private var folderMenu: some View {
-        Menu {
-            Button("All Folders") { store.folderFilter = nil }
-            Divider()
-            ForEach(store.folderChoices, id: \.self) { path in
-                Button(Worktrees.label(path)) { store.folderFilter = path }
-            }
-            Divider()
-            Button("Choose a Folder…") { FolderPicker.choose(for: store) }
-        } label: {
+        DropMenu(open: $folderMenuOpen, edge: .trailing, width: 260) {
             HStack(spacing: 5) {
                 Text(store.folderFilter.map { ($0 as NSString).lastPathComponent } ?? "All folders")
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
+                VectorIcon(glyph: .chevronDown, size: 9.5, weight: .bold)
+                    .foregroundStyle(folderMenuOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                    .rotationEffect(.degrees(folderMenuOpen ? 180 : 0))
+                    .animation(.spring(response: 0.2, dampingFraction: 0.85), value: folderMenuOpen)
             }
             .font(Fonts.sans(12))
-            .foregroundStyle(Palette.textSecondary)
+            .foregroundStyle(folderMenuOpen ? Palette.text : Palette.textSecondary)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line))
+            .background(folderMenuOpen && Look.site ? Palette.cream : Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(folderMenuOpen && Look.site ? Palette.edge : Palette.line))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        } header: {
+            DropMenuHeader(eyebrow: "Filter", title: "Show folder")
+        } content: {
+            DropMenuRow("All Folders", glyph: .layoutGrid, checked: store.folderFilter == nil) {
+                store.folderFilter = nil
+            }
+            if !store.folderChoices.isEmpty {
+                DropMenuSection("Workspaces")
+                ForEach(store.folderChoices, id: \.self) { path in
+                    DropMenuRow(Worktrees.label(path), glyph: .folder, checked: store.folderFilter == path) {
+                        store.folderFilter = path
+                    }
+                }
+            }
+            DropMenuDivider()
+            DropMenuRow("Choose a Folder…", glyph: .folderPlus) { FolderPicker.choose(for: store) }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Show one folder's agents")
         .task { await store.loadFolders() }
@@ -465,6 +489,7 @@ private struct BoardColumn: View {
     var missions: [Mission] = []
     let clearance: CGFloat
     @State private var shipping = false
+    @State private var hiddenMenuOpen = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -581,26 +606,28 @@ private struct BoardColumn: View {
     }
 
     private var hiddenMenu: some View {
-        Menu {
-            ForEach(hidden) { session in
-                Button(session.name) { store.showOnBoard(session.id) }
-            }
-            Divider()
-            Button("Show All") { store.showAllOnBoard() }
-        } label: {
+        DropMenu(open: $hiddenMenuOpen, edge: .trailing, width: 248) {
             HStack(spacing: 4) {
-                Image(systemName: "eye.slash")
-                    .font(.system(size: 10))
+                VectorIcon(glyph: .eyeOff, size: 11.5)
                 Text("\(hidden.count) hidden")
                     .font(Fonts.sans(12))
             }
-            .foregroundStyle(Palette.boardMuted)
+            .foregroundStyle(hiddenMenuOpen ? Palette.text : Palette.boardMuted)
+            .padding(.horizontal, 6)
             .frame(height: 22)
+            .background(hiddenMenuOpen ? (Look.site ? Palette.cream : Palette.fill) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
+        } header: {
+            DropMenuHeader(eyebrow: "Hidden on Board", title: "\(hidden.count) hidden")
+        } content: {
+            ForEach(hidden) { session in
+                DropMenuRow(title: session.name, icon: { AgentMark(kind: session.kind, size: 14) }) {
+                    store.showOnBoard(session.id)
+                }
+            }
+            DropMenuDivider()
+            DropMenuRow("Show All", glyph: .eye) { store.showAllOnBoard() }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Hidden agents reappear automatically when they need input.")
     }
@@ -661,6 +688,7 @@ struct BoardCard: View {
     var match: SearchHit?
     @AppStorage(AgentColors.settingKey) private var colorBy: AgentColorBy = .none
     @State private var hovering = false
+    @State private var menuOpen = false
     @State private var git: GitState?
 
     private static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Look.site ? 12 : 9, style: .continuous) }
@@ -725,7 +753,11 @@ struct BoardCard: View {
         .onTapGesture(perform: open)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .contextMenu { menuItems }
+        .agentContextMenu(width: 260) {
+            cardMenuHeader
+        } content: {
+            cardMenuItems
+        }
         .onAppear { store.watch(session.id) }
         .onDisappear { store.unwatch(session.id) }
         // What is left to commit, read again whenever it did something and
@@ -771,17 +803,19 @@ struct BoardCard: View {
             // mark sits at the card's edge the rest of the time.
             ZStack {
                 AgentMark(kind: session.kind, size: 13)
-                    .opacity(hovering ? 0 : 1)
-                Menu { menuItems } label: {
+                    .opacity(hovering || menuOpen ? 0 : 1)
+                DropMenu(open: $menuOpen, edge: .trailing, width: 260) {
                     VectorIcon(glyph: .moreHorizontal, size: 13.5)
-                        .frame(width: 16, height: 16)
+                        .foregroundStyle(menuOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                        .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
+                } header: {
+                    cardMenuHeader
+                } content: {
+                    cardMenuItems
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize()
-                .opacity(hovering ? 1 : 0)
+                .opacity(hovering || menuOpen ? 1 : 0)
                 .help("More for this agent")
                 .accessibilityLabel("More for \(session.name)")
             }
@@ -790,31 +824,35 @@ struct BoardCard: View {
         .foregroundStyle(Palette.muted)
     }
 
-    @ViewBuilder private var menuItems: some View {
-        Button("Open Conversation", action: open)
+    @ViewBuilder private var cardMenuHeader: some View {
+        DropMenuHeader(eyebrow: AgentName.of(session.kind), title: session.name) {
+            AgentMark(kind: session.kind, size: 17)
+        } trailing: {
+            MenuHeaderPill.status(session.state)
+        }
+    }
+
+    @ViewBuilder private var cardMenuItems: some View {
+        let level = FolderTrust.level(for: session.cwd, in: store.manager.settings)
+        let levelTitle = FolderTrust.levels.first { $0.id == level }?.title
+        DropMenuRow("Open Conversation", glyph: .arrowUpRight, action: open)
         if kind != .needsYou {
-            Button("Hide from the Board") { store.hideFromBoard(session.id) }
+            DropMenuRow("Hide from the Board", glyph: .eyeOff) { store.hideFromBoard(session.id) }
         }
-        if AgentThreadView.endable(session) {
-            Button("End Session…") { store.confirmEnd = session.id }
-        }
-        Menu("Trust This Folder") {
-            let level = FolderTrust.level(for: session.cwd, in: store.manager.settings)
+        DropMenuSubmenu(title: "Trust This Folder", glyph: .shieldCheck, detail: levelTitle, width: 224) {
+            DropMenuSection("Approval Level")
             ForEach(FolderTrust.levels, id: \.id) { option in
-                Button {
+                DropMenuRow(option.title, checked: option.id == level) {
                     Task { await store.manager.setTrust(option.id, for: session.cwd) }
-                } label: {
-                    if option.id == level {
-                        Label(option.title, systemImage: "checkmark")
-                    } else {
-                        Text(option.title)
-                    }
                 }
             }
         }
         if kind == .idle {
-            Divider()
-            Button("Archive") { store.archive(session.id) }
+            DropMenuRow("Archive", glyph: .stash) { store.archive(session.id) }
+        }
+        if AgentThreadView.endable(session) {
+            DropMenuDivider()
+            DropMenuRow("End Session…", glyph: .xCircle, role: .destructive) { store.confirmEnd = session.id }
         }
     }
 
@@ -1202,9 +1240,8 @@ struct BoardLink: View {
     var body: some View {
         Button(action: link.action) {
             HStack(spacing: 5) {
-                let accent = VectorGlyph.accent(for: link.symbol)
-                AppIcon(symbol: link.symbol, size: 13, weight: accent != nil ? .duotone : .bold)
-                    .foregroundStyle(warns ? Palette.needsYouText : (accent ?? Palette.textSecondary))
+                AppIcon(symbol: link.symbol, size: 13, weight: .bold)
+                    .foregroundStyle(warns ? Palette.needsYouText : hovering ? Palette.text : Palette.textSecondary)
                 Text(link.title)
                     .font(Fonts.sans(12))
                     .foregroundStyle(warns ? Palette.needsYouText : hovering ? Palette.text : Palette.textSecondary)

@@ -160,6 +160,7 @@ struct GitActionsRow: View {
     @State private var confirming: GitAction?
     @State private var running: String?
     @State private var outcome: GitOutcome?
+    @State private var menuOpen = false
 
     var body: some View {
         let action = GitAction.quick(state)
@@ -174,22 +175,26 @@ struct GitActionsRow: View {
             }
             .help({ if case .idle(_, let hint) = action { hint } else { action.label } }())
             .overlay(alignment: .trailing) {
-                Menu {
-                    Button { committing = .commit } label: { Label("Commit…", systemImage: "checkmark.circle") }
-                        .disabled((state?.changes ?? 0) == 0 || state?.branch == nil)
-                    Button { confirming = .push } label: { Label("Push", systemImage: "arrow.up.circle") }
-                        .disabled(!GitAction.canPush(state))
-                    Button { confirming = .createPR } label: { Label("Create PR", systemImage: "arrow.triangle.pull") }
-                        .disabled(!GitAction.canCreatePR(state))
-                } label: {
+                DropMenu(open: $menuOpen, edge: .trailing, width: 220) {
                     VectorIcon(glyph: .chevronDown, size: 10.5)
-                        .foregroundStyle(Palette.faint)
+                        .foregroundStyle(menuOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                        .rotationEffect(.degrees(menuOpen ? 180 : 0))
+                        .animation(.spring(response: 0.2, dampingFraction: 0.85), value: menuOpen)
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
+                } header: {
+                    DropMenuHeader(eyebrow: "Git Actions", title: state?.branch ?? "Repository", mono: state?.branch != nil)
+                } content: {
+                    DropMenuRow("Commit…", glyph: .checkCircle, enabled: (state?.changes ?? 0) > 0 && state?.branch != nil) {
+                        committing = .commit
+                    }
+                    DropMenuRow("Push", glyph: .upload, enabled: GitAction.canPush(state)) {
+                        confirming = .push
+                    }
+                    DropMenuRow("Create PR", glyph: .gitPullRequest, enabled: GitAction.canCreatePR(state)) {
+                        confirming = .createPR
+                    }
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(running != nil || state == nil)
                 .padding(.trailing, CardRowMetrics.inset)

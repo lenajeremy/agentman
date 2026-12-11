@@ -863,6 +863,8 @@ struct PreviewBrowserView: View {
     @State private var annotatingImage: NSImage?
     @State private var pickedToast: String?
     @State private var showConsolePopover = false
+    @State private var serversMenuOpen = false
+    @State private var viewportMenuOpen = false
     @State private var inlineSending = false
     @FocusState private var urlFocused: Bool
 
@@ -1109,35 +1111,39 @@ struct PreviewBrowserView: View {
     }
 
     private func serversMenu(_ ctrl: PreviewBrowserController) -> some View {
-        Menu {
-            ForEach(servers) { server in
-                Button {
-                    if let url = URL(string: "http://localhost:\(server.port)") {
-                        ctrl.load(url)
-                    }
-                } label: {
-                    Text(ServersMenu.heading(server))
-                }
-            }
-        } label: {
+        DropMenu(open: $serversMenuOpen, edge: .trailing, width: 248) {
             HStack(spacing: 4) {
-                VectorIcon(glyph: .globe, size: 13.5, weight: .duotone)
+                VectorIcon(glyph: .globe, size: 13.5, weight: .bold)
                     .foregroundStyle(Palette.ok)
                 Text(servers.count == 1 ? ":\(String(servers[0].port))" : String(servers.count))
                     .font(Fonts.mono(10.5, .medium))
                 VectorIcon(glyph: .chevronDown, size: 10.5, weight: .bold)
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(serversMenuOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                    .rotationEffect(.degrees(serversMenuOpen ? 180 : 0))
+                    .animation(.spring(response: 0.2, dampingFraction: 0.85), value: serversMenuOpen)
             }
             .foregroundStyle(Palette.textSecondary)
             .padding(.horizontal, 7)
             .frame(height: 24)
-            .background(AskInk.chip, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(AskInk.wellEdge))
+            .background(serversMenuOpen && Look.site ? Palette.cream : AskInk.chip, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(serversMenuOpen && Look.site ? Palette.edge : AskInk.wellEdge))
             .contentShape(Rectangle())
+        } header: {
+            DropMenuHeader(eyebrow: "Dev Servers", title: "Preview localhost")
+        } content: {
+            ForEach(servers) { server in
+                let urlString = "http://localhost:\(server.port)"
+                DropMenuRow(
+                    ServersMenu.heading(server),
+                    glyph: .globe,
+                    checked: ctrl.urlString.hasPrefix(urlString)
+                ) {
+                    if let url = URL(string: urlString) {
+                        ctrl.load(url)
+                    }
+                }
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Switch discovered dev server")
     }
@@ -1183,24 +1189,12 @@ struct PreviewBrowserView: View {
     }
 
     private func viewportMenu(_ ctrl: PreviewBrowserController) -> some View {
-        Menu {
-            ForEach(PreviewViewport.allCases) { preset in
-                Button {
-                    ctrl.viewport = preset
-                } label: {
-                    if ctrl.viewport == preset {
-                        Label(preset.title, systemImage: "checkmark")
-                    } else {
-                        Label(preset.title, systemImage: preset.symbol)
-                    }
-                }
-            }
-        } label: {
-            VectorIcon(glyph: ctrl.viewport.glyph, size: 15.5, weight: ctrl.viewport == .fill ? .bold : .duotone)
-                .foregroundStyle(ctrl.viewport == .fill ? Palette.textSecondary : accentColor)
+        DropMenu(open: $viewportMenuOpen, edge: .trailing, width: 224) {
+            VectorIcon(glyph: ctrl.viewport.glyph, size: 15.5, weight: .bold)
+                .foregroundStyle(ctrl.viewport == .fill && !viewportMenuOpen ? Palette.textSecondary : accentColor)
                 .frame(width: 26, height: 26)
                 .background {
-                    if ctrl.viewport != .fill {
+                    if ctrl.viewport != .fill || viewportMenuOpen {
                         if Look.site {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(Palette.cream)
@@ -1213,10 +1207,15 @@ struct PreviewBrowserView: View {
                     }
                 }
                 .contentShape(Rectangle())
+        } header: {
+            DropMenuHeader(eyebrow: "Viewport", title: ctrl.viewport.title)
+        } content: {
+            ForEach(PreviewViewport.allCases) { preset in
+                DropMenuRow(preset.title, glyph: preset.glyph, checked: ctrl.viewport == preset) {
+                    ctrl.viewport = preset
+                }
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Viewport size: \(ctrl.viewport.title)")
     }

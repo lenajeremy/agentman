@@ -247,9 +247,8 @@ struct PaletteView: View {
                     .resizable()
                     .frame(width: 15, height: 15)
             } else {
-                let accent = VectorGlyph.accent(for: item.icon)
-                let color = item.tint == Palette.muted ? (accent ?? Palette.textSecondary) : item.tint
-                AppIcon(symbol: item.icon, size: 15.5, weight: accent != nil ? .duotone : .bold)
+                let color = item.tint == Palette.muted ? Palette.textSecondary : item.tint
+                AppIcon(symbol: item.icon, size: 15.5, weight: .bold)
                     .foregroundStyle(color)
             }
         }

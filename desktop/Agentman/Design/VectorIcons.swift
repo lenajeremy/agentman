@@ -190,7 +190,12 @@ enum VectorGlyph: String, CaseIterable, Sendable {
         case "square.on.square": .layers
         case "pencil": .annotatePen
         case "arrow.triangle.branch", "point.3.connected.trianglepath.dotted": .gitBranch
+        case "tuningfork", "git.fork": .gitFork
         case "arrow.triangle.pull": .gitPullRequest
+        case "arrow.uturn.backward": .undo
+        case "archivebox", "archivebox.fill": .stash
+        case "bell.slash": .bell
+        case "power": .xCircle
         case "arrow.left.arrow.right": .handoff
         case "arrow.up.right.square", "arrow.up.forward.app": .externalLink
         case "macwindow": .viewportFill
