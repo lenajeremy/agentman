@@ -26,12 +26,15 @@ import (
 // or Gemini CLI) so Agentman needs no separate API key.
 
 const (
-	subAuto   = ""
-	subClaude = "claude"
-	subCodex  = "codex"
-	subAgy    = "agy"
-	subGemini = "gemini"
-	subAPIKey = "api_key"
+	subAuto      = ""
+	subClaude    = "claude"
+	subCodex     = "codex"
+	subAgy       = "agy"
+	subOpenCode  = "opencode"
+	subKiro      = "kiro"
+	subCursorCLI = "cursor-cli"
+	subGemini    = "gemini"
+	subAPIKey    = "api_key"
 )
 
 type subscriptionDef struct {
@@ -44,12 +47,15 @@ var subscriptionDefs = []subscriptionDef{
 	{id: subClaude, name: "Claude Code", binary: "claude"},
 	{id: subCodex, name: "Codex", binary: "codex"},
 	{id: subAgy, name: "Antigravity", binary: "agy"},
+	{id: subOpenCode, name: "OpenCode", binary: "opencode"},
+	{id: subKiro, name: "Kiro", binary: "kiro-cli"},
+	{id: subCursorCLI, name: "Cursor", binary: "agent"},
 	{id: subGemini, name: "Gemini CLI", binary: "gemini"},
 }
 
 func validSubscriptionSetting(value string) bool {
 	switch value {
-	case "", "auto", subClaude, subCodex, subAgy, subGemini, subAPIKey:
+	case "", "auto", subClaude, subCodex, subAgy, subOpenCode, subKiro, subCursorCLI, subGemini, subAPIKey:
 		return true
 	}
 	return false
@@ -315,6 +321,31 @@ func (c *cliModel) commandSpec(wire claudeWire, prompt string) ([]string, []stri
 			"--print", prompt,
 		}
 		return args, baseEnv, ""
+	case subOpenCode:
+		args := []string{
+			"run",
+			"--format", "json",
+			"--standalone",
+			prompt,
+		}
+		return args, baseEnv, ""
+	case subKiro:
+		args := []string{
+			"chat",
+			"--output-format", "stream-json",
+			"--trust-tools=",
+			prompt,
+		}
+		return args, baseEnv, ""
+	case subCursorCLI:
+		args := []string{
+			"-p",
+			"--mode", "ask",
+			"--output-format", "stream-json",
+			"--stream-partial-output",
+			prompt,
+		}
+		return args, baseEnv, ""
 	case subGemini:
 		args := []string{
 			"-p", "",
@@ -433,12 +464,16 @@ func (a *cliAccumulator) consumeLine(line string) {
 	}
 
 	switch a.sub {
-	case subClaude:
+	case subClaude, subCursorCLI:
 		a.consumeClaude(eventType, obj)
 	case subCodex:
 		a.consumeCodex(eventType, obj)
 	case subAgy:
 		a.consumeAgy(eventType, obj)
+	case subOpenCode:
+		a.consumeOpenCode(eventType, obj)
+	case subKiro:
+		a.consumeKiro(eventType, obj)
 	case subGemini:
 		a.consumeGemini(eventType, obj)
 	default:
@@ -596,6 +631,66 @@ func (a *cliAccumulator) consumeAgy(eventType string, obj map[string]any) {
 		}
 	default:
 		a.consumeGeneric(obj)
+	}
+}
+
+func (a *cliAccumulator) consumeOpenCode(eventType string, obj map[string]any) {
+	switch eventType {
+	case "text":
+		if part, _ := obj["part"].(map[string]any); part != nil {
+			if text, _ := part["text"].(string); text != "" {
+				a.emitDelta(text)
+			}
+			return
+		}
+		if text := stringField(obj, "text", "delta"); text != "" {
+			a.emitDelta(text)
+		}
+	case "error":
+		if msg := nestedErrorMessage(obj); msg != "" {
+			a.errText = msg
+		}
+	}
+}
+
+func (a *cliAccumulator) consumeKiro(eventType string, obj map[string]any) {
+	switch eventType {
+	case "sessionUpdate":
+		data, _ := obj["data"].(map[string]any)
+		update, _ := data["update"].(map[string]any)
+		if update == nil {
+			return
+		}
+		if kind, _ := update["sessionUpdate"].(string); kind == "agent_message_chunk" {
+			if content, _ := update["content"].(map[string]any); content != nil {
+				if text, _ := content["text"].(string); text != "" {
+					a.emitDelta(text)
+				}
+			}
+		}
+	case "runFinished":
+		data, _ := obj["data"].(map[string]any)
+		if data == nil {
+			return
+		}
+		if status, _ := data["status"].(string); status != "" && status != "success" && status != "ok" {
+			if msg := nestedErrorMessage(data); msg != "" {
+				a.errText = msg
+			} else {
+				a.errText = "Kiro finished with status " + status
+			}
+			return
+		}
+		if text, _ := data["finalText"].(string); text != "" {
+			a.final = text
+			if a.streamed.Len() == 0 {
+				a.emitDelta(text)
+			}
+		}
+	case "error":
+		if msg := nestedErrorMessage(obj); msg != "" {
+			a.errText = msg
+		}
 	}
 }
 

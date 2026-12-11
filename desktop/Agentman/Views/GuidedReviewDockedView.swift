@@ -42,20 +42,10 @@ struct GuidedReviewDockedView: View {
                     // Header block: READY TO REVIEW (green mono) + Guide | Diff toggle, Headline, Verification.
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
-                            if session.state == .busy {
-                                HStack(spacing: 6) {
-                                    Loader(size: 10)
-                                    Text("WORKING")
-                                        .font(Fonts.mono(11, .medium))
-                                        .tracking(1.1)
-                                        .foregroundStyle(GuideInk.muted)
-                                }
-                            } else {
-                                Text(scope == .branch ? "BRANCH REVIEW" : "READY TO REVIEW")
-                                    .font(Fonts.mono(11, .medium))
-                                    .tracking(1.1)
-                                    .foregroundStyle(GuideInk.greenText)
-                            }
+                            Text(scope == .branch ? "BRANCH REVIEW" : "READY TO REVIEW")
+                                .font(Fonts.mono(11, .medium))
+                                .tracking(1.1)
+                                .foregroundStyle(GuideInk.greenText)
                             Spacer(minLength: 8)
                             ReviewModeToggle(mode: $mode, compact: true)
                         }
@@ -66,28 +56,11 @@ struct GuidedReviewDockedView: View {
                             .foregroundStyle(GuideInk.ink)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        if let check = store.manager.verifications[session.id], check.state != "none" {
-                            let passed = ["passed", "verified"].contains(check.state)
-                            let failed = ["failed", "concerns"].contains(check.state)
-                            HStack(spacing: 6) {
-                                Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(failed ? GuideInk.orangeText : passed ? GuideInk.green : GuideInk.muted)
-                                Text(passed ? "Tests pass" : failed ? (check.summary ?? "Checks fail") : "Checking…")
-                                    .font(Fonts.sans(13))
-                                    .foregroundStyle(failed ? GuideInk.orangeText : passed ? GuideInk.greenText : GuideInk.muted)
-                                if passed {
-                                    Text("checked by Agentman")
-                                        .font(Fonts.sans(12))
-                                        .foregroundStyle(GuideInk.faint)
-                                }
-                            }
-                        } else if work.guideLoading {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini)
-                                Text("Writing guide…").font(Fonts.sans(12)).foregroundStyle(GuideInk.muted)
-                            }
-                        }
+                        GuidedVerificationBadge(
+                            sessionID: session.id,
+                            compact: true,
+                            showGuideLoading: work.guideLoading
+                        )
                     }
 
                     if mode == .guide {
@@ -293,7 +266,7 @@ struct GuidedReviewDockedView: View {
                             .font(Fonts.mono(10.5))
                             .foregroundStyle(GuideInk.faint)
                     }
-                    VStack(spacing: 2) {
+                    LazyVStack(spacing: 2) {
                         ForEach(section.files) { ch in
                             dockedCompactFileRow(ch, showCategory: false) {
                                 onOpenFile(ch.path, nil)
@@ -356,7 +329,9 @@ struct GuidedDockedDrillInView: View {
     var onExpand: (() -> Void)? = nil
 
     @State private var quotedRecently = false
-    @State private var askTick = 0
+    @State private var askRange: (start: Int, end: Int)?
+    @State private var askText = ""
+    @State private var undoError: String?
 
     private var change: WorkspaceChange {
         changes.first(where: { $0.path == path }) ?? WorkspaceChange(path: path, status: "M")
@@ -409,25 +384,152 @@ struct GuidedDockedDrillInView: View {
                 Rectangle().fill(GuideInk.hairline).frame(height: 1)
             }
 
-            // Edge-to-edge diff directly on pure #FFFFFF canvas (matching State 3).
+            // Edge-to-edge diff directly in ONE flat virtualized LazyVStack (120fps,
+            // zero nested LazyVStack, zero clipShape, zero per-row hover tracking).
+            let slot = cache.slot(for: path)
+            let fileNotes = work.notes(for: path)
             ScrollView {
-                GuidedFileDiffCard(
-                    session: session,
-                    change: change,
-                    scope: scope,
-                    work: work,
-                    cache: cache,
-                    agentName: agentLabel,
-                    spotlight: spotlight,
-                    forceSplit: false,
-                    embedded: true,
-                    externalAskTick: askTick,
-                    onDismissSpotlight: { work.activeLink = nil },
-                    onAskNow: onAskNow
-                )
-                .id(path)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let undoError {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(GuideInk.red)
+                            Text(undoError).font(Fonts.sans(12)).foregroundStyle(GuideInk.red)
+                            Spacer()
+                            Button("Dismiss") { self.undoError = nil }
+                                .buttonStyle(.plain)
+                                .font(Fonts.sans(11.5))
+                                .foregroundStyle(GuideInk.muted)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Palette.errorWash)
+                    }
+
+                    if let diff = slot.diff {
+                        if diff.items.isEmpty {
+                            Text(diff.truncated ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
+                                .font(Fonts.sans(12.5))
+                                .foregroundStyle(GuideInk.muted)
+                                .padding(14)
+                        } else {
+                            let spotlightHunk = spotlight.flatMap { lnk in
+                                DiffHunk.matching(startLine: lnk.startLine, endLine: lnk.endLine, in: diff.hunks)
+                            }
+                            let numWidth: CGFloat = CGFloat(max(3, diff.digits)) * 8 + 8
+                            let bounds = GuidedDiffHelpers.spotlightBounds(items: diff.items, spotlight: spotlight, spotlightHunk: spotlightHunk)
+                            let firstSpotlightIndex = bounds.first
+                            let lastSpotlightIndex = bounds.last
+                            let askInsertAfterIndex = GuidedDiffHelpers.askInsertAfterIndex(items: diff.items, askRange: askRange)
+                            let fullRange = 0..<diff.items.count
+                            let segments = GuidedDiffSegment.build(
+                                range: fullRange,
+                                firstSpotlightIndex: firstSpotlightIndex,
+                                askInsertAfterIndex: askInsertAfterIndex
+                            )
+
+                            ForEach(segments) { seg in
+                                switch seg.kind {
+                                case .spotlightHeader:
+                                    if let spotlight {
+                                        GuidedSpotlightHeaderBar(
+                                            spotlight: spotlight,
+                                            hunk: spotlightHunk,
+                                            scope: scope,
+                                            embedded: true,
+                                            framed: false,
+                                            onUndoHunk: revertHunk
+                                        )
+                                    }
+                                case .chunk(let chunkRange):
+                                    GuidedDiffChunkView(
+                                        diff: diff,
+                                        revision: slot.revision,
+                                        range: chunkRange,
+                                        fullVisibleRange: fullRange,
+                                        spotlight: spotlight,
+                                        spotlightHunk: spotlightHunk,
+                                        firstSpotlightIndex: firstSpotlightIndex,
+                                        lastSpotlightIndex: lastSpotlightIndex,
+                                        askRange: askRange,
+                                        askInsertAfterIndex: askInsertAfterIndex,
+                                        numWidth: numWidth,
+                                        signWidth: 15,
+                                        hPad: 12,
+                                        codeFontSize: 11.5,
+                                        framed: false,
+                                        onAskLine: { lineNumber in
+                                            askRange = (lineNumber, lineNumber)
+                                        },
+                                        onExpandFold: { fold in
+                                            Task { _ = await cache.expandFold(fold, in: path, store: store, session: session.id) }
+                                        }
+                                    )
+                                case .inlineAsk:
+                                    if let range = askRange {
+                                        GuidedInlineAskBox(
+                                            path: path,
+                                            startLine: range.start,
+                                            endLine: range.end,
+                                            agentName: agentLabel,
+                                            text: $askText,
+                                            framed: false,
+                                            onCancel: {
+                                                askRange = nil
+                                                askText = ""
+                                            },
+                                            onAddToReview: { trimmed in
+                                                work.addNote(path: path, startLine: range.start, endLine: range.end, text: trimmed)
+                                                askText = ""
+                                                askRange = nil
+                                            },
+                                            onAskNow: { prompt in
+                                                askText = ""
+                                                askRange = nil
+                                                onAskNow(prompt)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if diff.truncated, !diff.items.isEmpty {
+                                Text("The rest of this diff is too large to show.")
+                                    .font(Fonts.sans(12))
+                                    .foregroundStyle(GuideInk.muted)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            }
+                        }
+                    } else if let err = slot.error {
+                        Text(err)
+                            .font(Fonts.sans(12.5))
+                            .foregroundStyle(GuideInk.red)
+                            .padding(14)
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading diff…").font(Fonts.sans(12)).foregroundStyle(GuideInk.muted)
+                        }
+                        .padding(14)
+                    }
+
+                    if !fileNotes.isEmpty {
+                        GuidedQueuedNotesStrips(notes: fileNotes) { id in
+                            work.reviewNotes.removeAll { $0.id == id }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+                }
             }
+            .id(path)
             .background(GuideInk.canvas)
+            .task(id: "\(session.id)\0\(scope.rawValue)\0\(path)\0\(work.reread)") {
+                askRange = nil
+                askText = ""
+                undoError = nil
+                _ = await cache.load(path: path, store: store, session: session.id, scope: scope)
+            }
 
             Rectangle().fill(GuideInk.hairline).frame(height: 1)
             nextBar(nextPath: nextPath, totalCount: paths.count)
@@ -594,6 +696,20 @@ struct GuidedDockedDrillInView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func revertHunk(_ hunk: DiffHunk) {
+        undoError = nil
+        Task {
+            do {
+                try await store.undoChange(session: session.id, path: path, undo: hunk.undoChange)
+                cache.invalidate(path)
+                work.bumpReread()
+                _ = await cache.load(path: path, store: store, session: session.id, scope: scope)
+            } catch {
+                undoError = error.localizedDescription
+            }
+        }
     }
 
     private func buildQuote(spotlight: ReviewLink?) -> ReplyQuote {

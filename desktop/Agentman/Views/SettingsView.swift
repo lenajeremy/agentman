@@ -242,8 +242,8 @@ private struct GeneralPage: View {
 
         if let binding = Binding($draft) {
             SettingsSection(title: "Agentman", footer: subscriptionFooter(binding.wrappedValue)) {
-                SettingsRow(title: "Run with", detail: "Use one of your agent subscriptions instead of an API key.", divider: false) {
-                    subscriptionPicker(binding)
+                SettingsRow(title: "Harness", detail: "Choose which installed agent CLI powers Agentman.", divider: false) {
+                    ManagerHarnessMenu(draft: binding, style: .setting, edge: .trailing)
                 }
             }
             if usingAPIKey(binding.wrappedValue) {
@@ -284,15 +284,7 @@ private struct GeneralPage: View {
     }
 
     private var subscriptionOptions: [SubscriptionOption] {
-        if let listed = store.manager.settings?.subscriptions, !listed.isEmpty {
-            return listed
-        }
-        return [
-            SubscriptionOption(id: "claude", name: "Claude Code", available: false),
-            SubscriptionOption(id: "codex", name: "Codex", available: false),
-            SubscriptionOption(id: "agy", name: "Antigravity", available: false),
-            SubscriptionOption(id: "gemini", name: "Gemini CLI", available: false),
-        ]
+        store.manager.subscriptionOptions
     }
 
     private func effectiveSubscription(_ draft: ManagerSettings) -> String? {
@@ -301,7 +293,7 @@ private struct GeneralPage: View {
         if !choice.isEmpty {
             return subscriptionOptions.first(where: { $0.id == choice && $0.available })?.id
         }
-        return subscriptionOptions.first(where: \.available)?.id ?? store.manager.activeSubscription
+        return store.manager.activeSubscription ?? subscriptionOptions.first(where: \.available)?.id
     }
 
     private func usingAPIKey(_ draft: ManagerSettings) -> Bool {
@@ -315,36 +307,15 @@ private struct GeneralPage: View {
         }
         if let activeID = effectiveSubscription(draft),
            let opt = subscriptionOptions.first(where: { $0.id == activeID }) {
-            return "Using your \(opt.name) subscription. No API key needed."
+            if choice.isEmpty {
+                return "Automatic mode is currently running on \(opt.name) (with failover). No API key needed."
+            }
+            return "Pinned to \(opt.name). No API key needed."
         }
         if !choice.isEmpty, let opt = subscriptionOptions.first(where: { $0.id == choice }), !opt.available {
-            return "\(opt.name) isn't installed on this Mac. Pick another subscription or use an API key."
+            return "\(opt.name) isn't installed on this Mac. Pick another harness or use an API key."
         }
-        return "No supported agent CLI detected yet. Sign in to Claude Code, Codex, Antigravity, or Gemini CLI, or switch to API key."
-    }
-
-    private func subscriptionPicker(_ binding: Binding<ManagerSettings>) -> some View {
-        let selection = Binding<String>(
-            get: { binding.wrappedValue.subscription ?? "" },
-            set: { next in
-                binding.wrappedValue.subscription = next.isEmpty ? nil : next
-                Task { _ = await store.manager.selectSubscription(next) }
-            }
-        )
-        return Picker("", selection: selection) {
-            Text("Automatic").tag("")
-            Divider()
-            Section("Subscriptions") {
-                ForEach(subscriptionOptions) { opt in
-                    Text(opt.available ? opt.name : "\(opt.name) (not installed)")
-                        .tag(opt.id)
-                }
-            }
-            Divider()
-            Text("API key").tag("api_key")
-        }
-        .labelsHidden()
-        .fixedSize()
+        return "No supported agent CLI detected yet. Install Claude Code, Codex, Antigravity, OpenCode, Kiro, Cursor, or Gemini CLI, or switch to API key."
     }
 
     /// A model on an engine without its key cannot run; say so under the

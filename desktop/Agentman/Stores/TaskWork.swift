@@ -189,6 +189,12 @@ final class TaskWork {
         if !branchLoaded { branchLoaded = true }
     }
 
+    /// Clears any in-flight loading indicator when the agent resumes working
+    /// or switches away from the Review tab.
+    func cancelGuideLoading() {
+        if guideLoading { guideLoading = false }
+    }
+
     /// Fetches or refreshes the Guided Review walkthrough for `scope` when
     /// changes have shifted (or when `force` is true).
     func readGuide(_ store: AgentsStore, session: String, scope: DiffScope, force: Bool = false) async {
@@ -210,12 +216,14 @@ final class TaskWork {
         defer { guideLoading = false }
         do {
             let result = try await store.reviewGuide(session: session, scope: scope, force: force)
+            guard !Task.isCancelled else { return }
             guide = result
             guideSignature = sig
             // Keep reviewed files restricted to files still in the change list.
             let validPaths = Set(list.map(\.path))
             reviewedFiles = reviewedFiles.intersection(validPaths)
         } catch {
+            guard !Task.isCancelled else { return }
             // Fall back to a local deterministic grouping so the panel stays usable
             // even against an older daemon.
             guide = Self.localFallbackGuide(changes: list, scope: scope, baseBranch: branchBase, note: error.localizedDescription)

@@ -80,18 +80,18 @@ struct TaskPanel: View {
     }
 
     /// Filling the window in Review renders the Paired Chapters Guided Review
-    /// (or grouped Raw Diff tab) across the full width.
+    /// (or grouped Raw Diff tab) across the full width — only once the agent is done.
     private var expandedGuidedReview: Bool {
-        guard maximised, shown == .review, !shownChanges.isEmpty else { return false }
+        guard maximised, shown == .review, session.state != .busy, !shownChanges.isEmpty else { return false }
         switch route {
         case nil, .diff?: return true
         default: return false
         }
     }
 
-    /// Docked drill-in into a file diff from Guided Review.
+    /// Docked drill-in into a file diff from Guided Review (only once the agent is done).
     private var dockedDiffPath: String? {
-        guard !maximised, case .diff(let path)? = route else { return nil }
+        guard !maximised, session.state != .busy, case .diff(let path)? = route else { return nil }
         return path
     }
 
@@ -178,9 +178,28 @@ struct TaskPanel: View {
         .background(
             BranchScopeWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, active: scope == .branch, work: work)
         )
-        .task(id: "\(session.id)\0\(scope.rawValue)\0\(session.state == .busy)\0\(work.changeSignature(for: scope))\0\(work.reread)") {
+        .task(id: GuideTaskKey(
+            sessionID: session.id,
+            scope: scope,
+            busy: session.state == .busy,
+            onReview: shown == .review,
+            signature: work.changeSignature(for: scope),
+            reread: work.reread
+        )) {
             diffCache.resetIfNeeded(tag: "\(session.id)\0\(scope.rawValue)\0\(work.reread)")
-            guard shown == .review, !shownChanges.isEmpty, session.state != .busy else { return }
+            guard shown == .review, !shownChanges.isEmpty, session.state != .busy else {
+                work.cancelGuideLoading()
+                return
+            }
+            // Brief settle delay after a turn completes so momentary state flickers
+            // between tool calls never trigger a guide write while working.
+            if work.guide == nil || work.guideScope != scope || work.guideSignature != work.changeSignature(for: scope) {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, session.state != .busy else {
+                    work.cancelGuideLoading()
+                    return
+                }
+            }
             await work.readGuide(store, session: session.id, scope: scope)
         }
         .onChange(of: tab) { _, now in
@@ -210,7 +229,6 @@ struct TaskPanel: View {
     // MARK: - Tabs
 
     private var tabs: some View {
-        let sides = store.sideChats(for: session.id)
         let hasServers = !(session.servers ?? []).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
             ScrollViewReader { proxy in
@@ -221,7 +239,10 @@ struct TaskPanel: View {
                         tabButton("History", .history)
                         tabButton("Preview", .preview, mark: hasServers)
                         tabButton("Terminal", .terminal)
-                        tabButton("Side", .sideChat, mark: sides.contains { $0.state == .busy } || store.startingSideChat[session.id] != nil)
+                        SideTabButton(sessionID: session.id, selected: tab == .sideChat) {
+                            tab = .sideChat
+                        }
+                        .id(RightPanelTab.sideChat)
                     }
                     .padding(.leading, expandedGuidedReview ? 32 : 24)
                     .padding(.trailing, 4)
@@ -310,7 +331,7 @@ struct TaskPanel: View {
 
     @ViewBuilder private var review: some View {
         let changes = shownChanges
-        if !changes.isEmpty {
+        if session.state != .busy, !changes.isEmpty {
             GuidedReviewDockedView(
                 session: session,
                 work: work,
@@ -336,11 +357,16 @@ struct TaskPanel: View {
             VStack(spacing: 0) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
-                        if work.canShowBranch || scope == .branch {
+                        if session.state != .busy, work.canShowBranch || scope == .branch {
                             scopePicker
                         }
                         reviewTop(changes)
-                        if scope == .uncommitted {
+                        if session.state == .busy, !changes.isEmpty {
+                            ChangedFiles(changes: changes, hidden: shownHidden) { path in
+                                route = .diff(path)
+                            }
+                        }
+                        if session.state != .busy, scope == .uncommitted {
                             VerificationSlot(sessionID: session.id)
                         }
                         if (session.artifacts ?? 0) > 0 {
@@ -400,7 +426,17 @@ struct TaskPanel: View {
     }
 
     @ViewBuilder private func reviewTop(_ changes: [WorkspaceChange]) -> some View {
-        if scope == .branch {
+        if session.state == .busy {
+            HStack(spacing: 9) {
+                Loader(size: 11)
+                Text("Working").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
+                Spacer()
+            }
+            Text("Review will appear once the agent finishes.")
+                .font(Fonts.sans(13))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if scope == .branch {
             if !work.branchLoaded {
                 Loader(size: 11)
             } else if !changes.isEmpty {
@@ -413,17 +449,6 @@ struct TaskPanel: View {
                     .font(Fonts.sans(13.5))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        } else if session.state == .busy {
-            HStack(spacing: 9) {
-                Loader(size: 11)
-                Text("Working").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
-                Spacer()
-            }
-            if changes.isEmpty {
-                Text("Modified files will appear here.")
-                    .font(Fonts.sans(13.5))
-                    .foregroundStyle(Palette.muted)
             }
         } else if !changes.isEmpty {
             Text("Ready to review").eyebrow(Palette.muted, classic: Fonts.sans(13, .medium))
@@ -566,6 +591,45 @@ struct TaskPanel: View {
         case .artifact(let artifact):
             ArtifactView(session: session, artifact: artifact)
         }
+    }
+}
+
+private struct GuideTaskKey: Equatable {
+    let sessionID: String
+    let scope: DiffScope
+    let busy: Bool
+    let onReview: Bool
+    let signature: String
+    let reread: Int
+}
+
+/// Keeps `store.sessions` / `store.pastSessions` observation out of TaskPanel's
+/// body so background agent ticks never redraw Guided Review or diff views.
+private struct SideTabButton: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+    let selected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        let sides = store.sideChats(for: sessionID)
+        let mark = sides.contains { $0.state == .busy } || store.startingSideChat[sessionID] != nil
+        Button(action: select) {
+            HStack(spacing: 6) {
+                Text("Side")
+                    .font(Fonts.sans(13.5, selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? GuideInk.ink : GuideInk.muted)
+                if mark {
+                    Circle().fill(GuideInk.muted).frame(width: 6, height: 6)
+                }
+            }
+            .padding(.bottom, 10)
+            .overlay(alignment: .bottom) {
+                if selected { Rectangle().fill(GuideInk.ink).frame(height: 2) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

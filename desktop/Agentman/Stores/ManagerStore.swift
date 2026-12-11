@@ -117,26 +117,62 @@ final class ManagerStore {
     /// Agentman can run, having a subscription or API key: it speaks for the agents.
     var on: Bool { settings?.keySet ?? status.keySet }
     var needsKey: Bool { settings.map { !$0.keySet } ?? (status.state == "needs_key") }
-    /// The active CLI subscription powering Agentman, if any ("claude", "codex", "agy", "gemini").
+    static let defaultSubscriptions: [SubscriptionOption] = [
+        SubscriptionOption(id: "claude", name: "Claude Code", available: false),
+        SubscriptionOption(id: "codex", name: "Codex", available: false),
+        SubscriptionOption(id: "agy", name: "Antigravity", available: false),
+        SubscriptionOption(id: "opencode", name: "OpenCode", available: false),
+        SubscriptionOption(id: "kiro", name: "Kiro", available: false),
+        SubscriptionOption(id: "cursor-cli", name: "Cursor", available: false),
+        SubscriptionOption(id: "gemini", name: "Gemini CLI", available: false),
+    ]
+
+    /// Maps a subscription harness ID to its `AgentMark(kind:)` asset name.
+    static func harnessMarkKind(for id: String) -> String {
+        id == "agy" ? "antigravity" : id
+    }
+
+    /// The active CLI harness powering Agentman, if any ("claude", "codex", "agy", "opencode", "kiro", "cursor-cli", "gemini").
     var activeSubscription: String? {
         let sub = settings?.activeSubscription ?? status.activeSubscription
         return (sub?.isEmpty == false) ? sub : nil
     }
-    /// Local CLI subscriptions installed on this Mac.
-    var availableSubscriptions: [SubscriptionOption] {
-        (settings?.subscriptions ?? []).filter(\.available)
+    /// All known harnesses, with live availability from the daemon when connected.
+    var subscriptionOptions: [SubscriptionOption] {
+        if let listed = settings?.subscriptions, !listed.isEmpty { return listed }
+        return Self.defaultSubscriptions
     }
-    /// Friendly name of the active subscription, if one is powering Agentman.
+    /// Local CLI harnesses installed on this Mac.
+    var availableSubscriptions: [SubscriptionOption] {
+        subscriptionOptions.filter(\.available)
+    }
+    /// Explicit user selection ("" = automatic, "api_key", or a harness ID).
+    var selectedSubscription: String {
+        settings?.subscription ?? ""
+    }
+    /// Friendly name of the active harness, if one is powering Agentman.
     var activeSubscriptionName: String? {
         guard let id = activeSubscription else { return nil }
-        return settings?.subscriptions?.first(where: { $0.id == id })?.name ?? id.capitalized
+        return subscriptionOptions.first(where: { $0.id == id })?.name ?? id.capitalized
+    }
+    /// Short label for the harness currently powering Agentman (e.g. "Codex", "API key").
+    var activeHarnessLabel: String {
+        if selectedSubscription == "api_key" { return "API key" }
+        if let name = activeSubscriptionName { return name }
+        if !selectedSubscription.isEmpty,
+           let chosen = subscriptionOptions.first(where: { $0.id == selectedSubscription }) {
+            return chosen.name
+        }
+        if let first = availableSubscriptions.first { return first.name }
+        if settings?.anthropicKeySet == true || settings?.geminiKeySet == true { return "API key" }
+        return "Harness"
     }
     /// The engine Agentman's conversation runs on.
     var provider: String {
         settings?.provider ?? settings.map { ManagerSettings.provider(of: $0.chatModel) } ?? "anthropic"
     }
 
-    /// Selects a subscription ("", "claude", "codex", "agy", "gemini", or "api_key")
+    /// Selects a harness ("", "claude", "codex", "agy", "opencode", "kiro", "cursor-cli", "gemini", or "api_key")
     /// and saves immediately. Returns the problem, if any.
     func selectSubscription(_ id: String) async -> String? {
         guard var next = settings else { return "Agentman isn't connected." }

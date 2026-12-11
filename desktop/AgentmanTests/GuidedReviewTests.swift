@@ -64,6 +64,116 @@ final class GuidedReviewTests: XCTestCase {
         XCTAssertTrue(composed.contains("2. `src/webhooks/worker.ts:28`: Cap retry backoff at 5m"))
     }
 
+    func testLargeFileReviewScrollPerformance() throws {
+        let client = DaemonClient(socketPath: "/nonexistent/agentman-scroll-bench.sock")
+        let store = AgentsStore(client: client)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+
+        let session = Session(
+            id: "claude:bench",
+            kind: "claude",
+            name: "Scroll bench",
+            cwd: "/tmp/bench-repo",
+            state: .idle,
+            inject: "tmux",
+            lastActivityAt: now
+        )
+        var lines = ["--- a/internal/daemon/large.go", "+++ b/internal/daemon/large.go", "@@ -1,600 +1,600 @@"]
+        lines.reserveCapacity(1210)
+        for i in 1...600 {
+            lines.append("-func handleOldEvent\(i)(ctx context.Context, payload []byte) error { return dispatchLegacy(ctx, \(i), payload) }")
+            lines.append("+func handleNewEvent\(i)(ctx context.Context, payload []byte) error { return dispatchFast(ctx, \(i), payload, true) }")
+        }
+        let bigDiff = lines.joined(separator: "\n")
+
+        let cache = GuidedDiffCache()
+        cache.seed(["internal/daemon/large.go": bigDiff])
+
+        let changes = [
+            WorkspaceChange(path: "internal/daemon/large.go", status: "M", category: "code", added: 600, removed: 600),
+        ]
+        let work = TaskWork()
+        work.show(git: nil, changes: changes, guide: TaskWork.localFallbackGuide(changes: changes, scope: .uncommitted, baseBranch: "main"))
+
+        let drillIn = TaskPanel(
+            session: session,
+            work: work,
+            tab: .constant(.diff),
+            maximised: .constant(false),
+            route: .constant(.diff("internal/daemon/large.go")),
+            commit: { _ in },
+            askForChanges: {},
+            initialReviewMode: .guide,
+            seededCache: cache,
+            close: {}
+        )
+        .environment(store)
+
+        let size = CGSize(width: 540, height: 800)
+        let host = NSHostingView(rootView: drillIn.frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        host.layoutSubtreeIfNeeded()
+
+        func findScrollView(in view: NSView) -> NSScrollView? {
+            if let sv = view as? NSScrollView, (sv.documentView?.frame.height ?? 0) > 1000 { return sv }
+            for sub in view.subviews {
+                if let found = findScrollView(in: sub) { return found }
+            }
+            return nil
+        }
+
+        let sv = try XCTUnwrap(findScrollView(in: host), "Expected NSScrollView inside GuidedDockedDrillInView")
+        let docHeight = sv.documentView?.frame.height ?? 0
+        XCTAssertGreaterThan(docHeight, 5000)
+
+        let steps = 40
+        let start = CACurrentMediaTime()
+        var maxStepMs: Double = 0
+        for step in 1...steps {
+            let t0 = CACurrentMediaTime()
+            let y = min(docHeight - size.height, CGFloat(step) * 320)
+            sv.contentView.scroll(to: NSPoint(x: 0, y: y))
+            sv.reflectScrolledClipView(sv.contentView)
+            host.layoutSubtreeIfNeeded()
+            let dt = (CACurrentMediaTime() - t0) * 1000
+            if dt > maxStepMs { maxStepMs = dt }
+        }
+        let totalMs = (CACurrentMediaTime() - start) * 1000
+        let avgMs = totalMs / Double(steps)
+        print("SCROLL_BENCH_1200_LINES: total=\(String(format: "%.1f", totalMs))ms avg=\(String(format: "%.2f", avgMs))ms max=\(String(format: "%.2f", maxStepMs))ms docH=\(Int(docHeight))")
+        XCTAssertLessThan(avgMs, 25.0, "Average scroll frame time \(avgMs)ms exceeded budget")
+    }
+
+    func testAllHarnessesMetadataAndMinifiedLineClamp() {
+        let ids = ManagerStore.defaultSubscriptions.map(\.id)
+        XCTAssertEqual(ids, ["claude", "codex", "agy", "opencode", "kiro", "cursor-cli", "gemini"])
+        XCTAssertEqual(ManagerStore.harnessMarkKind(for: "agy"), "antigravity")
+        XCTAssertEqual(ManagerStore.harnessMarkKind(for: "codex"), "codex")
+        XCTAssertEqual(ManagerStore.harnessMarkKind(for: "opencode"), "opencode")
+        XCTAssertEqual(ManagerStore.harnessMarkKind(for: "kiro"), "kiro")
+        XCTAssertEqual(ManagerStore.harnessMarkKind(for: "cursor-cli"), "cursor-cli")
+
+        let hugeLine = String(repeating: "a", count: 5000)
+        let diff = """
+        --- a/bundle.js
+        +++ b/bundle.js
+        @@ -1,1 +1,1 @@
+        -old
+        +\(hugeLine)
+        """
+        let built = GuidedDiffCache.buildSync(path: "bundle.js", raw: diff, truncated: false, expanded: [], fileLines: nil)
+        let styledHuge = built.styled.values.map { String($0.characters) }.first { $0.hasPrefix("aaaa") }
+        XCTAssertNotNil(styledHuge)
+        XCTAssertLessThanOrEqual(styledHuge?.count ?? 9999, 1205)
+    }
+
     func testProtocolDecodesReviewGuideAndSubscriptions() throws {
         let guideJSON = """
         {
@@ -178,6 +288,9 @@ final class GuidedReviewTests: XCTestCase {
                 SubscriptionOption(id: "claude", name: "Claude Code", available: true),
                 SubscriptionOption(id: "codex", name: "Codex", available: true),
                 SubscriptionOption(id: "agy", name: "Antigravity", available: true),
+                SubscriptionOption(id: "opencode", name: "OpenCode", available: true),
+                SubscriptionOption(id: "kiro", name: "Kiro", available: true),
+                SubscriptionOption(id: "cursor-cli", name: "Cursor", available: true),
                 SubscriptionOption(id: "gemini", name: "Gemini CLI", available: false),
             ]
         )
@@ -485,6 +598,18 @@ final class GuidedReviewTests: XCTestCase {
             .environment(store)
             try renderView(rawDiff, size: CGSize(width: 1168, height: 830), dark: dark,
                            to: out.appendingPathComponent("raw-diff-\(suffix).png"))
+
+            // 7. Harness selector in Agentman Chat + Settings General
+            if !dark {
+                let managerChat = ManagerChatView()
+                    .environment(store)
+                try renderView(managerChat, size: CGSize(width: 900, height: 680), dark: false,
+                               to: out.appendingPathComponent("manager-chat-harness.png"))
+                let settingsView = SettingsView()
+                    .environment(store)
+                try renderView(settingsView, size: CGSize(width: 780, height: 680), dark: false,
+                               to: out.appendingPathComponent("settings-harness.png"))
+            }
         }
     }
 

@@ -160,7 +160,10 @@ struct DiffHunk: Identifiable, Hashable, Sendable {
     }
 
     static func parse(_ diff: String) -> [DiffHunk] {
-        let rows = DiffRow.parse(diff)
+        parse(rows: DiffRow.parse(diff))
+    }
+
+    static func parse(rows: [DiffRow]) -> [DiffHunk] {
         let header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
         var hunks: [DiffHunk] = []
         var currentOldStart = 0

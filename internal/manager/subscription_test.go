@@ -332,6 +332,45 @@ func TestAutoSubscriptionFailsOverOnBillingOrAuthError(t *testing.T) {
 	}
 }
 
+func TestCLIModelParsesOpenCodeAndKiroStreams(t *testing.T) {
+	oc := &cliModel{
+		sub:    subOpenCode,
+		binary: "/bin/echo",
+		run: func(_ context.Context, _ string, _ []string, _ string, _ []string, _ string, onLine func(string)) (string, error) {
+			onLine(`{"type":"step_start","part":{"type":"step-start"}}`)
+			onLine(`{"type":"text","part":{"type":"text","text":"OpenCode OK"}}`)
+			return "", nil
+		},
+	}
+	msg, err := oc.Stream(context.Background(), anthropic.BetaMessageNewParams{
+		Model:     anthropic.Model(defaultModel),
+		MaxTokens: 100,
+		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("hi"))},
+	}, nil)
+	if err != nil || replyText(msg) != "OpenCode OK" {
+		t.Fatalf("opencode = (%q, %v), want OpenCode OK", replyText(msg), err)
+	}
+
+	kiro := &cliModel{
+		sub:    subKiro,
+		binary: "/bin/echo",
+		run: func(_ context.Context, _ string, _ []string, _ string, _ []string, _ string, onLine func(string)) (string, error) {
+			onLine(`{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Kiro "}}}}`)
+			onLine(`{"type":"sessionUpdate","data":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK"}}}}`)
+			onLine(`{"type":"runFinished","data":{"status":"success","finalText":"Kiro OK"}}`)
+			return "", nil
+		},
+	}
+	msg, err = kiro.Stream(context.Background(), anthropic.BetaMessageNewParams{
+		Model:     anthropic.Model(defaultModel),
+		MaxTokens: 100,
+		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("hi"))},
+	}, nil)
+	if err != nil || replyText(msg) != "Kiro OK" {
+		t.Fatalf("kiro = (%q, %v), want Kiro OK", replyText(msg), err)
+	}
+}
+
 type modelFunc func(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error)
 
 func (f modelFunc) Stream(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error) {
