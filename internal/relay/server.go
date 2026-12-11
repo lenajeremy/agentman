@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +75,9 @@ type Server struct {
 	log    *slog.Logger
 	// version is reported by /health for debugging deployments.
 	version string
+	// statsToken protects GET /stats. Empty disables the endpoint (404).
+	statsToken string
+	metrics    *relayMetrics
 
 	// Failed pairing attempts are charged to the caller who made them, so one
 	// person guessing badly never affects anyone else. The global ceiling is a
@@ -138,6 +142,7 @@ func NewServer(secret, version string, log *slog.Logger, trustProxy bool) *Serve
 		secret:             secret,
 		log:                log,
 		version:            version,
+		metrics:            newRelayMetrics(),
 		perClientFailures:  newLimiter(10, time.Minute),
 		globalFailures:     newLimiter(2000, time.Minute),
 		perClientPairings:  newLimiter(30, time.Minute),
@@ -155,10 +160,18 @@ func NewServer(secret, version string, log *slog.Logger, trustProxy bool) *Serve
 	}
 }
 
+// EnableStats exposes GET /stats (JSON, or ?format=prometheus) behind a
+// static bearer token. Public GET /health stays unchanged and reveals no
+// usage counts.
+func (s *Server) EnableStats(token string) {
+	s.statsToken = strings.TrimSpace(token)
+}
+
 // Handler returns the routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
+	mux.HandleFunc("GET /stats", s.handleStats)
 	mux.HandleFunc("GET /ws/daemon", s.handleDaemon)
 	mux.HandleFunc("GET /ws/app", s.handleApp)
 	mux.HandleFunc("POST /pair", s.handlePair)
@@ -239,6 +252,7 @@ func (s *Server) handlePairCode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not generate a code"})
 		return
 	}
+	s.metrics.pairingsCreated.Add(1)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code":      secrets.Code,
@@ -257,6 +271,29 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"version": s.version,
 		"storage": "none",
 	})
+}
+
+// handleStats serves aggregate relay usage and health metrics to an operator
+// holding AGENTMAN_STATS_TOKEN. Disabled (404) when no token is configured.
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	if s.statsToken == "" {
+		http.NotFound(w, r)
+		return
+	}
+	given := bearerHeader(r)
+	if len(given) != len(s.statsToken) || subtle.ConstantTimeCompare([]byte(given), []byte(s.statsToken)) != 1 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	snap := s.Stats()
+	w.Header().Set("Cache-Control", "no-store")
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "prometheus") {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, snap.Prometheus())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
 }
 
 // handlePair exchanges a pairing code for a device token.
@@ -322,12 +359,14 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	if IsPairingToken(code) {
 		account, found, online := s.hub.RedeemPairingCodeIfOnline(code)
 		if !found {
+			s.metrics.pairingsFailed.Add(1)
 			writeJSON(w, http.StatusForbidden, map[string]string{
 				"error": "this pairing has expired — scan a fresh code",
 			})
 			return
 		}
 		if !online {
+			s.metrics.pairingsFailed.Add(1)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": computerAway})
 			return
 		}
@@ -338,6 +377,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	client := "ip:" + s.clientKey(r)
 	now := time.Now()
 	if !s.perClientFailures.reserve(client, now) {
+		s.metrics.pairingsFailed.Add(1)
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{
 			"error": "too many pairing attempts — wait a minute and try a fresh code",
 		})
@@ -345,6 +385,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.globalFailures.reserve("", now) {
 		s.perClientFailures.release(client, now, false)
+		s.metrics.pairingsFailed.Add(1)
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{
 			"error": "too many pairing attempts — wait a minute and try a fresh code",
 		})
@@ -358,10 +399,12 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	s.perClientFailures.release(client, time.Now(), !ok)
 	s.globalFailures.release("", time.Now(), !ok)
 	if found && !online {
+		s.metrics.pairingsFailed.Add(1)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": computerAway})
 		return
 	}
 	if !ok {
+		s.metrics.pairingsFailed.Add(1)
 		// Deliberately vague: distinguishing "wrong" from "expired" would help
 		// someone probing the code space more than it helps a real user.
 		writeJSON(w, http.StatusForbidden, map[string]string{
@@ -406,6 +449,7 @@ func (s *Server) issueDeviceToken(w http.ResponseWriter, account AccountID, devi
 	if _, _, tokenID, err := VerifyDeviceTokenID(s.secret, token); err == nil {
 		s.notifyDaemon(account, protocol.Control{Type: protocol.CtlPaired, Code: code, TokenID: tokenID})
 	}
+	s.metrics.pairingsRedeemed.Add(1)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }
@@ -609,6 +653,7 @@ func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
 	if replaced := s.hub.AddDaemon(account, conn); replaced != nil {
 		_ = replaced.Close()
 	}
+	s.metrics.recordDaemonConnect(account)
 	// Logged by an id of the connection's own. The account is a hash of the
 	// daemon token, stable for as long as the token is, so logging it on every
 	// connect and disconnect kept a per-user presence history in the host's
@@ -694,6 +739,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusPolicyViolation, "device removed")
 		return
 	}
+	s.metrics.recordAppConnect(account, appDeviceKey(account, pairing, tokenID, deviceID))
 	defer func() {
 		s.hub.RemoveApp(account, deviceID)
 		s.notifyDaemon(account, protocol.Control{
@@ -725,6 +771,14 @@ func (s *Server) pump(
 		if from == protocol.PeerApp && len(data) > maxAppFrame {
 			_ = conn.Close()
 			return
+		}
+		switch from {
+		case protocol.PeerDaemon:
+			s.metrics.wsBytesFromDaemons.Add(int64(len(data)))
+			s.metrics.framesFromDaemons.Add(1)
+		case protocol.PeerApp:
+			s.metrics.wsBytesFromApps.Add(int64(len(data)))
+			s.metrics.framesFromApps.Add(1)
 		}
 
 		var envelope protocol.Envelope
@@ -766,6 +820,9 @@ func (s *Server) pump(
 				continue
 			}
 			if err := s.hub.ToDaemon(account, forwarded); err != nil {
+				if errors.Is(err, errOutboundQueueFull) {
+					s.metrics.framesDropped.Add(1)
+				}
 				// Answer immediately rather than buffering: the relay stores
 				// nothing, and a prompt failure is more honest than a message
 				// that silently arrives an hour later.
@@ -783,10 +840,18 @@ func (s *Server) pump(
 					}
 				}
 				_ = sendControlReply(conn, envelope.ID, notice)
+			} else {
+				s.metrics.wsBytesToDaemons.Add(int64(len(forwarded)))
 			}
 
 		case protocol.PeerApp:
-			s.hub.ToApps(account, data)
+			delivered, dropped := s.hub.ToAppsCounted(account, data)
+			if delivered > 0 {
+				s.metrics.wsBytesToApps.Add(int64(delivered) * int64(len(data)))
+			}
+			if dropped > 0 {
+				s.metrics.framesDropped.Add(int64(dropped))
+			}
 		}
 	}
 }
@@ -849,6 +914,7 @@ func (s *Server) handleControl(conn Conn, account AccountID, from protocol.Peer,
 			})
 			return
 		}
+		s.metrics.pairingsCreated.Add(1)
 		_ = sendControlReply(conn, envelope.ID, protocol.Control{
 			Type:      protocol.CtlPairCode,
 			Code:      secrets.Code,
@@ -1137,6 +1203,9 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.metrics.uploads.Add(1)
+	s.metrics.uploadBytesIn.Add(int64(len(data)))
+	s.metrics.touch(account, "")
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":        id,
@@ -1162,6 +1231,7 @@ func (s *Server) handleUploadFetch(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "that image is no longer available"})
 		return
 	}
+	s.metrics.uploadBytesOut.Add(int64(len(item.data)))
 	w.Header().Set("Content-Type", item.mime)
 	w.Header().Set("Content-Length", strconv.Itoa(len(item.data)))
 	w.Header().Set("Cache-Control", "no-store")

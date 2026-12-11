@@ -81,6 +81,11 @@ func main() {
 	running := deployedVersion()
 	server := relay.NewServer(secret, running, log, trustProxy)
 
+	if statsToken := strings.TrimSpace(os.Getenv("AGENTMAN_STATS_TOKEN")); statsToken != "" {
+		server.EnableStats(statsToken)
+		log.Info("operator stats endpoint enabled", "path", "/stats")
+	}
+
 	// Preview links need a wildcard domain pointed at this relay, so they are
 	// off until the operator names one.
 	if origin := strings.TrimSpace(os.Getenv("AGENTMAN_PREVIEW_ORIGIN")); origin != "" {
@@ -102,6 +107,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	telemetry := relay.StartTelemetry(ctx, server, log, relay.TelemetryFromEnv())
+
 	go func() {
 		<-ctx.Done()
 		log.Info("shutting down")
@@ -115,4 +122,5 @@ func main() {
 		log.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+	telemetry.Wait()
 }

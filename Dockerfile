@@ -29,10 +29,12 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -o /out/relay ./cmd/relay
 
 FROM scratch
-# The relay is an inbound-only static binary. A scratch runtime removes the
-# shell, package manager, and unrelated libraries from the attack surface.
+# The relay is an inbound-only static binary with optional outbound HTTPS
+# telemetry (OTLP metrics / Pier analytics events). A scratch runtime with CA
+# certificates removes the shell and package manager from the attack surface.
 USER 10001:10001
 
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/relay /relay
 
 # Pier and other hosts may supply PORT; this is the fallback for a plain docker run.

@@ -234,6 +234,12 @@ func (r *tunnelRegistry) get(id string) *liveTunnel {
 	return r.byID[id]
 }
 
+func (r *tunnelRegistry) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.byID)
+}
+
 /* -------------------------------- handlers ------------------------------- */
 
 // EnablePreviews turns on public links under origin, for example
@@ -307,7 +313,8 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
-	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	rawConn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	conn := &countingConn{Conn: rawConn, in: &s.metrics.tunnelBytesIn, out: &s.metrics.tunnelBytesOut}
 	// The relay is the yamux client because it is the side that opens
 	// streams: one per browser connection.
 	session, err := yamux.Client(conn, tunnel.MuxConfig())
@@ -326,6 +333,8 @@ func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	if replaced != nil {
 		replaced.close()
 	}
+	s.metrics.tunnelsOpened.Add(1)
+	s.metrics.touch(account, "d:"+string(account))
 	defer func() {
 		s.tunnels.remove(live)
 		live.close()

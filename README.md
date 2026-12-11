@@ -461,6 +461,7 @@ pier deploy --prod
 | `PORT` | No | HTTP port; defaults to `8080` |
 | `AGENTMAN_TRUST_PROXY` | No | Trust `X-Forwarded-For` only behind a proxy that overwrites it |
 | `PIER_HEALTH_PATH` | No | Set to `/health` on Pier so health checks verify `GET /health` |
+| `AGENTMAN_STATS_TOKEN` | No | Enables authenticated `GET /stats` (JSON or `?format=prometheus`) |
 | `AGENTMAN_PREVIEW_ORIGIN` | No | Enables `am expose` links, e.g. `https://agentman.online` |
 
 Changing `AGENTMAN_RELAY_SECRET` invalidates existing device tokens. Set

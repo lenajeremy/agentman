@@ -113,13 +113,27 @@ pier deploy --prod
 
 `AGENTMAN_TRUST_PROXY=1` is appropriate on Pier because its embedded Caddy proxy overwrites `X-Forwarded-For`. Do not enable it for a directly exposed relay where clients can supply forwarding headers themselves.
 
-## Health checks
+## Health checks and observability
 
 `GET /health` is intentionally public. It returns JSON containing relay status,
 version, and storage mode, and nothing about who is connected: counts of
 daemons, apps and pairings would let anyone watch how many people use a public
 relay. A healthy response confirms that the process is serving HTTP; it does
 not verify that a specific daemon or phone is connected.
+
+To monitor relay usage and health without exposing it publicly:
+
+- **Authenticated stats endpoint (`GET /stats`):** Set `AGENTMAN_STATS_TOKEN` to a
+  long random secret and request `GET /stats` with `Authorization: Bearer <token>`
+  for a JSON snapshot (active accounts, 24h/7d active users, unique connected
+  devices, bytes/frames transferred, pairings, uploads, tunnels, goroutines, and
+  heap memory), or `GET /stats?format=prometheus` for Prometheus text format.
+- **Pier Analytics and OpenTelemetry:** On Pier, the relay automatically sends
+  aggregate usage events (`relay_accounts_active`, `relay_devices_connected`,
+  `relay_bytes`) via `PIER_EVENTS_URL`, and pushes OpenTelemetry metrics via
+  `OTEL_EXPORTER_OTLP_ENDPOINT` whenever Pier's observability stack is enabled.
+- **Structured logs:** The relay logs an aggregate `relay stats` summary line
+  every 5 minutes (`AGENTMAN_STATS_LOG_INTERVAL`) with no user or device IDs.
 
 The relay logs daemon connects and disconnects under a random id per
 connection, never the account, so its logs hold no per-user history.

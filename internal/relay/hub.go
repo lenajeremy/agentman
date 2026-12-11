@@ -303,6 +303,13 @@ func (h *Hub) ToDaemon(account AccountID, frame []byte) error {
 // A full or failed consumer is removed and closed immediately; its handler's
 // existing deferred cleanup remains safe and idempotent.
 func (h *Hub) ToApps(account AccountID, frame []byte) int {
+	delivered, _ := h.ToAppsCounted(account, frame)
+	return delivered
+}
+
+// ToAppsCounted is ToApps returning both accepted deliveries and drops caused
+// by full/closed consumer queues.
+func (h *Hub) ToAppsCounted(account AccountID, frame []byte) (delivered, dropped int) {
 	type destination struct {
 		deviceID string
 		conn     Conn
@@ -314,16 +321,16 @@ func (h *Hub) ToApps(account AccountID, frame []byte) int {
 	}
 	h.mu.RUnlock()
 
-	delivered := 0
 	for _, device := range devices {
 		if err := device.conn.Send(frame); err == nil {
 			delivered++
 			continue
 		}
+		dropped++
 		h.removeAppIfCurrent(account, device.deviceID, device.conn)
 		_ = device.conn.Close()
 	}
-	return delivered
+	return delivered, dropped
 }
 
 func (h *Hub) removeAppIfCurrent(account AccountID, deviceID string, conn Conn) {
@@ -474,6 +481,54 @@ func (h *Hub) recordLastSeenLocked(account AccountID, now time.Time) {
 		}
 	}
 	h.lastSeen[account] = now
+}
+
+// ConnectionStats reports live aggregate connection and deduplicated device
+// counts without exposing any account or device identifiers.
+func (h *Hub) ConnectionStats() (daemons, appConns, uniqueAccounts, uniqueAppDevices int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	accounts := make(map[AccountID]struct{}, len(h.daemons)+len(h.apps))
+	for account := range h.daemons {
+		accounts[account] = struct{}{}
+	}
+	devices := map[string]struct{}{}
+	for account, conns := range h.apps {
+		if len(conns) == 0 {
+			continue
+		}
+		accounts[account] = struct{}{}
+		appConns += len(conns)
+		for connName := range conns {
+			devices[appDeviceKeyFromConnection(account, connName)] = struct{}{}
+		}
+	}
+	return len(h.daemons), appConns, len(accounts), len(devices)
+}
+
+// TouchActive invokes fn for every currently connected daemon and app device
+// so rolling 24h/7d active sets include long-lived open sockets.
+func (h *Hub) TouchActive(fn func(account AccountID, deviceKey string)) {
+	type entry struct {
+		account AccountID
+		device  string
+	}
+	h.mu.RLock()
+	active := make([]entry, 0, len(h.daemons)+len(h.apps))
+	for account := range h.daemons {
+		active = append(active, entry{account: account, device: "d:" + string(account)})
+	}
+	for account, conns := range h.apps {
+		for connName := range conns {
+			active = append(active, entry{account: account, device: "a:" + appDeviceKeyFromConnection(account, connName)})
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, e := range active {
+		fn(e.account, e.device)
+	}
 }
 
 // Stats reports connection counts. Deliberately the only introspection the
