@@ -51,7 +51,7 @@ export default function Step() {
           </View>
           <SheetButton icon="x" label="Close" onPress={() => router.back()} />
         </View>
-        <Text style={styles.empty}>This step isn't loaded any more. Close this and open it again.</Text>
+        <Text style={styles.empty}>This step is no longer loaded. Close and reopen it.</Text>
       </View>
     );
   }
@@ -83,7 +83,7 @@ export default function Step() {
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.scroll}>
       <View style={styles.header}>
-        {alone ? null : <SheetButton icon="chevron-left" label="All the steps" onPress={() => router.back()} />}
+        {alone ? null : <SheetButton icon="chevron-left" label="All steps" onPress={() => router.back()} />}
         <View style={styles.headerText}>
           <Text style={styles.title} numberOfLines={3} accessibilityRole="header">
             {verb}
@@ -136,7 +136,7 @@ export default function Step() {
           <Text style={styles.runningText}>Still running</Text>
         </View>
       ) : (
-        <Text style={styles.empty}>Nothing came back.</Text>
+        <Text style={styles.empty}>No output.</Text>
       )}
       {cut ? <Text style={styles.note}>The first {MAX_LINES} of {lines.length} lines.</Text> : null}
       <View style={styles.gap} />

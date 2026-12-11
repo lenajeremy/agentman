@@ -21,7 +21,7 @@ struct CommandPalette: View {
     @State private var typedQuery = ""
 
     /// What the box says before anything is typed.
-    static let placeholder = "Find a task or what was said, or start a new one"
+    static let placeholder = "Search tasks, messages, or commands…"
 
     /// One thing the palette can do.
     struct Command {
@@ -153,7 +153,7 @@ struct CommandPalette: View {
     nonisolated static func grouped(_ item: PaletteItem) -> PaletteItem {
         var item = item
         if item.section == nil {
-            item.section = item.id.hasPrefix("here-") ? "This task" : item.id.hasPrefix("agent:") ? "Tasks" : "Do"
+            item.section = item.id.hasPrefix("here-") ? "This task" : item.id.hasPrefix("agent:") ? "Tasks" : "Actions"
         }
         return item
     }
@@ -209,11 +209,11 @@ struct CommandPalette: View {
         // The task open now, first; not over an editor, which has its own.
         if editor == nil, case .agent(let id) = store.selection, let session = store.session(id) {
             let folder = session.cwd
-            commands.append(Command(item: PaletteItem(id: "here-editor", title: "Open Its Folder in the Editor", detail: session.name,
+            commands.append(Command(item: PaletteItem(id: "here-editor", title: "Open Project in Editor", detail: session.name,
                                                       icon: "chevron.left.forwardslash.chevron.right")) {
                 EditorOpener.open(folder: folder, with: openWindow)
             })
-            commands.append(Command(item: PaletteItem(id: "here-terminal", title: "Open a Terminal in Its Folder", detail: session.name, icon: "terminal")) {
+            commands.append(Command(item: PaletteItem(id: "here-terminal", title: "Open Terminal in Project", detail: session.name, icon: "terminal")) {
                 RightPanel.showTerminal(in: folder)
             })
             commands.append(Command(item: PaletteItem(id: "here-rename", title: "Rename…", detail: session.name, icon: "pencil")) {
@@ -242,7 +242,7 @@ struct CommandPalette: View {
         commands.append(Command(item: PaletteItem(id: "new", title: "New task", icon: "plus", shortcut: "⌘N")) {
             store.selection = .newAgent
         })
-        commands.append(Command(item: PaletteItem(id: "agentman", title: "Today", detail: "what needs you", icon: "sun.max"),
+        commands.append(Command(item: PaletteItem(id: "agentman", title: "Today", detail: "Agents needing attention", icon: "sun.max"),
                                 keywords: "home inbox agentman") {
             openAgentman()
         })
@@ -255,11 +255,11 @@ struct CommandPalette: View {
                 store.openAgentmanChat()
             }
         })
-        commands.append(Command(item: PaletteItem(id: "usage", title: "Usage", detail: "what the agents spent", icon: "chart.xyaxis.line"),
+        commands.append(Command(item: PaletteItem(id: "usage", title: "Usage", detail: "Spend and plan limits", icon: "chart.xyaxis.line"),
                                 keywords: "cost tokens spend money limits") {
             if let editor { editor.showUsage = true } else { store.selection = .usage }
         })
-        commands.append(Command(item: PaletteItem(id: "away", title: "What Happened While I Was Away", icon: "clock.arrow.circlepath"),
+        commands.append(Command(item: PaletteItem(id: "away", title: "Catch-Up Summary", icon: "clock.arrow.circlepath"),
                                 keywords: "summary catch up") {
             store.showAway(since: store.away.last?.since ?? Date().addingTimeInterval(-3600))
         })
@@ -284,7 +284,7 @@ struct CommandPalette: View {
         commands.append(Command(item: PaletteItem(id: "settings", title: "Settings", icon: "gearshape", shortcut: "⌘,")) {
             store.showSettings()
         })
-        commands.append(Command(item: PaletteItem(id: "pair", title: "Connect a Device…", detail: "a phone or tablet", icon: "qrcode"),
+        commands.append(Command(item: PaletteItem(id: "pair", title: "Connect a Device…", detail: "Pair phone or tablet", icon: "qrcode"),
                                 keywords: "pair phone iphone ipad qr code") {
             store.pairingRequested = true
             store.showSettings(.devices)
@@ -295,7 +295,7 @@ struct CommandPalette: View {
                 store.showSettings(page)
             })
         }
-        for (value, title) in [("light", "Use the Light Appearance"), ("dark", "Use the Dark Appearance"), ("system", "Match the Mac's Appearance")] {
+        for (value, title) in [("light", "Light Appearance"), ("dark", "Dark Appearance"), ("system", "Match System Appearance")] {
             commands.append(Command(item: PaletteItem(id: "appearance:" + value, title: title, icon: "circle.lefthalf.filled"),
                                     keywords: "theme mode") {
                 UserDefaults.standard.set(value, forKey: "appearance")

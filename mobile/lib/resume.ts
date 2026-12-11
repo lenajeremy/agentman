@@ -94,10 +94,10 @@ export function canEnd(session: {
 /** What ending it does, for the question that asks (AgentThreadView.endNote). */
 export function endNote(session: { kind: string; inject: string }): string {
   if (session.inject === "tmux" && canResume(session.kind)) {
-    return "If Agentman opened its terminal, this closes it and stops the agent. If you opened it yourself, the agent keeps running there and comes off your list. The conversation stays in the folder's history.";
+    return "Closes the terminal and stops the agent if Agentman started it. Externally opened terminals keep running and are removed from your list. History is kept.";
   }
   if (session.inject && session.inject !== "none") {
-    return "This takes it off your list. The conversation stays in the folder's history, and you can pick it up from there.";
+    return "Removes this session from your list. History is kept and you can resume it later.";
   }
-  return "This takes it off your list. If it's still open in a terminal, it keeps running there.";
+  return "Removes this session from your list. If open in a terminal, it keeps running there.";
 }

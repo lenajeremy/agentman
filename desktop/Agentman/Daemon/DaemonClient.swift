@@ -24,7 +24,7 @@ final class DaemonClient: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case .notConnected: "Not connected to am serve."
-            case .timedOut: "am serve did not answer in time."
+            case .timedOut: "Timed out waiting for am serve."
             case .closed: "The connection to am serve closed."
             case .pathTooLong: "The socket path is too long."
             }

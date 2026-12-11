@@ -78,7 +78,7 @@ final class SlashCommands {
             case .failure(let failure):
                 askedAt = nil
                 problem = failure.message.contains("unsupported request")
-                    ? "Update agentman on your Mac to use commands here."
+                    ? "Update Agentman to use slash commands here."
                     : failure.message
             }
             refresh()

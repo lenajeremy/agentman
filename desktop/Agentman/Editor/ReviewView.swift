@@ -154,7 +154,7 @@ struct ReviewDiff: View {
             header
             Rectangle().fill(EditorInk.line).frame(height: 1)
             if let diff, changes.isEmpty {
-                Text(diff.isEmpty ? "No line changes here: it may be a picture, or only its mode changed." : "Nothing to show.")
+                Text(diff.isEmpty ? "No diff available (binary file or permissions change only)." : "Nothing to show.")
                     .font(Fonts.sans(13))
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -276,7 +276,7 @@ struct ReviewDiff: View {
                 .font(Fonts.sans(12.5, .medium))
                 .foregroundStyle(Palette.text)
                 .padding(.leading, 10)
-                .help("The file, to edit")
+                .help("Open in editor")
         }
         .padding(.horizontal, 14)
         .frame(height: 34)
@@ -348,7 +348,7 @@ private struct ReviewFooter: View {
             } label: {
                 HStack(spacing: 8) {
                     LookedBox(on: looked)
-                    Text("Looked at this file").font(Fonts.sans(12.5)).foregroundStyle(Palette.text)
+                    Text("Mark as reviewed").font(Fonts.sans(12.5)).foregroundStyle(Palette.text)
                 }
                 .contentShape(Rectangle())
             }
@@ -369,7 +369,7 @@ private struct ReviewFooter: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut("]", modifiers: .command)
             } else {
-                Text(paths.count == 1 ? "The only file" : "The last file").font(Fonts.sans(12.5)).foregroundStyle(Palette.faint)
+                Text(paths.count == 1 ? "Only changed file" : "Last file").font(Fonts.sans(12.5)).foregroundStyle(Palette.faint)
             }
         }
         .padding(.horizontal, 14)
@@ -455,7 +455,7 @@ private struct ReviewChangeHeader: View, Equatable {
                     .buttonStyle(.plain)
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
-                    .help("Put these lines back as they were")
+                    .help("Revert this change")
             }
         }
         .padding(.horizontal, 14)
@@ -487,7 +487,7 @@ private struct ReviewFoldButton: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Show them")
+        .help("Expand")
     }
 }
 

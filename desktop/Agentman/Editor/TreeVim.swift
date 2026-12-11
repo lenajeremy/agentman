@@ -255,11 +255,11 @@ extension EditorStore {
         let isFolder = name.hasSuffix("/")
         let parts = name.split(separator: "/").map(String.init)
         guard !parts.isEmpty, !parts.contains(where: { $0 == "." || $0 == ".." || $0.contains(":") }) else {
-            return "That isn't a name."
+            return "Invalid name."
         }
         let relative = ([folder].filter { !$0.isEmpty } + parts).joined(separator: "/")
         let url = root.appendingPathComponent(relative)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return "\(parts.joined(separator: "/")) is already there." }
+        guard !FileManager.default.fileExists(atPath: url.path) else { return "\(parts.joined(separator: "/")) already exists." }
         // The first folder on the way that isn't there yet: undo takes it,
         // and all that was made in it, away.
         var made = url
@@ -334,7 +334,7 @@ extension EditorStore {
         pasteboard.clearContents()
         pasteboard.writeObjects(paths.map { root.appendingPathComponent($0) as NSURL })
         let what = paths.count == 1 ? (paths[0] as NSString).lastPathComponent : "\(paths.count) items"
-        flash(cut ? "Cut \(what): p moves it" : "Copied \(what): p pastes it")
+        flash(cut ? "Cut \(what) — press p to move" : "Copied \(what) — press p to paste")
     }
 
     /// p: puts what was taken into the folder under the cursor. Copies get
@@ -359,9 +359,9 @@ extension EditorStore {
             if clipboard.cut {
                 let destination = folder.isEmpty ? name : folder + "/" + name
                 if destination == path { continue }
-                if destination.hasPrefix(path + "/") { return "\(name) can't go inside itself." }
+                if destination.hasPrefix(path + "/") { return "Can't move \(name) into itself." }
                 guard !manager.fileExists(atPath: root.appendingPathComponent(destination).path) else {
-                    return "\(name) is already in \(folder.isEmpty ? self.name : folder)."
+                    return "\(name) already exists in \(folder.isEmpty ? self.name : folder)."
                 }
                 do {
                     try manager.moveItem(at: source, to: root.appendingPathComponent(destination))
@@ -604,7 +604,7 @@ struct TreeCreateBar: View {
                     store.focusTree()
                     return .handled
                 }
-            Text("End with / for a folder. Return makes it, Escape cancels.")
+            Text("End with / to create a folder. Return to create, Esc to cancel.")
                 .font(Fonts.sans(10.5))
                 .foregroundStyle(Palette.faint)
         }
@@ -726,23 +726,23 @@ struct TreeKeysSheet: View {
         ("Move", [
             ("j  k", "Down, up"),
             ("gg  G", "Top, bottom"),
-            ("l  o", "Open the file, or the folder"),
-            ("⏎", "Open the file; open or close the folder"),
-            ("h", "Close the folder, or go to it"),
-            ("/", "Filter the files"),
-            ("⌃B  ⌃W l", "To the editor (⌃B, ⌃W h back)"),
+            ("l  o", "Open file or expand folder"),
+            ("⏎", "Open file; toggle folder"),
+            ("h", "Collapse folder or go to parent"),
+            ("/", "Filter files"),
+            ("⌃B  ⌃W l", "Focus editor (⌃B or ⌃W h to return)"),
         ]),
         ("Files", [
             ("a", "New file; end with / for a folder"),
             ("r", "Rename"),
-            ("d", "Move to the Trash (y to confirm)"),
+            ("d", "Move to Trash (y to confirm)"),
             ("y  c", "Copy"),
-            ("x", "Cut, to move"),
-            ("p", "Paste into the folder"),
-            ("Y  gy", "Copy the relative, full path"),
-            ("u  ⌃R", "Undo, redo (⌘Z, ⇧⌘Z too)"),
-            ("␣  v", "Mark, for several at once"),
-            ("Esc", "Clear the filter, marks, clipboard"),
+            ("x", "Cut"),
+            ("p", "Paste into folder"),
+            ("Y  gy", "Copy relative or full path"),
+            ("u  ⌃R", "Undo, redo (⌘Z, ⇧⌘Z)"),
+            ("␣  v", "Toggle selection mark"),
+            ("Esc", "Clear filter, marks, clipboard"),
         ]),
     ]
 

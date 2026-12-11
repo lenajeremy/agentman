@@ -333,7 +333,7 @@ export default function UsageScreen() {
       <View style={styles.bar}>
         <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={() => router.back()} />
         {/* The range is the usage's: limits are as they are now. */}
-        {onLimits ? null : <GlassMenuPill text={rangeName(days)} label="Range" title="Show what was spent in" groups={[ranges]} top={insets.top + BAR} />}
+        {onLimits ? null : <GlassMenuPill text={rangeName(days)} label="Range" title="Time range" groups={[ranges]} top={insets.top + BAR} />}
       </View>
       <ScrollView
         contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
@@ -373,14 +373,14 @@ export default function UsageScreen() {
             ) : limitsProblem ? (
               <Problem text={limitsProblem} onRetry={() => void loadLimits(true)} />
             ) : (
-              <Reading text="Reading what is left of each plan…" />
+              <Reading text="Loading plan limits…" />
             )
           ) : usage ? (
             <>
               {missingUsageNotes.length > 0 ? <Text style={[styles.note, styles.partial]}>{missingUsageNotes.join(" · ")}.</Text> : null}
               {!hasUsageData(usage) ? (
                 <Text style={[styles.note, styles.empty]}>
-                  {days === 0 ? "Nothing used yet." : `Nothing used in the ${rangeName(days).toLowerCase()}.`}
+                  {days === 0 ? "No usage recorded yet." : `No usage in the ${rangeName(days).toLowerCase()}.`}
                 </Text>
               ) : (
                 <UsagePage usage={usage} metric={metric === "tokens" ? "tokens" : "cost"} />
@@ -389,7 +389,7 @@ export default function UsageScreen() {
           ) : usageProblem ? (
             <Problem text={usageProblem} onRetry={() => void load(days)} />
           ) : (
-            <Reading text="Reading what the agents spent…" />
+            <Reading text="Loading usage…" />
           )}
         </View>
       </ScrollView>
@@ -479,7 +479,7 @@ export function UsagePage({ usage, metric, pointing }: { usage: Usage; metric: M
     <View>
       {usage.skipped ? (
         <Text style={[styles.note, styles.partial]}>
-          {usage.skipped === 1 ? "1 record couldn't be read" : `${usage.skipped.toLocaleString("en-US")} records couldn't be read`}; usage may be short.
+          {usage.skipped === 1 ? "1 record couldn't be read" : `${usage.skipped.toLocaleString("en-US")} records couldn't be read`}; totals may be incomplete.
         </Text>
       ) : null}
 
@@ -488,7 +488,7 @@ export function UsagePage({ usage, metric, pointing }: { usage: Usage; metric: M
           {cost ? money(sum(usage.cost)) : tokens(sum(usage.tokens))}
         </Text>
         <Text style={styles.detail}>
-          {sessions(usage.sessions)}{cost ? " · what it would cost on the API" : " · processed"}
+          {sessions(usage.sessions)}{cost ? " · est. API cost" : " · processed"}
         </Text>
       </View>
 
@@ -692,7 +692,7 @@ function Chart({ usage, metric, kinds, dark, pointing }: {
           </View>
         </View>
       ) : null}
-      <Text style={styles.hint}>Touch the chart to read any {unitNoun(unit).toLowerCase()}.</Text>
+      <Text style={styles.hint}>Tap the chart to inspect any {unitNoun(unit).toLowerCase()}.</Text>
     </View>
   );
 }
@@ -715,8 +715,8 @@ function ByKind({ usage, metric, dark }: { usage: Usage; metric: Metric; dark: b
   const source = cost ? usage.cost : usage.tokens;
   const colors = kindColors(dark);
   const kinds = [
-    { name: "Reading the cache", value: source.cacheRead, color: colors.cacheRead },
-    { name: "Writing the cache", value: source.cacheWrite, color: colors.cacheWrite },
+    { name: "Cache read", value: source.cacheRead, color: colors.cacheRead },
+    { name: "Cache write", value: source.cacheWrite, color: colors.cacheWrite },
     { name: "Output", value: source.output, color: colors.output },
     { name: "Uncached input", value: source.input, color: colors.input },
   ];
@@ -759,7 +759,7 @@ function Breakdown({ usage, metric, by }: { usage: Usage; metric: Metric; by: "m
             name: model.model || "Unknown model",
             mono: true,
             value: cost ? (model.priced ? money(model.cost) : "—") : tokens(sum(model.tokens)),
-            detail: [agentLabel(model.kind).name, other, note, cost && !model.priced ? "no known price" : ""].filter(Boolean).join(" · "),
+            detail: [agentLabel(model.kind).name, other, note, cost && !model.priced ? "unpriced" : ""].filter(Boolean).join(" · "),
           };
         })
     : [...(usage.buckets ?? [])].reverse().flatMap((bucket) => {
@@ -788,7 +788,7 @@ function Breakdown({ usage, metric, by }: { usage: Usage; metric: Metric; by: "m
           <Text style={styles.breakdownValue}>{row.value}</Text>
         </View>
       ))}
-      {rows.length === 0 ? <Text style={[styles.note, styles.nothing]}>Nothing to break down.</Text> : null}
+      {rows.length === 0 ? <Text style={[styles.note, styles.nothing]}>No usage data for this period.</Text> : null}
     </View>
   );
 }

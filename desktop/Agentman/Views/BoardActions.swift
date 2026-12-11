@@ -6,15 +6,15 @@ import SwiftUI
 enum ShipCheck {
     static func reason(session: Session, git: GitState?, check: Verification?) -> String? {
         if session.state != .idle || session.question != nil { return "Still working" }
-        if check?.state == "failed" { return "Its tests fail" }
+        if check?.state == "failed" { return "Tests failing" }
         if check?.state == "checking" { return "Still being checked" }
         guard let git else { return "Not in a git repository" }
         guard let branch = git.branch else { return "No branch checked out" }
-        if protected(branch, git) { return "On \(branch), which is yours to push" }
+        if protected(branch, git) { return "On protected branch \(branch)" }
         if let upstream = git.upstream, let tracked = upstream.split(separator: "/", maxSplits: 1).last, protected(String(tracked), git) {
-            return "Tracks \(upstream), which is yours to push"
+            return "Tracks protected branch \(upstream)"
         }
-        if git.behind > 0 { return "Behind its upstream" }
+        if git.behind > 0 { return "Behind upstream" }
         if git.upstream == nil, git.remote == nil { return "No remote to push to" }
         if git.changes == 0, git.ahead == 0, git.aheadOfDefault == 0 { return "Nothing to ship" }
         return nil
@@ -69,7 +69,7 @@ struct BoardCommitSheet: View {
             case .loading:
                 HStack(spacing: 8) {
                     Loader(size: 11)
-                    Text("Reading the changes")
+                    Text("Loading changes…")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                 }
@@ -169,7 +169,7 @@ struct BoardCommitSheet: View {
         }
         if commit == nil {
             return hidden > 0
-                ? "Only files holding secrets are left, and those aren't committed from here."
+                ? "Only secret files remain; they can't be committed here."
                 : "Everything here is already committed."
         }
         return GitAction.quick(git).hint ?? "Saved on \(git.branch ?? "this branch")."
@@ -246,7 +246,7 @@ struct ShipSheet: View {
                 Text("Ship finished work")
                     .font(Fonts.sans(15, .semibold))
                     .foregroundStyle(Palette.text)
-                Text("Each one is committed, pushed and opened as a pull request. Default branches are left to you.")
+                Text("Commits, pushes, and opens a pull request for each ready branch. Default branches are skipped.")
                     .font(Fonts.sans(12.5))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -258,7 +258,7 @@ struct ShipSheet: View {
                     } else if !loaded {
                         HStack(spacing: 8) {
                             Loader(size: 11)
-                            Text("Reading where each one stands")
+                            Text("Checking branch status…")
                                 .font(Fonts.sans(12.5))
                                 .foregroundStyle(Palette.muted)
                         }
@@ -317,7 +317,7 @@ struct ShipSheet: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 10))
                     .foregroundStyle(Palette.needsYou)
-                    .help(check.summary ?? "Agentman's check found something")
+                    .help(check.summary ?? "Verification found issues")
             }
         }
         .padding(.vertical, 5)
@@ -408,7 +408,7 @@ struct TonightButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Work lined up for tonight")
+        .help("Overnight queue")
         .accessibilityLabel("Tonight's queue")
         .popover(isPresented: $open, arrowEdge: .bottom) { TonightPanel() }
     }
@@ -456,12 +456,12 @@ private struct TonightPanel: View {
                                 .foregroundStyle(Palette.muted)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Remove from tonight")
+                        .accessibilityLabel("Remove from queue")
                     }
                 }
             }
             if !store.manager.queue.isEmpty { Divider() }
-            TextField("What should happen tonight?", text: $task, axis: .vertical)
+            TextField("Add a task for tonight…", text: $task, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .font(Fonts.sans(13))
                 .lineLimit(2...5)

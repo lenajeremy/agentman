@@ -38,7 +38,7 @@ export default function PermissionsSettings() {
   if (!settings) {
     return (
       <SettingsPage title="Permissions">
-        <Problem text="Agentman's settings haven't arrived from your Mac yet." />
+        <Problem text="Waiting for Agentman settings from your Mac." />
       </SettingsPage>
     );
   }
@@ -50,13 +50,13 @@ export default function PermissionsSettings() {
   const setKind = (key: keyof Kinds, on: boolean) => save({ approve: { ...kinds, [key]: on } });
 
   return (
-    <SettingsPage title="Permissions" intro="What Agentman answers for you the moment an agent asks, and what always waits for you.">
+    <SettingsPage title="Permissions" intro="Choose which requests Agentman auto-approves and which always ask you.">
       <Section>
-        <SwitchRow label="Approve low-risk requests for me" detail="Agentman answers these itself and tells you in a line."
+        <SwitchRow label="Approve low-risk requests for me" detail="Agentman approves these automatically and logs a summary."
           value={settings.autoApprove} onChange={(autoApprove) => save({ autoApprove })} />
       </Section>
 
-      <Section label="Agentman may approve" footer="Inside the agent's own folder, and never anything that touches keys or credentials.">
+      <Section label="Agentman may approve" footer="Limited to the project folder; never includes keys or credentials.">
         <SwitchRow label="Reading and searching files" value={kinds.reads} disabled={!settings.autoApprove}
           onChange={(on) => setKind("reads", on)} />
         <Divider />
@@ -71,7 +71,7 @@ export default function PermissionsSettings() {
       </Section>
 
       <Section label="Your rules"
-        footer="An “Always ask” rule wins over everything. No rule lets an agent touch keys and credentials or run anything as root. Use * for anything and ? for one character.">
+        footer="“Always ask” rules take priority. Rules never allow accessing credentials or running as root. Supports * and ? wildcards.">
         {rules.length === 0 && !adding ? <Text style={styles.empty}>No rules yet.</Text> : null}
         {rules.map((rule, index) => (
           <View key={`${rule.action}-${rule.kind}-${rule.pattern}-${rule.folder ?? ""}`}>
@@ -169,7 +169,7 @@ function TryIt() {
     setResult(await manager.checkPermission(kind, target.trim(), folder.trim() || "~"));
   };
   return (
-    <Section label="Try it" footer="What Agentman would do if an agent asked this now, under the settings as saved.">
+    <Section label="Try it" footer="Test how your saved rules handle a sample request.">
       <Segmented options={RULE_KINDS.slice(0, 4).map(({ value, label }) => ({ value, label: label.split(" ")[0] }))}
         value={kind} onChange={setKind} />
       <Field value={target} onChangeText={setTarget} placeholder="git push origin main" mono autoCapitalize="none"
@@ -188,8 +188,8 @@ function TryIt() {
           {typeof result === "string"
             ? result
             : result.auto
-              ? `Agentman would approve it: ${result.summary}.`
-              : `It would wait for you: ${result.reason ?? result.summary}.`}
+              ? `Would auto-approve: ${result.summary}.`
+              : `Requires your approval: ${result.reason ?? result.summary}.`}
         </Text>
       ) : null}
     </Section>

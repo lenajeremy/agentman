@@ -33,7 +33,7 @@ struct SidebarRail: View {
                     .frame(width: Self.tile, height: Self.tile)
                     .background(SidebarInk.fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
-            RailTile(help: "Today: what needs you", selected: store.selection == .manager || store.selection == nil) {
+            RailTile(help: "Today", selected: store.selection == .manager || store.selection == nil) {
                 store.selection = .manager
             } label: {
                 // The app's icon has room around its square, as every Mac
@@ -72,7 +72,7 @@ struct SidebarRail: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
-            RailTile(help: "Usage: what the agents spent", selected: store.selection == .usage) {
+            RailTile(help: "Usage & limits", selected: store.selection == .usage) {
                 store.selection = .usage
             } label: {
                 RailSymbol(name: "chart.xyaxis.line")
@@ -421,7 +421,7 @@ struct SidebarEdge: View {
                 folded = false
                 width = Sidebar.defaultWidth
             }
-            .help(folded ? "Drag to open the sidebar" : "Drag to resize; narrower folds it")
+            .help(folded ? "Drag to expand sidebar" : "Drag to resize or collapse sidebar")
             .accessibilityHidden(true)
     }
 }

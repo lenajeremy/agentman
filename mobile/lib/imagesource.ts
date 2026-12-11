@@ -81,7 +81,7 @@ export async function fitProjectPicture(picture: { data: string; type: string })
       return { data: saved.base64, type: each.type, uri: `data:image/${each.type};base64,${saved.base64}` };
     }
   }
-  throw new Error("That picture has too much detail to use. Try a simpler one.");
+  throw new Error("Image file is too large to send. Try a smaller image.");
 }
 
 /**

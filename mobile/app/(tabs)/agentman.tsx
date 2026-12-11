@@ -126,7 +126,7 @@ function AgentmanScreen() {
   const confirmNewChat = () => {
     Alert.alert(
       "Start a new chat?",
-      "This conversation is set aside, and Agentman keeps what matters from it in its private notes. Cards still waiting stay.",
+      "Starts a new conversation. Agentman saves key context to private notes, and open cards stay.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -171,8 +171,8 @@ function AgentmanScreen() {
           : manager.thinking
             ? deviceLabel ? `${deviceLabel} · Thinking…` : "Thinking…"
             : manager.schedules.length > 0
-              ? `Watches your agents for you · ${manager.schedules.length} scheduled`
-              : deviceLabel ? `Watches your agents on ${deviceLabel}` : "Watches your agents for you"}
+              ? `Monitors your agents · ${manager.schedules.length} scheduled`
+              : deviceLabel ? `Monitors your agents on ${deviceLabel}` : "Monitors your agents"}
         actions={[
           ...(manager.schedules.length > 0
             ? [{ icon: "clock" as const, label: `${manager.schedules.length} scheduled`, onPress: () => setSchedulesOpen((open) => !open) }]
@@ -218,7 +218,7 @@ function AgentmanScreen() {
                 )}
                 <Text style={styles.emptyTitle}>Ask Agentman about your agents</Text>
                 <Text style={styles.emptyText}>
-                  What everyone is doing, what changed, what needs you. It reads them so you don't have to.
+                  Track what your agents are doing, what changed, and what needs your input.
                 </Text>
               </>
             ) : (
@@ -244,8 +244,8 @@ function AgentmanScreen() {
             <Feather name="key" size={14} color={color.muted} />
             <View style={styles.noticeBody}>
               <Text style={styles.noticeText}>
-                {settings?.provider === "gemini" ? "This model runs on your Gemini API key" : "This model runs on your Anthropic API key"}.
-                Add it in Agentman on your Mac; it never leaves the Mac.
+                {settings?.provider === "gemini" ? "This model uses your Gemini API key." : "This model uses your Anthropic API key."}{" "}
+                Add it in Agentman on your Mac — it stays on your Mac.
               </Text>
               {settings ? (
                 <MotionPressable onPress={() => setModelMenu(true)} pressedScale={0.96} hitSlop={6} style={styles.noticeButton} accessibilityRole="button">
@@ -342,7 +342,7 @@ function AgentmanScreen() {
           onDismiss={() => setModelMenu(false)}
           bottom={composerHeight + space.xs}
           align="right"
-          title="Agentman runs on"
+          title="Model"
           items={modelItems}
         />
       ) : null}

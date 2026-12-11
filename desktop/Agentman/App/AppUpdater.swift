@@ -144,7 +144,7 @@ final class AppUpdater: NSObject {
                 let ago = RelativeDateTimeFormatter().localizedString(for: lastChecked, relativeTo: now)
                 return "Last checked for updates \(ago)."
             }
-            return automatic ? "Checks for updates every day." : "Doesn't check for updates by itself."
+            return automatic ? "Checks for updates every day." : "Automatic update checks are off."
         case .checking:
             return "Checking for updates…"
         case .upToDate:

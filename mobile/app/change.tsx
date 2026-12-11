@@ -163,10 +163,10 @@ export default function ChangeScreen() {
         ) : diff === null ? (
           <View style={styles.loading}>
             <Loader size={12} />
-            <Text style={styles.loadingText}>Reading the changes…</Text>
+            <Text style={styles.loadingText}>Loading changes…</Text>
           </View>
         ) : binary ? (
-          <Text style={styles.note}>This file isn't text, so its changes can't be shown here.</Text>
+          <Text style={styles.note}>Binary file — changes can't be shown here.</Text>
         ) : changes.length === 0 ? (
           <Text style={styles.note}>Nothing in this file has changed since its last commit.</Text>
         ) : (
@@ -218,12 +218,12 @@ export default function ChangeScreen() {
           style={[styles.looked, !entry && styles.dim]}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: looked, disabled: !entry }}
-          accessibilityLabel="Looked at this file"
+          accessibilityLabel="Mark as reviewed"
         >
           <View style={[styles.box, looked && styles.boxOn]}>
             {looked ? <Feather name="check" size={13} color={color.onPrimary} /> : null}
           </View>
-          <Text style={styles.lookedText}>Looked at this file</Text>
+          <Text style={styles.lookedText}>Reviewed</Text>
         </MotionPressable>
         <MotionPressable
           onPress={() =>

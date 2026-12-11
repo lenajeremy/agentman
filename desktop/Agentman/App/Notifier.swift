@@ -36,10 +36,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = "\(agentName ?? card.agentName) needs you"
             content.body = [card.title, card.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
             if card.suggested != nil {
-                content.subtitle = "Agentman marked its pick for you to confirm"
+                content.subtitle = "Suggested answer ready to confirm"
             }
         } else if entry.role == "brief" || entry.role == "agent" {
-            content.title = entry.role == "agent" ? "\(agentName ?? "An agent") says" : "Agentman"
+            content.title = entry.role == "agent" ? (agentName ?? "Agent") : "Agentman"
             content.body = entry.text
             if let sessionId = entry.sessionId,
                let encoded = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
@@ -83,7 +83,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = "devices"
         content.sound = .default
         content.title = "New device paired with this Mac"
-        content.body = "\(name) can now reach your agents. Not yours? Remove it in Settings › Devices."
+        content.body = "\(name) can now access your agents. Don't recognize it? Remove it in Settings › Your phone."
         content.userInfo = ["link": "agentman://settings/devices"]
         let request = UNNotificationRequest(identifier: "device-paired-" + UUID().uuidString, content: content, trigger: nil)
         Task {

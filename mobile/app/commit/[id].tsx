@@ -306,7 +306,7 @@ export default function CommitScreen() {
                 />
               ) : null}
               {result?.truncated ? (
-                <Text style={styles.note}>Showing the first files only.</Text>
+                <Text style={styles.note}>Some files are omitted.</Text>
               ) : null}
               {hidden > 0 ? (
                 <Text style={styles.note}>

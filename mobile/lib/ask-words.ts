@@ -29,22 +29,22 @@ export function askHeadline(question: Question): string {
   const title = question.title?.trim() ?? "";
   if (isApproval(question)) {
     for (const [pattern, words] of HEADLINES) if (pattern.test(title)) return words;
-    return title ? `Wants your OK: ${title}` : question.prompt || "Wants your OK";
+    return title ? `Needs approval: ${title}` : question.prompt || "Needs approval";
   }
-  return question.prompt || title || "Asks you something";
+  return question.prompt || title || "Has a question";
 }
 
 /** What an agent is asking for, in a few words after "Needs you ·":
- *  "wants to run a command", "asks a question"; "wants your OK" for a
+ *  "wants to run a command", "has a question"; "needs approval" for a
  *  prompt of a kind not named here. */
 export function askShort(question: Question | undefined): string {
   if (!question) return "waiting on you";
-  if (!isApproval(question)) return "asks a question";
+  if (!isApproval(question)) return "has a question";
   const title = question.title?.trim() ?? "";
   for (const [pattern, words] of HEADLINES) {
     if (pattern.test(title)) return words.charAt(0).toLowerCase() + words.slice(1);
   }
-  return "wants your OK";
+  return "needs approval";
 }
 
 /** A Bash approval's command, on its own, for the `$` line; the rest of its

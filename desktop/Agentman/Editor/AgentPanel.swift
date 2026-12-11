@@ -269,7 +269,7 @@ private struct PanelAgentList: View {
                     ForEach(elsewhere) { row($0) }
                 }
                 if running.isEmpty {
-                    Text("No agents are running. Ask Agentman, or start one from its window.")
+                    Text("No agents running. Ask Agentman or start one from the main window.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 10)
@@ -382,7 +382,7 @@ private struct PanelGone: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("This agent isn't running any more.")
+            Text("This agent is no longer running.")
                 .font(TextStyle.body)
                 .foregroundStyle(Palette.textSecondary)
             Button("All Agents", action: back)

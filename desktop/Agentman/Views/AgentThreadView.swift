@@ -200,7 +200,7 @@ struct AgentThreadView: View {
                 Button("Take Over") { move() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Its terminal closes, and the conversation carries on here.")
+                Text("Closes its terminal window and continues the conversation here.")
             }
             .onChange(of: session.inject) { _, inject in
                 if showTerminalWhenReady, inject == "tmux" {
@@ -212,9 +212,9 @@ struct AgentThreadView: View {
                 Button("Remove Worktree", role: .destructive) { removeWorktree(force: false) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Its folder, \(session.cwd.replacingOccurrences(of: NSHomeDirectory(), with: "~")), goes. Its branch stays, with any commits on it.")
+                Text("Deletes the worktree folder (\(session.cwd.replacingOccurrences(of: NSHomeDirectory(), with: "~"))). Its Git branch and commits are preserved.")
             }
-            .alert("Remove it anyway?", isPresented: Binding(get: { removeWorktreeAnyway != nil }, set: { if !$0 { removeWorktreeAnyway = nil } })) {
+            .alert("Remove worktree anyway?", isPresented: Binding(get: { removeWorktreeAnyway != nil }, set: { if !$0 { removeWorktreeAnyway = nil } })) {
                 Button("Remove Anyway", role: .destructive) { removeWorktree(force: true) }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -268,7 +268,7 @@ struct AgentThreadView: View {
                     .fixedSize()
             }
             if folderExists { openInMenu }
-            ChromeButton(symbol: "sidebar.right", help: panelOpen ? "Hide the task's panel (⇧⌘E)" : "Review, files and history (⇧⌘E)",
+            ChromeButton(symbol: "sidebar.right", help: panelOpen ? "Hide task panel (⇧⌘E)" : "Review, files and history (⇧⌘E)",
                          active: panelOpen) {
                 panelOpen.toggle()
                 if !panelOpen { panelMaximised = false }
@@ -302,7 +302,7 @@ struct AgentThreadView: View {
             Group {
                 Button("Terminal") { toggleTerminal() }
                     .keyboardShortcut("`", modifiers: .control)
-                Button("Copy the folder's path") { copyPath() }
+                Button("Copy folder path") { copyPath() }
                     .keyboardShortcut("c", modifiers: [.command, .option])
                 Button("Review") {
                     if panelOpen, panelTab == .diff { panelOpen = false } else { panelTab = .diff; panelOpen = true }
@@ -334,18 +334,18 @@ struct AgentThreadView: View {
             .contentShape(Rectangle())
         } content: {
             DropMenuHeading(text: (session.cwd as NSString).abbreviatingWithTildeInPath, mono: true)
-            DropMenuRow("Agentman's editor", symbol: "chevron.left.forwardslash.chevron.right") {
+            DropMenuRow("Agentman Editor", symbol: "chevron.left.forwardslash.chevron.right") {
                 EditorOpener.open(folder: session.cwd, with: openWindow)
             }
-            DropMenuRow(terminalShows ? "Hide the terminal" : "Terminal", symbol: "terminal", trailing: "⌃`") {
+            DropMenuRow(terminalShows ? "Hide terminal" : "Terminal", symbol: "terminal", trailing: "⌃`") {
                 toggleTerminal()
             }
             if sideTerminalShows {
-                DropMenuRow("Move terminal under conversation", symbol: "rectangle.bottomhalf.inset.filled") {
+                DropMenuRow("Dock terminal at bottom", symbol: "rectangle.bottomhalf.inset.filled") {
                     RightPanel.dockTerminal(.bottom)
                 }
             } else {
-                DropMenuRow("Terminal, on the side", symbol: "rectangle.righthalf.inset.filled") {
+                DropMenuRow("Dock terminal on side", symbol: "rectangle.righthalf.inset.filled") {
                     RightPanel.startTerminal(in: session.cwd)
                     RightPanel.dockTerminal(.side)
                 }
@@ -354,15 +354,15 @@ struct AgentThreadView: View {
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
             }
             if session.inject == "tmux" {
-                DropMenuRow(title: "\(AgentName.of(session.kind))'s own terminal", icon: { AgentMark(kind: session.kind, size: 13) }) {
+                DropMenuRow(title: "\(AgentName.of(session.kind)) terminal", icon: { AgentMark(kind: session.kind, size: 13) }) {
                     showAgentTerminal()
                 }
             }
             DropMenuDivider()
-            DropMenuRow("Copy the folder's path", symbol: "doc.on.doc", trailing: "⌥⌘C") { copyPath() }
+            DropMenuRow("Copy folder path", symbol: "doc.on.doc", trailing: "⌥⌘C") { copyPath() }
         }
         .fixedSize()
-        .help("Open the task's folder")
+        .help("Open project folder")
     }
 
     private func copyPath() {
@@ -450,11 +450,11 @@ struct AgentThreadView: View {
                                 }
                                 LatestTurnLine(session: session)
                                 ForEach(Array((session.queued ?? []).enumerated()), id: \.offset) { _, text in
-                                    QueuedBubble(text: text, note: "Waiting for the agent to read it",
+                                    QueuedBubble(text: text, note: "Waiting for agent",
                                                  onSendNow: canSendNow ? { await store.sendQueuedNow(session.id) } : nil)
                                 }
                                 ForEach(Array((store.queued[session.id] ?? []).enumerated()), id: \.offset) { _, message in
-                                    QueuedBubble(text: message.label, note: "Queued: it reaches the agent when its turn ends")
+                                    QueuedBubble(text: message.label, note: "Queued — sends when this turn finishes")
                                 }
                                 // Below the last message, so following the thread
                                 // keeps room above the composer.
@@ -704,10 +704,10 @@ struct AgentThreadView: View {
     /// only watched; nil for the rest.
     nonisolated static func stateLabel(_ session: Session) -> (text: String, help: String)? {
         if session.state == .ended {
-            return ("Ended", "This session has ended. Its conversation is here to read.")
+            return ("Ended", "This session has ended. The transcript is read-only.")
         }
         if !session.canReceive {
-            return ("Watching", "Started outside Agentman: you can follow it here, and message it once it runs through am.")
+            return ("Watching", "Started outside Agentman. You can watch it here, or run it with am to message it.")
         }
         return nil
     }
@@ -723,12 +723,12 @@ struct AgentThreadView: View {
     /// What ending it does, for the question that asks.
     static func endNote(_ session: Session) -> String {
         if session.inject == "tmux" && resumableKinds.contains(session.kind) {
-            return "If Agentman opened its terminal, this closes it and stops the agent. If you opened it yourself, the agent keeps running there and comes off your list. The conversation stays in the folder's history."
+            return "Closes the terminal and stops the agent if Agentman started it. Externally opened terminals keep running and are removed from your list. History is kept."
         }
         if session.canReceive {
-            return "This takes it off your list. The conversation stays in the folder's history, and you can pick it up from there."
+            return "Removes this session from your list. History is kept and you can resume it later."
         }
-        return "This takes it off your list. If it's still open in a terminal, it keeps running there."
+        return "Removes this session from your list. If open in a terminal, it keeps running there."
     }
 
     /// The "…" menu's entry that moves the session: Open in Terminal for one
@@ -901,18 +901,18 @@ private struct ThreadComposerBar: View {
         if !session.canReceive {
             if session.state == .ended { return "This session has ended" }
             // Muse lets one client drive a session: a terminal has this one.
-            if session.kind == "muse" { return "Open in a terminal: close it there to message it from here" }
-            return "Started outside Agentman: start it with am \(session.kind) to message it here"
+            if session.kind == "muse" { return "Open in Terminal — close it there to message here" }
+            return "Started outside Agentman — run am \(session.kind) to message here"
         }
         if let question = session.question {
             if question.takesTypedAnswer { return "Type an answer, or pick one above" }
             return question.isApproval ? "Approve or deny above to continue" : "Pick an answer above to continue"
         }
         if session.inject == "hook" {
-            return "Message \(session.name): it reads it when its turn ends (start it with am \(session.kind) to type in directly)"
+            return "Message \(session.name) (delivers when this turn finishes — run am \(session.kind) for direct input)"
         }
         if session.state == .busy {
-            return "Tell \(AskCard.shortName(session.kind)) something while it works"
+            return "Send a follow-up to \(AskCard.shortName(session.kind))…"
         }
         return "Reply to \(AgentName.of(session.kind))"
     }
@@ -955,7 +955,7 @@ private struct ThreadComposerBar: View {
                 }
                 return
             case .model:
-                store.actionError[session.id] = "Choose a model with the model button, or send /model and its name."
+                store.actionError[session.id] = "Use the model picker, or send /model <name>."
                 return
             case .message:
                 break
@@ -1086,7 +1086,7 @@ private struct ThreadTitle: View {
         .contextMenu {
             Button("Rename…", action: begin)
             if let own = session.originalName {
-                Button("Use the agent's own name, “\(own)”") {
+                Button("Reset name to “\(own)”") {
                     Task { await store.rename(session.id, to: "") }
                 }
             }
@@ -1125,8 +1125,8 @@ private struct TakeOverBar: View {
                 Text("You're watching this session")
                     .font(TextStyle.captionMedium)
                     .foregroundStyle(Palette.text)
-                Text(working ? "It runs in a terminal. You can take it over when this turn ends."
-                             : "It runs in a terminal. Take it over to message it here; its terminal closes.")
+                Text(working ? "Running in Terminal. You can take over once this turn finishes."
+                             : "Running in Terminal. Take over to message it here (closes its terminal window).")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
@@ -1155,11 +1155,11 @@ struct ResumeBar: View {
                 .foregroundStyle(Palette.muted)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(stillRunning ? "Off your list" : "This session has ended")
+                Text(stillRunning ? "Removed from list" : "This session has ended")
                     .font(TextStyle.captionMedium)
                     .foregroundStyle(Palette.text)
-                Text(stillRunning ? "It's still running in the terminal you opened it in. Reply to it there."
-                     : "Its conversation is here to read. Resume it to carry on.")
+                Text(stillRunning ? "Still running in your terminal. Reply there to continue."
+                     : "Session ended. Resume to continue this conversation.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1224,7 +1224,7 @@ private struct ServersMenu: View {
             }
             Button("Cancel", role: .cancel) { stopping = nil }
         } message: {
-            Text("Its process ends. Agentman can't start it again.")
+            Text("Stops the process permanently. It cannot be restarted from Agentman.")
         }
     }
 
@@ -1377,7 +1377,7 @@ private struct EmptyThread: View {
             Text("No messages yet")
                 .font(TextStyle.bodyMedium)
                 .foregroundStyle(Palette.textSecondary)
-            Text(session.canReceive ? "What you send appears here, then the agent's replies." : "Its conversation appears here as it works.")
+            Text(session.canReceive ? "Messages and replies will appear here." : "Conversation output will appear here as the agent works.")
                 .font(TextStyle.caption)
                 .foregroundStyle(Palette.muted)
         }
@@ -1444,7 +1444,7 @@ struct MessageRow: View {
         switch message.role {
         case .user:
             if let text = message.text, MessageRow.isCompactionSummary(text) {
-                FoldedText(label: "Summary of the earlier conversation", text: text)
+                FoldedText(label: "Earlier conversation summary", text: text)
             } else {
                 let sent = SentMessage(message.text ?? "", attached: message.images ?? [])
                 VStack(alignment: .trailing, spacing: 8) {
@@ -1477,7 +1477,7 @@ struct MessageRow: View {
         case .system:
             if message.notice == "limit", message.id != liveLimit {
                 // Over now: a line in the thread, as a compaction is.
-                Text("Hit its usage limit")
+                Text("Usage limit reached")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.faint)
                     .frame(maxWidth: .infinity)
@@ -1514,7 +1514,7 @@ struct TurnNotice: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Palette.error)
             VStack(alignment: .leading, spacing: 3) {
-                Text(limit ? "Out of usage" : "The turn ended with an error")
+                Text(limit ? "Out of usage" : "Turn failed")
                     .font(Fonts.sans(13, .medium))
                     .foregroundStyle(Palette.errorText)
                 Text(text)
@@ -2268,7 +2268,7 @@ private struct QueuedBubble: View {
                         .buttonStyle(.link)
                         .font(TextStyle.caption)
                         .disabled(sending)
-                        .help("Sends every waiting message now instead of when this step ends")
+                        .help("Send all queued messages now")
                     }
                 }
             }
@@ -2356,19 +2356,19 @@ struct Composer: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled || attachments.wrappedValue.count >= Attachments.maxCount)
-                    .help("Attach images (or paste or drop them)")
+                    .help("Attach images or files")
                 }
                 if !modes.isEmpty, let session {
                     // Muse's mode is its reasoning effort, unknown until set.
                     switchMenu(values: modes, current: session.mode, label: SessionLabels.mode,
                                unset: session.kind == "muse" ? "Effort" : "Choose",
-                               help: session.kind == "muse" ? "Switch Muse's reasoning effort" : "Switch the agent's mode") { value in
+                               help: session.kind == "muse" ? "Change reasoning effort" : "Switch mode") { value in
                         Task { await apply(model: false, value) }
                     }
                 }
                 Spacer(minLength: 8)
                 if !models.isEmpty, let session {
-                    switchMenu(values: models, current: session.model, label: SessionLabels.model, help: "Switch the agent's model") { value in
+                    switchMenu(values: models, current: session.model, label: SessionLabels.model, help: "Switch model") { value in
                         if session.modelScope == "default" {
                             confirming = value
                         } else {
@@ -2541,8 +2541,8 @@ struct Composer: View {
                 }
             }
             .buttonStyle(.brandSecondary)
-            .help("Stop the agent's turn")
-            .accessibilityLabel("Stop the agent's turn")
+            .help("Stop current turn")
+            .accessibilityLabel("Stop current turn")
         } else {
             Button(action: sendNow) {
                 Image(systemName: "arrow.up")
@@ -2597,7 +2597,7 @@ private struct AgentReply: View {
             }
             .buttonStyle(.plain)
             .opacity(hovering || copied ? 1 : 0)
-            .help(copied ? "Copied" : "Copy the reply")
+            .help(copied ? "Copied" : "Copy reply")
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

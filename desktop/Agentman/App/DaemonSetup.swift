@@ -353,7 +353,7 @@ final class DaemonSetup {
         let log = summary?.log ?? log
         if let summary, summary.ok == true {
             guard (summary.apiLevel ?? 0) >= required else {
-                var message = "am serve \(summary.version ?? "") still answers as too old for this app."
+                var message = "am serve \(summary.version ?? "") is still too old for this version of Agentman."
                 if let kept = steps.first(where: { $0.step == "binary" })?.detail, kept.contains("kept") {
                     message += " " + kept.prefix(1).uppercased() + kept.dropFirst() + "."
                 }
@@ -362,10 +362,10 @@ final class DaemonSetup {
             return .finished(summary)
         }
         if let failed = steps.first(where: \.didFail) {
-            return .failed(Failure(message: failed.detail ?? "It didn't say why.", step: failed.step, log: log))
+            return .failed(Failure(message: failed.detail ?? "No error details were returned.", step: failed.step, log: log))
         }
         let said = plain(exit.error)
-        return .failed(Failure(message: said.isEmpty ? "am setup stopped without saying why." : said, step: nil, log: log))
+        return .failed(Failure(message: said.isEmpty ? "am setup exited without reporting an error." : said, step: nil, log: log))
     }
 
     /// am's error as a sentence: without the "am: setup: " it starts with.
@@ -410,7 +410,7 @@ final class DaemonSetup {
         upgrading = false
         if !exit.succeeded {
             let said = Self.plain(exit.error)
-            upgradeProblem = said.isEmpty ? "am upgrade didn't work." : said
+            upgradeProblem = said.isEmpty ? "am upgrade failed." : said
         }
         await readVersions()
     }
@@ -461,22 +461,22 @@ final class DaemonSetup {
         let managedDaemon = daemon.install == "managed"
         if (daemon.apiLevel ?? 0) < required {
             if allowed {
-                status.detail = place + ". Too old for this version of the app" +
-                    (managedDaemon ? "." : "; the app's own copy takes its place.")
+                status.detail = place + ". Too old for this app version" +
+                    (managedDaemon ? "." : "; upgrading switches to the bundled copy.")
                 status.action = .setUp("Upgrade")
             } else {
-                status.detail = place + ". Too old for this version of the app: run \(daemon.upgrade ?? "am upgrade") in a terminal."
+                status.detail = place + ". Too old for this app version: run \(daemon.upgrade ?? "am upgrade") in Terminal."
                 status.action = daemon.upgrade.map { ServeStatus.Action.copy($0) }
             }
         } else if managedDaemon, allowed, let managed, let bundled, Release.before(managed.version, bundled.version) {
-            status.detail = place + ". This app carries \(bundled.version)."
+            status.detail = place + ". App includes \(bundled.version)."
             status.action = .setUp("Upgrade")
         } else if let latest = daemon.latest, (daemon.behind ?? 0) > 0 {
             if managedDaemon, allowed {
-                status.detail = place + ". \(latest) is out."
+                status.detail = place + ". Version \(latest) is available."
                 status.action = .upgrade
             } else {
-                status.detail = "\(latest) is out. Run \(daemon.upgrade ?? "the upgrade") in a terminal."
+                status.detail = "Version \(latest) is available. Run \(daemon.upgrade ?? "the upgrade command") in Terminal."
                 status.action = daemon.upgrade.map { ServeStatus.Action.copy($0) }
             }
         } else {
@@ -488,12 +488,12 @@ final class DaemonSetup {
     /// Where the daemon's am came from, as DaemonInfo.install says it.
     nonisolated static func place(_ install: String?) -> String {
         switch install {
-        case "managed": "Run by Agentman for Mac from ~/.agentman/bin/am"
-        case "app": "Run from inside the app"
+        case "managed": "Managed by Agentman at ~/.agentman/bin/am"
+        case "app": "Running from inside the app bundle"
         case "homebrew": "Installed with Homebrew"
         case "npm": "Installed with npm"
-        case "download": "Installed with the install script, or by hand"
-        default: "An am from before this app"
+        case "download": "Installed manually or via install script"
+        default: "Older am installation"
         }
     }
 
@@ -589,32 +589,32 @@ final class DaemonSetup {
     nonisolated static func commandStatus(tools: ShellTools?, managed: String, managedThere: Bool, allowed: Bool,
                                           folders: (preferred: String, fallback: String), userHome: String,
                                           writable: (String) -> Bool) -> CommandStatus {
-        guard let tools else { return CommandStatus(detail: "Looking…", busy: true) }
+        guard let tools else { return CommandStatus(detail: "Checking…", busy: true) }
         let home = (managed as NSString).abbreviatingWithTildeInPath
         if let am = tools.am {
             if am.real == real(managed) {
-                return CommandStatus(detail: "\(am.path) runs the app's copy, \(home).", installed: true)
+                return CommandStatus(detail: "\(am.path) links to the managed binary (\(home)).", installed: true)
             }
-            return CommandStatus(detail: "\(am.path), \(origin(am.real)). It works with the app's am serve.")
+            return CommandStatus(detail: "\(am.path) (\(origin(am.real))). Compatible with the app's daemon.")
         }
         guard allowed else {
-            return CommandStatus(detail: "Not on your PATH.")
+            return CommandStatus(detail: "Not in PATH.")
         }
         guard managedThere else {
-            return CommandStatus(detail: "Not on your PATH. Set up Agentman first: the command runs the app's copy, \(home).")
+            return CommandStatus(detail: "Not in PATH. Set up Agentman first to install the managed binary (\(home)).")
         }
         let (folder, admin) = linkFolder(path: tools.path, preferred: folders.preferred, fallback: folders.fallback, home: userHome, writable: writable)
-        return CommandStatus(detail: "Not on your PATH. Install links \(folder)/am to the app's copy, \(home)" +
-                             (admin ? ", and asks for your password once." : "."),
+        return CommandStatus(detail: "Not in PATH. Install symlinks \(folder)/am to \(home)" +
+                             (admin ? " (requires administrator password)." : "."),
                              installTo: folder)
     }
 
     /// Where an am came from, by where it really is.
     nonisolated static func origin(_ real: String) -> String {
-        if real.contains(".app/Contents/") { return "inside an app" }
+        if real.contains(".app/Contents/") { return "bundled in app" }
         if real.contains("/Caskroom/") || real.contains("/Cellar/") { return "from Homebrew" }
         if real.contains("/node_modules/") { return "from npm" }
-        return "installed with the install script or by hand"
+        return "installed manually"
     }
 
     /// Install: makes am work in Terminal, with a link to the copy the app
@@ -630,7 +630,7 @@ final class DaemonSetup {
         linkProblem = nil
         // An am the PATH doesn't reach is someone's, and stays.
         if FileManager.default.isExecutableFile(atPath: link), Self.real(link) != Self.real(paths.managed) {
-            linkProblem = "There is already an am at \(link), which your PATH doesn't reach."
+            linkProblem = "An am binary already exists at \(link), which isn't in your PATH."
             return
         }
         linking = true
@@ -640,7 +640,7 @@ final class DaemonSetup {
         case .linked:
             await lookAtShell()
             if shellTools?.am == nil {
-                linkProblem = "Made \(link), but your shell's PATH doesn't include \(folder)."
+                linkProblem = "Created \(link), but \(folder) isn't in your shell's PATH."
             }
         case .cancelled:
             break

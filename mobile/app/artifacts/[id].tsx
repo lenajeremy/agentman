@@ -139,8 +139,8 @@ export default function ArtifactsScreen() {
 
           {sorted.length > 0 ? (
             <Text style={styles.note}>
-              Documents {agent} wrote for you. One marked for review waits until you approve
-              it or ask for changes.
+              Documents created by {agent}. Items marked for review pause the agent until you approve
+              or request changes.
             </Text>
           ) : null}
         </ContentColumn>

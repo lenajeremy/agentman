@@ -157,7 +157,7 @@ export default function Projects() {
       >
         <ScreenHeader
           title="Projects"
-          menu={<GlassMenu icon="filter" label="Show the agents in" title="Show the agents in" groups={menu} top={64} />}
+          menu={<GlassMenu icon="filter" label="Filter projects" title="Filter projects" groups={menu} top={64} />}
           actions={[{ icon: "search", label: "Search", onPress: () => router.push("/search") }]}
         />
         <View style={styles.feed}>
@@ -207,7 +207,7 @@ export default function Projects() {
           {shown.length === 0 && hidden.length > 0 ? (
             <View style={styles.empty}>
               <Text style={styles.emptyTitle}>{hidden.length === 1 ? "Your project is hidden" : "Your projects are hidden"}</Text>
-              <Text style={styles.emptyDetail}>Hidden projects are in the filter above, to open or show again.</Text>
+              <Text style={styles.emptyDetail}>Use the filter above to open or unhide hidden projects.</Text>
             </View>
           ) : null}
           {groups.length === 0 ? (
@@ -218,20 +218,20 @@ export default function Projects() {
                   <Text style={styles.emptyTitle}>
                     {filtered ? `${filtered} is offline` : multiDevice ? "Your Macs are offline" : "Your Mac is offline"}
                   </Text>
-                  <Text style={styles.emptyDetail}>Your projects show here when it reconnects.</Text>
+                  <Text style={styles.emptyDetail}>Your projects will appear here once it reconnects.</Text>
                 </>
               ) : shelved.length > 0 ? (
                 <>
-                  <Text style={styles.emptyTitle}>No agent at work</Text>
-                  <Text style={styles.emptyDetail}>Projects whose agents are archived are in the filter above.</Text>
+                  <Text style={styles.emptyTitle}>No active agents</Text>
+                  <Text style={styles.emptyDetail}>Show archived projects from the filter above.</Text>
                 </>
               ) : (
                 <>
                   <Text style={styles.emptyTitle}>{filtered ? `Nothing on ${filtered}` : "No projects yet"}</Text>
                   <Text style={styles.emptyDetail}>
                     {filtered
-                      ? "No agent is at work on this Mac. Every Mac's are under the filter."
-                      : "A project shows here once an agent works in it. Tap + to start one."}
+                      ? "No active agents on this Mac. Use the filter above to see other Macs."
+                      : "Projects appear here once an agent runs in them. Tap + to start one."}
                   </Text>
                 </>
               )}

@@ -716,7 +716,7 @@ export default function WorkspaceScreen() {
           {olderError ? <Text style={styles.error}>{olderError}</Text> : null}
 
           {tab !== "history" && result?.truncated && (
-            <Text style={styles.note}>Showing the first entries only.</Text>
+            <Text style={styles.note}>Some entries are omitted.</Text>
           )}
           {/* Say what was withheld. This screen once reported "no changes"
               while twenty files sat behind a filter, and nothing on it could

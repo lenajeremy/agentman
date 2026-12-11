@@ -76,7 +76,7 @@ struct ManagerChatView: View {
         .environment(\.chatAutofocus, chatAutofocus)
     }
 
-    static let newChatMessage = "This conversation is set aside, and Agentman keeps what matters from it in its private notes. Cards still waiting stay."
+    static let newChatMessage = "Archives this chat and saves key details to private notes. Pending action cards stay open."
 
     /// The space at either side of the conversation: less in a panel.
     private var gutter: CGFloat { inPanel ? 14 : 36 }
@@ -672,7 +672,7 @@ private struct BriefCard: View {
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
-            CloseButton(help: "Close (or swipe it aside)") {
+            CloseButton(help: "Close (or swipe away)") {
                 Task { _ = await store.manager.close(entry) }
             }
         }
@@ -815,7 +815,7 @@ private struct ManagerComposer: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(attachments.wrappedValue.count >= Attachments.maxCount)
-                .help("Attach images (or paste or drop them)")
+                .help("Attach images")
 
                 MessageField(
                     text: $text,
@@ -920,8 +920,8 @@ private struct KeyBox: View {
                 Text("Agentman needs an API key")
                     .font(TextStyle.bodyMedium)
                     .foregroundStyle(Palette.text)
-                Text("It reads what your agents are doing, answers their routine requests, and tells you what needs you. "
-                     + "It runs on your own \(gemini ? "Gemini" : "Anthropic") key, kept in your Mac's Keychain and only sent to \(gemini ? "Google" : "Anthropic").")
+                Text("Agentman monitors your agents, handles routine requests, and notifies you when you're needed. "
+                     + "Uses your \(gemini ? "Gemini" : "Anthropic") API key, stored in macOS Keychain and sent only to \(gemini ? "Google" : "Anthropic").")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1005,7 +1005,7 @@ struct SchedulesButton: View {
                 .labelStyle(.titleAndIcon)
                 .font(TextStyle.caption)
         }
-        .help("What Agentman has scheduled for itself")
+        .help("Scheduled tasks")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             SchedulesList()
                 .environment(store)
@@ -1025,7 +1025,7 @@ private struct SchedulesList: View {
                 .font(TextStyle.title)
                 .foregroundStyle(Palette.text)
             if store.manager.schedules.isEmpty {
-                Text("Nothing scheduled. Ask Agentman to remind itself, or to watch an agent until it's done.")
+                Text("Nothing scheduled. Ask Agentman to set a reminder or watch an agent until it finishes.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1083,7 +1083,7 @@ private struct SchedulesList: View {
 
     private func when(_ item: ManagerSchedule) -> String {
         let time = item.dueDate.formatted(date: .omitted, time: .shortened)
-        if item.kind == "watch" { return "Gives up at \(time)" }
+        if item.kind == "watch" { return "Expires at \(time)" }
         var text = "Next at \(time)"
         if let every = item.every, every > 0 {
             let minutes = every / 60
@@ -1112,6 +1112,6 @@ private struct CompactedDivider: View {
                 .fixedSize()
             Rectangle().fill(Palette.line).frame(height: 1)
         }
-        .help("Agentman summarised the conversation before this point, to keep it quick and inexpensive.")
+        .help("Earlier messages were summarized to keep context fast and low-cost.")
     }
 }

@@ -344,7 +344,7 @@ export function ManagerProvider({ children }: { children: ReactNode }) {
       }
     },
     setChatModel(model) {
-      if (!settings) return Promise.resolve("Agentman's settings haven't arrived yet.");
+      if (!settings) return Promise.resolve("Agentman settings haven't loaded yet.");
       return perform({ type: "manager_set_settings", manager: { ...settings, chatModel: model } });
     },
     saveSettings(next) {
@@ -353,7 +353,7 @@ export function ManagerProvider({ children }: { children: ReactNode }) {
     async checkPermission(kind, target, folder) {
       try {
         const reply = await store.ask({ type: "manager_check_permission", kind, text: target, path: folder });
-        return reply.permission ?? "No answer from Agentman.";
+        return reply.permission ?? "No response from Agentman.";
       } catch (reason) {
         return message(reason);
       }

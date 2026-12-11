@@ -44,7 +44,7 @@ final class EditorSearchTests: XCTestCase {
         XCTAssertEqual(run("gre+t\\b", SearchOptions(regex: true)), ["a.go:3:6", "a.go:4:4", "b.md:1:1"])
         XCTAssertEqual(run("gre(t", SearchOptions(regex: true)), [])
         XCTAssertEqual(FolderSearch.run("gre(t", options: SearchOptions(regex: true), files: paths, root: root).problem,
-                       "Not a regular expression")
+                       "Invalid regular expression")
         // Without regex the words are words.
         XCTAssertEqual(run("Greet()"), ["a.go:3:6"])
     }

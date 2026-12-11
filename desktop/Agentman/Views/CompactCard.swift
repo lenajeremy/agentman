@@ -8,7 +8,7 @@ struct CompactCard: View {
     let card: ManagerCard
     /// What the cross does: put the card away in the chat, or only hide a
     /// toast, leaving the card where it is.
-    var closeHelp = "Put away"
+    var closeHelp = "Dismiss"
     let close: () async -> String?
     @State private var reply = ""
     @State private var problem: String?
@@ -21,7 +21,7 @@ struct CompactCard: View {
             HStack(spacing: 6) {
                 if card.kind == "offer" {
                     AgentmanBadge(size: 14)
-                    Text("Agentman offers")
+                    Text("Suggested by Agentman")
                         .font(TextStyle.captionMedium)
                         .foregroundStyle(Palette.text)
                 } else {
@@ -88,7 +88,7 @@ struct CompactCard: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!typed || busy)
-                    .help("Agentman acts on it and passes on what \(name) needs")
+                    .help("Agentman handles this and responds to \(name)")
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 4)

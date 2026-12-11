@@ -610,7 +610,7 @@ function NoteField({
       {onSend ? (
         <View style={styles.noteActions}>
           <Text style={styles.noteHint} numberOfLines={2}>
-            Leave it empty to choose this as it is.
+            Leave blank to select this option without extra notes.
           </Text>
           <MotionPressable
             onPress={onSend}

@@ -167,7 +167,7 @@ export default function UpdateSheet() {
                 </Text>
               </View>
               <Text style={styles.footnote}>
-                Then restart am serve, so the new version takes over.
+                Then restart am serve to use the new version.
               </Text>
               <MotionPressable
                 onPress={() => void Linking.openURL(mac.changelog).catch(() => {})}
@@ -175,7 +175,7 @@ export default function UpdateSheet() {
                 style={styles.link}
                 accessibilityRole="link"
               >
-                <Text style={styles.linkText}>Every release’s notes</Text>
+                <Text style={styles.linkText}>All release notes</Text>
               </MotionPressable>
             </>
           ) : null}

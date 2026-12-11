@@ -288,17 +288,17 @@ struct BoardView: View {
     }
 
     nonisolated static func detail(of found: BoardSearch) -> String {
-        if found.searching { return found.indexing ? "Reading your conversations…" : "Searching messages…" }
+        if found.searching { return found.indexing ? "Indexing conversations…" : "Searching messages…" }
         switch found.past.count {
         case 0: return " "
-        case 1: return "Also said in 1 past conversation."
-        default: return "Also said in \(found.past.count) past conversations."
+        case 1: return "Also found in 1 past conversation."
+        default: return "Also found in \(found.past.count) past conversations."
         }
     }
 
     private func detail(_ sections: BoardSections) -> String {
         if let found = store.boardSearch { return Self.detail(of: found) }
-        if showsStart(sections) { return "Start one and it shows up here." }
+        if showsStart(sections) { return "Start an agent to see it here." }
         return sections.detail.isEmpty ? " " : sections.detail
     }
 
@@ -605,7 +605,7 @@ private struct BoardColumn: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Agents you hid. They come back by themselves when they need you.")
+        .help("Hidden agents reappear automatically when they need input.")
     }
 }
 
@@ -1079,7 +1079,7 @@ private struct BoardCheck: View {
                     .padding(.leading, 19)
             }
             if check.sentBack == true {
-                Text("Sent back for it to fix")
+                Text("Sent back for fixes")
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
                     .padding(.leading, 19)
@@ -1093,9 +1093,9 @@ private struct BoardCheck: View {
         switch check.state {
         case "verified": "Verified"
         case "passed": "Tests pass"
-        case "concerns": "Something looks off"
-        case "failed": "Tests fail"
-        default: "Checking its work"
+        case "concerns": "Needs review"
+        case "failed": "Tests failing"
+        default: "Verifying changes…"
         }
     }
 
@@ -1255,7 +1255,7 @@ private struct BoardGitChip: View {
                 }
                 BoardLink(link: .init(title: "Retry", symbol: "arrow.clockwise") { store.perform(retry, on: session.id) })
                 BoardLink(link: .init(title: "Open", symbol: "arrow.up.right") { openAgent() })
-                    .help("Do this from the agent's page instead")
+                    .help("Open the agent thread to do this")
                 Button { store.boardGitRuns[session.id] = nil } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))

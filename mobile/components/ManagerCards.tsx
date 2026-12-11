@@ -72,7 +72,7 @@ function OpenCard({ card }: { card: ManagerCard }) {
           <View style={styles.dot} />
           <Text style={styles.needs}>needs you</Text>
           <MotionPressable onPress={() => void act(() => manager.dismiss(card))} hitSlop={10}
-            accessibilityRole="button" accessibilityLabel="Put away">
+            accessibilityRole="button" accessibilityLabel="Dismiss">
             <Feather name="x" size={16} color={color.muted} />
           </MotionPressable>
         </View>
@@ -81,10 +81,10 @@ function OpenCard({ card }: { card: ManagerCard }) {
         {!question && card.detail ? (
           <View style={styles.code}><Text style={styles.codeText} selectable>{card.detail}</Text></View>
         ) : null}
-        {card.reason ? <Text style={styles.reason}>Waits for you: {card.reason}</Text> : null}
+        {card.reason ? <Text style={styles.reason}>Needs your approval: {card.reason}</Text> : null}
         {card.context ? <Text style={styles.context} numberOfLines={3}>{card.context}</Text> : null}
         {card.suggested ? (
-          <Text style={styles.suggested}>Agentman's pick is marked. One tap sends it.</Text>
+          <Text style={styles.suggested}>Agentman's recommendation is highlighted. Tap to send.</Text>
         ) : null}
 
         {question ? (
@@ -110,7 +110,7 @@ function OpenCard({ card }: { card: ManagerCard }) {
             />
             <MotionPressable onPress={sendReply} disabled={busy || !reply.trim()}
               style={[styles.replySend, (busy || !reply.trim()) && styles.replySendOff]}
-              accessibilityRole="button" accessibilityLabel={`Send to Agentman, which passes it on to ${name}`}>
+              accessibilityRole="button" accessibilityLabel={`Send to Agentman for ${name}`}>
               {busy ? <ActivityIndicator size="small" color={color.onAccent} /> : (
                 <Feather name="arrow-up" size={16} color={reply.trim() ? color.onAccent : color.faint} />
               )}
@@ -177,7 +177,7 @@ function NoteSuggestion({ card }: { card: ManagerCard }) {
           <TextInput selectionColor={color.needsYou} style={styles.noteTitleInput} value={title} onChangeText={setTitle} placeholder="Title"
             placeholderTextColor={color.faint} />
           <TextInput selectionColor={color.needsYou} style={styles.noteBodyInput} value={body} onChangeText={setBody} multiline
-            placeholder="The note" placeholderTextColor={color.faint} />
+            placeholder="Write a note" placeholderTextColor={color.faint} />
         </>
       ) : (
         <>

@@ -101,7 +101,7 @@ extension AgentsStore {
         request.path = try Self.homeRelative(folder)
         request.text = name
         let reply = try await worktreeReply(request)
-        guard let worktree = reply.worktree else { throw WorkspaceError(message: "Update am serve to make worktrees from here.") }
+        guard let worktree = reply.worktree else { throw WorkspaceError(message: "Update am serve to create worktrees.") }
         return worktree
     }
 
@@ -121,7 +121,7 @@ extension AgentsStore {
     private func worktreeReply(_ request: DaemonRequest) async throws -> DaemonEvent {
         let reply = try await client.request(request, timeout: 120)
         if reply.type == "error" {
-            let message = (reply.error ?? "Git couldn't do that.")
+            let message = (reply.error ?? "Git command failed.")
                 .replacingOccurrences(of: "^(daemon|workspace): ", with: "", options: .regularExpression)
             throw WorkspaceError(message: message.prefix(1).uppercased() + message.dropFirst())
         }
@@ -130,7 +130,7 @@ extension AgentsStore {
 
     private static func homeRelative(_ folder: String) throws -> String {
         guard let relative = Worktrees.relative(folder) else {
-            throw WorkspaceError(message: "Worktrees are made from a folder inside your home folder.")
+            throw WorkspaceError(message: "Worktrees can only be created for folders inside your home directory.")
         }
         return relative
     }

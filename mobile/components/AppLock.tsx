@@ -129,7 +129,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       asking.current = true;
       const ok = await authenticate(`Use ${method} for Agentman`);
       asking.current = false;
-      if (!ok) return "It didn't work, so the lock stays off.";
+      if (!ok) return "Authentication failed. App Lock remains off.";
     }
     enabledRef.current = next;
     setEnabledState(next);

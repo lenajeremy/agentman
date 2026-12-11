@@ -85,7 +85,7 @@ enum GitStep: Equatable {
 
     var running: String {
         switch self {
-        case .commit(_, let message): message.isEmpty ? "Writing the message…" : "Committing…"
+        case .commit(_, let message): message.isEmpty ? "Generating commit message…" : "Committing…"
         case .push: "Pushing…"
         case .createPR: "Opening the PR…"
         }
@@ -257,7 +257,7 @@ struct GitActionsRow: View {
         .onAppear {
             switch ProcessInfo.processInfo.environment["AGENTMAN_TEST_GIT"] {
             case "sheet": committing = .commitAndPush
-            case "running": running = "Writing the message…"
+            case "running": running = "Generating commit message…"
             case "outcome": outcome = GitOutcome(text: "Committed 3f9c2a1, pushed to origin/main.")
             case "failed": outcome = GitOutcome(text: "Committed 3f9c2a1, but the push was rejected: fetch first.", failed: true)
             default: break
@@ -290,10 +290,10 @@ struct GitActionsRow: View {
         let commits = "\(state.ahead) commit\(state.ahead == 1 ? "" : "s")"
         let target = state.upstream ?? "\(state.remote ?? "origin")/\(branch)"
         if confirming == .createPR {
-            let pushed = state.upstream == nil || state.ahead > 0 ? " Its \(commits) not pushed yet go first." : ""
-            return "\(branch) goes to \(state.defaultBranch ?? "the default branch") on GitHub, titled and described from its commits.\(pushed)"
+            let pushed = state.upstream == nil || state.ahead > 0 ? " Unpushed commits (\(commits)) will be pushed first." : ""
+            return "Opens a PR from \(branch) into \(state.defaultBranch ?? "the default branch") on GitHub with an auto-generated title and description.\(pushed)"
         }
-        return "\(commits) go to \(target)."
+        return "Push \(commits) to \(target)."
     }
 
     private func run(_ steps: [GitStep]) {
@@ -375,7 +375,7 @@ struct CommitSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
                     HStack(spacing: 0) {
                         if hidden > 0 {
-                            Text("\(hidden) file\(hidden == 1 ? "" : "s") holding secrets left out")
+                            Text("\(hidden) secret file\(hidden == 1 ? "" : "s") excluded")
                                 .foregroundStyle(Palette.faint)
                         }
                         Spacer()

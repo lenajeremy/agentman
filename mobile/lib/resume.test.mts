@@ -95,8 +95,8 @@ test("canEnd matches the Mac", () => {
   assert.equal(canEnd({ kind: "muse", inject: "api", state: "busy" }), false);
   assert.equal(canEnd({ kind: "claude", inject: "hook", state: "idle", question: { prompt: "?" } }), false);
   assert.equal(canEnd({ kind: "claude", inject: "none", state: "ended" }), false);
-  assert.match(endNote({ kind: "claude", inject: "tmux" }), /closes it/);
-  assert.match(endNote({ kind: "muse", inject: "api" }), /off your list/);
+  assert.match(endNote({ kind: "claude", inject: "tmux" }), /Closes the terminal/);
+  assert.match(endNote({ kind: "muse", inject: "api" }), /Removes this session from your list/);
   assert.match(endNote({ kind: "claude", inject: "none" }), /keeps running there/);
 });
 

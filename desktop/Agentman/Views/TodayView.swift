@@ -419,23 +419,23 @@ struct TodayAgents: Equatable {
     /// The heading and the line under it: how things stand, in words.
     func words(connected: Bool, loaded: Bool) -> Words {
         if !connected { return Words(title: "Not connected", detail: "Agentman can't reach am serve on this Mac right now.") }
-        if !loaded { return Words(title: "Today", detail: "Reading your agents…") }
+        if !loaded { return Words(title: "Today", detail: "Loading agents…") }
         let asking = needsYou.count, done = ready.count, busy = working.count
         if asking > 0 {
             let title = asking == 1 ? "1 agent needs you" : "\(asking) agents need you"
             var parts: [String] = []
             if done > 0 { parts.append(done == 1 ? "1 more is done and ready to review." : "\(done) more are done and ready to review.") }
             if busy > 0 { parts.append(busy == 1 ? "1 is still working." : "\(busy) are still working.") }
-            return Words(title: title, detail: parts.isEmpty ? "Answer here, or open one to see its whole conversation." : parts.joined(separator: " "))
+            return Words(title: title, detail: parts.isEmpty ? "Reply here, or open an agent to view the full thread." : parts.joined(separator: " "))
         }
         if done > 0 {
             let title = done == 1 ? "1 agent finished" : "\(done) agents finished"
             let rest = busy == 0 ? "Nothing else is running." : busy == 1 ? "1 is still working." : "\(busy) are still working."
-            return Words(title: title, detail: "Check what \(done == 1 ? "it" : "they") did. " + rest)
+            return Words(title: title, detail: "Review \(done == 1 ? "its" : "their") changes. " + rest)
         }
         if busy > 0 {
             return Words(title: "Nothing needs you",
-                         detail: (busy == 1 ? "1 agent is working." : "\(busy) agents are working.") + " I'll tell you when one needs you or finishes.")
+                         detail: (busy == 1 ? "1 agent is working." : "\(busy) agents are working.") + " You'll be notified when one finishes or needs input.")
         }
         return Words(title: "Nothing needs you", detail: "No agents are working right now.", offersStart: true)
     }

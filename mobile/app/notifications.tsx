@@ -161,8 +161,8 @@ export default function NotificationSettings() {
               <ToggleRow
                 icon="message-circle"
                 tint={color.working}
-                label="Agentman has something to say"
-                detail="A reply you may have walked away from, a brief on an agent, or word an agent left for you."
+                label="Agentman updates"
+                detail="Replies you missed, agent summaries, and notes from agents."
                 value={prefs.agentman}
                 onChange={(value) => set("agentman", value)}
               />
@@ -174,7 +174,7 @@ export default function NotificationSettings() {
                 icon="alert-circle"
                 tint={color.needsYou}
                 label="An agent needs you"
-                detail="It’s waiting on an approval or a question, and can’t go on without you. While Agentman is on, its card is what rings."
+                detail="An agent is waiting for approval or an answer. When Agentman is enabled, its card sends the alert."
                 value={prefs.needsYou}
                 onChange={(value) => set("needsYou", value)}
               />
@@ -183,7 +183,7 @@ export default function NotificationSettings() {
                 icon="check-circle"
                 tint={color.working}
                 label="An agent finishes"
-                detail="It finished a turn you weren’t watching. Quick turns and ones you were following stay quiet."
+                detail="An agent finished a turn while you weren't watching. Quick turns and active threads stay quiet."
                 value={prefs.finished}
                 onChange={(value) => set("finished", value)}
               />
@@ -192,7 +192,7 @@ export default function NotificationSettings() {
                 icon="users"
                 tint={color.muted}
                 label="Hear from every agent"
-                detail="While Agentman is on, it tells you what matters from your agents. Turn this on to hear from each one itself too, or pick one from its menu."
+                detail="By default, Agentman summarizes agent alerts. Turn this on to get notifications directly from every agent, or enable them per agent."
                 value={prefs.agents}
                 onChange={(value) => set("agents", value)}
               />
@@ -200,13 +200,13 @@ export default function NotificationSettings() {
             <Text style={styles.footnote}>
               {showingAll
                 ? agentmanOnCount === targetHosts.length
-                  ? "Agentman is on across your devices, so your agents only notify you themselves when you ask."
+                  ? "Agentman is enabled on all devices, so individual agents only notify you if you turn them on."
                   : agentmanOnCount > 0
-                    ? `Agentman is on on ${agentmanOnCount} of ${targetHosts.length} devices.`
-                    : "Agentman is off, so each agent notifies you itself."
+                    ? `Agentman is enabled on ${agentmanOnCount} of ${targetHosts.length} devices.`
+                    : "Agentman is off, so agents notify you directly."
                 : agentmanOn
-                  ? "Agentman is on, so your agents only notify you themselves when you ask."
-                  : "Agentman is off, so each agent notifies you itself."}
+                  ? "Agentman is enabled, so individual agents only notify you if you turn them on."
+                  : "Agentman is off, so agents notify you directly."}
             </Text>
             <Text style={styles.footnote}>
               {showingAll

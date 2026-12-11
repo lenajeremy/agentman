@@ -246,9 +246,9 @@ final class ComposerBehaviourTests: XCTestCase {
         guard case .text(let lines, let more) = FilePreview.read(root.appendingPathComponent("long.txt")) else { return XCTFail("not text") }
         XCTAssertEqual(lines.count, FilePreview.lines)
         XCTAssertTrue(more)
-        XCTAssertEqual(FilePreview.read(root.appendingPathComponent("blob.bin")), .nothing("This file isn't text."))
-        XCTAssertEqual(FilePreview.read(root.appendingPathComponent("empty.txt")), .nothing("An empty file."))
-        XCTAssertEqual(FilePreview.read(root.appendingPathComponent("gone.txt")), .nothing("This file isn't there any more."))
+        XCTAssertEqual(FilePreview.read(root.appendingPathComponent("blob.bin")), .nothing("Binary file"))
+        XCTAssertEqual(FilePreview.read(root.appendingPathComponent("empty.txt")), .nothing("Empty file"))
+        XCTAssertEqual(FilePreview.read(root.appendingPathComponent("gone.txt")), .nothing("File no longer exists."))
         XCTAssertEqual(FilePreview.read(root), .folder(["a.ts", "blob.bin", "empty.txt", "long.txt", "src/"], more: 0))
     }
 

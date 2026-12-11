@@ -114,7 +114,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             self.onExit = nil
             DispatchQueue.main.async { onExit() }
         } else {
-            view.feed(text: "\r\n\u{1b}[2m[The shell ended\(exitCode.map { $0 == 0 ? "" : " with code \($0)" } ?? ""). Restart it from the panel.]\u{1b}[0m\r\n")
+            view.feed(text: "\r\n\u{1b}[2m[Process exited\(exitCode.map { $0 == 0 ? "" : " with code \($0)" } ?? ""). Restart from the terminal panel.]\u{1b}[0m\r\n")
         }
     }
 }

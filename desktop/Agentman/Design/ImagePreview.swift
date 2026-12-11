@@ -240,7 +240,7 @@ struct ImageThumbnail: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Open full window")
+            .help("View full size")
             .contextMenu {
                 Button("Copy Image") {
                     Task { ImageClipboard.copy(await store.manager.image(sessionId: sessionId, path: path) ?? image) }
@@ -326,7 +326,7 @@ struct LightboxView: View {
                     if let image {
                         ZoomableImage(image: image, zoom: $zoom, onTapBeside: close)
                     } else if shown == index {
-                        Text("This image can't be read.")
+                        Text("Couldn't load image.")
                             .font(TextStyle.body)
                             .foregroundStyle(.white.opacity(0.7))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -476,7 +476,7 @@ private struct SentImage: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Open full window")
+                .help("View full size")
                 .contextMenu {
                     Button("Copy Image") { ImageClipboard.copy(image) }
                 }
@@ -693,12 +693,12 @@ private struct SentFile: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Open full window")
+                .help("View full size")
                 .contextMenu {
                     Button("Copy Image") { ImageClipboard.copy(NSImage(contentsOfFile: path) ?? image) }
                 }
             } else if missing {
-                Label("Image no longer kept", systemImage: "photo")
+                Label("Image no longer available", systemImage: "photo")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             } else {

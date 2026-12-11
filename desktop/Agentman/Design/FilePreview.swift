@@ -19,23 +19,23 @@ enum FilePreview {
     @MainActor static func read(_ url: URL) -> Content {
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else {
-            return .nothing("This file isn't there any more.")
+            return .nothing("File no longer exists.")
         }
         if directory.boolValue {
             let names = ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
                 .filter { !$0.lastPathComponent.hasPrefix(".") }
                 .map { $0.lastPathComponent + ((try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? "/" : "") }
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            return names.isEmpty ? .nothing("An empty folder.") : .folder(Array(names.prefix(lines)), more: max(names.count - lines, 0))
+            return names.isEmpty ? .nothing("Empty folder") : .folder(Array(names.prefix(lines)), more: max(names.count - lines, 0))
         }
         if EditorDocument.imageTypes.contains(url.pathExtension.lowercased()) {
-            return NSImage(contentsOf: url).map { .image($0) } ?? .nothing("This picture can't be read.")
+            return NSImage(contentsOf: url).map { .image($0) } ?? .nothing("Couldn't load image.")
         }
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return .nothing("This file can't be read.") }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return .nothing("Couldn't read file.") }
         defer { try? handle.close() }
         let data = (try? handle.read(upToCount: bytes)) ?? Data()
-        if data.isEmpty { return .nothing("An empty file.") }
-        if data.contains(0) { return .nothing("This file isn't text.") }
+        if data.isEmpty { return .nothing("Empty file") }
+        if data.contains(0) { return .nothing("Binary file") }
         let all = String(decoding: data, as: UTF8.self)
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\t", with: "    ")
@@ -172,11 +172,11 @@ struct SkillPreviewCard: View {
 
     private var origin: String? {
         switch command.source {
-        case "personal": "Your skill"
-        case "project": "This project's skill"
-        case "plugin": "From a plugin"
-        case "bundled": "Comes with the agent"
-        case "managed": "From your organization"
+        case "personal": "Personal"
+        case "project": "Project"
+        case "plugin": "Plugin"
+        case "bundled": "Built-in"
+        case "managed": "Organization"
         default: nil
         }
     }

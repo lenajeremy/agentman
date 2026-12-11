@@ -47,11 +47,11 @@ final class AskCardTests: XCTestCase {
         XCTAssertEqual(rows.count, 3)
         guard case .choice(let yes) = rows[0], yes.key == "1" else { return XCTFail("Yes stays one click") }
         guard case .typing(let noted?, let prompt, needsWords: true) = rows[2], noted.key == "1" else { return XCTFail("its note has a line") }
-        XCTAssertEqual(prompt, "Yes, and say what to do next…")
+        XCTAssertEqual(prompt, "Yes, with instructions…")
 
         let kiro = Question(id: "k", prompt: "Allow?", options: [QuestionOption(key: "y", label: "Yes"), QuestionOption(key: "n", label: "No", withText: true)])
         guard case .typing(_, let why, needsWords: true)? = AskRow.make(kiro).last else { return XCTFail("Kiro's reason has a line") }
-        XCTAssertEqual(why, "No, and say why…")
+        XCTAssertEqual(why, "No, with a reason…")
 
         let cursor = Question(id: "c", prompt: "Run?", options: [QuestionOption(key: "y", label: "Run"),
                                                                 QuestionOption(key: "s", label: "Skip & tell the agent what to do instead", withText: true)])
@@ -117,7 +117,7 @@ final class AskCardTests: XCTestCase {
         XCTAssertEqual(AskWords.make(Question(id: "t", prompt: "Do you trust this folder?", title: "Workspace trust", detail: "/tmp/x", options: []),
                                      agent: "Claude").heading, "Do you trust this folder?")
         XCTAssertEqual(AskWords.make(Question(id: "g", prompt: "Allow this action?", title: "Permission", options: []), agent: "Kiro").heading,
-                       "Kiro needs your OK")
+                       "Kiro needs approval")
 
         XCTAssertTrue(AskCard.saysOnlyProceed("Do you want to proceed?"))
         XCTAssertFalse(AskCard.saysOnlyProceed("Do you want to make this edit to migrate.sql?"))

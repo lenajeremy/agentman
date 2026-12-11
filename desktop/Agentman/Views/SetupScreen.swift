@@ -121,13 +121,13 @@ struct SetupScreen: View {
     private func subtitle(_ setup: DaemonSetup) -> String {
         switch setup.phase {
         case .ready:
-            "Agentman watches your agents through a small helper that runs in the background on this Mac. Setting it up takes a few seconds and needs nothing from you."
+            "Agentman monitors your agents with a lightweight background daemon. Setup takes a few seconds."
         case .running:
-            "A few seconds. Your agents keep running."
+            "This takes a few seconds. Your agents keep running."
         case .finished(let summary):
-            "am serve \(summary.version ?? "") runs in the background from login, and your agents report to it."
+            "am serve \(summary.version ?? "") is running and will start automatically at login."
         case .failed:
-            "What it did before that is kept. Try again, or see what went wrong below."
+            "Completed steps were saved. Review the error below and try again."
         }
     }
 
@@ -174,13 +174,13 @@ private struct WelcomePoints: View {
     var body: some View {
         VStack(spacing: 0) {
             point("power", "Starts in the background at login",
-                  "It keeps watching your agents while this window is closed, and tells your phone when one needs you.")
+                  "Keeps monitoring your agents when this window is closed and sends mobile notifications.")
             divider
             point("point.3.connected.trianglepath.dotted", "Connects your agents",
-                  "Claude Code, Codex, OpenCode and the rest report to it, and get Agentman's tools.")
+                  "Connects Claude Code, Codex, OpenCode, and other agents with hooks and Agentman tools.")
             divider
-            point("arrow.triangle.swap", "Replaces one you started yourself",
-                  "If you already run the helper (am serve) from Homebrew or a terminal, this one takes its place. The am command keeps working.")
+            point("arrow.triangle.swap", "Replaces manual daemon",
+                  "If you already run am serve from Homebrew or Terminal, this managed copy takes over. The am CLI keeps working.")
         }
         // The site's cream card, on its edge and hard shadow.
         .look {
@@ -252,12 +252,12 @@ enum SetupStepName {
 
     static func title(_ step: String) -> String {
         switch step {
-        case "config": "Agentman's settings"
-        case "binary": "The daemon's copy of am"
-        case "hooks": "Your agents' hooks"
-        case "tools": "Agentman's tools for agents"
-        case "service": "Starting at login"
-        case "daemon": "am serve answering"
+        case "config": "Settings"
+        case "binary": "Install am binary"
+        case "hooks": "Agent hooks"
+        case "tools": "Agent tools (MCP)"
+        case "service": "Start at login"
+        case "daemon": "Verify daemon"
         default: step.capitalized
         }
     }
@@ -352,7 +352,7 @@ struct FailureNote: View {
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 6) {
                 // A step that failed says why on its row, above.
-                Text(failure.step.map { "\(SetupStepName.title($0)) didn't work." } ?? failure.message)
+                Text(failure.step.map { "\(SetupStepName.title($0)) failed." } ?? failure.message)
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -360,13 +360,13 @@ struct FailureNote: View {
                 // An agent's hooks or tools: the reason is on its row, and
                 // the daemon's log has nothing more to say about it.
                 if let step = failure.step, step == "hooks" || step == "tools" {
-                    Text("Everything else is set up, and Agentman works without it. Fix what it says above and try again, or close this.")
+                    Text("All other steps succeeded, and Agentman can run without this step. Fix the issue above and try again, or close this window.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     HStack(spacing: 6) {
-                        Text("The daemon's log is \((failure.log as NSString).abbreviatingWithTildeInPath).")
+                        Text("Daemon log: \((failure.log as NSString).abbreviatingWithTildeInPath)")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                             .textSelection(.enabled)

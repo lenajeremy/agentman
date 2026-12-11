@@ -265,7 +265,7 @@ final class DaemonRestartTests: XCTestCase {
     func testRestartingAServiceThatIsNotThereSaysWhatToDo() async {
         let problem = await DaemonRestart.restart(service: "dev.agentman.no-such-service-\(UUID().uuidString.prefix(6))")
         XCTAssertEqual(problem, "Nothing is restarted under tests.")
-        XCTAssertTrue(DaemonRestart.notAService(canSetUp: false).contains("Run `am setup` in a terminal"))
+        XCTAssertTrue(DaemonRestart.notAService(canSetUp: false).contains("Run `am setup` in Terminal"))
         XCTAssertTrue(DaemonRestart.notAService(canSetUp: true).contains("Set it up again"))
     }
 }

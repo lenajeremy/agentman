@@ -108,7 +108,7 @@ export default function Project() {
   const rename = (project: string) =>
     Alert.prompt(
       "Rename Project",
-      "Its name on your Mac and phone. Empty gives back the folder's name.",
+      "Shown on your Mac and phone. Leave blank to use the folder name.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -220,7 +220,7 @@ export default function Project() {
           {host.store.folderLoading && earlier.length === 0 ? (
             <View style={styles.loading}>
               <Loader size={11} />
-              <Text style={styles.loadingText}>Reading what ran here…</Text>
+              <Text style={styles.loadingText}>Loading history…</Text>
             </View>
           ) : earlier.length > 0 ? (
             <CardList>
@@ -242,7 +242,7 @@ export default function Project() {
               ))}
             </CardList>
           ) : (
-            <Text style={styles.none}>Nothing else has run here.</Text>
+            <Text style={styles.none}>No other sessions in this project.</Text>
           )}
         </View>
       </ScrollView>

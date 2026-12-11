@@ -141,7 +141,7 @@ private struct QuoteButton: View {
         .buttonStyle(.plain)
         .shadow(color: .black.opacity(0.07), radius: 4, y: 1)
         .onHover { hovering = $0 }
-        .help("Reply about this part")
+        .help("Quote in reply")
     }
 }
 
@@ -369,7 +369,7 @@ struct QuoteStrip: View {
             }
             .buttonStyle(.plain)
             .help("Remove")
-            .accessibilityLabel("Stop replying to this")
+            .accessibilityLabel("Remove quote")
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 8)

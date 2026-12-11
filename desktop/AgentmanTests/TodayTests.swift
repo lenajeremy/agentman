@@ -48,10 +48,10 @@ final class TodayTests: XCTestCase {
                        .init(title: "Nothing needs you", detail: "No agents are working right now.", offersStart: true))
         today.working = [agent("a", .busy, minutesAgo: 1), agent("b", .busy, minutesAgo: 1)]
         XCTAssertEqual(today.words(connected: true, loaded: true).detail,
-                       "2 agents are working. I'll tell you when one needs you or finishes.")
+                       "2 agents are working. You'll be notified when one finishes or needs input.")
         today.ready = [agent("c", .idle, minutesAgo: 1)]
         XCTAssertEqual(today.words(connected: true, loaded: true).title, "1 agent finished")
-        XCTAssertEqual(today.words(connected: true, loaded: true).detail, "Check what it did. 2 are still working.")
+        XCTAssertEqual(today.words(connected: true, loaded: true).detail, "Review its changes. 2 are still working.")
         today.needsYou = [agent("d", .waitingInput, minutesAgo: 1), agent("e", .waitingInput, minutesAgo: 1)]
         XCTAssertEqual(today.words(connected: true, loaded: true),
                        .init(title: "2 agents need you", detail: "1 more is done and ready to review. 2 are still working."))

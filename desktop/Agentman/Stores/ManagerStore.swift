@@ -241,7 +241,7 @@ final class ManagerStore {
         var request = DaemonRequest(.managerShip)
         request.sessionIds = ids
         guard let reply = try? await client.request(request) else { return .failure(Failure(message: "Couldn't reach am serve.")) }
-        if reply.type == "error" { return .failure(Failure(message: reply.error ?? "That didn't work.")) }
+        if reply.type == "error" { return .failure(Failure(message: reply.error ?? "Request failed.")) }
         apply(reply)
         guard let run = reply.ship else { return .failure(Failure(message: "Update am serve to ship from here.")) }
         return .success(run.id)
@@ -341,7 +341,7 @@ final class ManagerStore {
 
     private func perform(_ request: DaemonRequest) async -> String? {
         guard let reply = try? await client.request(request) else { return "Couldn't reach am serve." }
-        if reply.type == "error" { return reply.error ?? "That didn't work." }
+        if reply.type == "error" { return reply.error ?? "Request failed." }
         apply(reply)
         return nil
     }

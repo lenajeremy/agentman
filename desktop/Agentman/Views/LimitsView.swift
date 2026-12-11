@@ -15,7 +15,7 @@ struct LimitsPage: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = now ?? context.date
             VStack(alignment: .leading, spacing: 30) {
-                Text("What's left of each plan before it pauses. The dark line on each bar is where you'd be if you spread your use evenly, so a bar shorter than its line is running out early.")
+                Text("Remaining allowance for each plan. The marker shows even pacing across the window—if the bar is behind the marker, you're using quota faster than average.")
                     .font(Fonts.sans(12.5))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -181,7 +181,7 @@ private struct LimitBar: View {
                         .fill(Palette.text)
                         .frame(width: 2, height: geometry.size.height - 4)
                         .offset(x: min(max(width * CGFloat(even) / 100 - 1, 1), width - 3))
-                        .help("Where spending evenly through the window would leave it: \(even)% left")
+                        .help("Even-pace target: \(even)% remaining")
                 }
             }
         }
@@ -191,8 +191,8 @@ private struct LimitBar: View {
 /// How the Limits tab reads a window: what is left, whether the plan is being
 /// spent faster than the window passes, and when it resets.
 enum LimitsFormat {
-    static let footnote = "Read from Claude Code, Codex and Antigravity on this Mac, as their own /usage and /status show. Other agents don't report plan limits."
-    static let lastTurnHelp = "Codex's shared daemon isn't running, so these are the numbers Codex wrote down with its last reply."
+    static let footnote = "Read from Claude Code, Codex, and Antigravity on this Mac (matching /usage and /status). Other agents don't report plan limits."
+    static let lastTurnHelp = "Codex's daemon isn't running, so these numbers are from its last reply."
 
     enum Pace: Equatable {
         case ahead, on, under
@@ -207,9 +207,9 @@ enum LimitsFormat {
 
         var help: String {
             switch self {
-            case .ahead: "Spending faster than the window passes"
-            case .on: "Spending about as fast as the window passes"
-            case .under: "Headroom left for the rest of the window"
+            case .ahead: "Using quota faster than even pace"
+            case .on: "On pace for the window"
+            case .under: "Under pace with headroom"
             }
         }
     }
@@ -272,7 +272,7 @@ enum LimitsFormat {
     static func checked(_ agent: Limits.Agent, now: Date) -> String {
         let ago = now.timeIntervalSince(agent.checked)
         let when = ago < 60 ? "just now" : span(ago) + " ago"
-        return agent.lastTurn == true ? "As of its last reply, " + when : "Checked " + when
+        return agent.lastTurn == true ? "From last reply, " + when : "Checked " + when
     }
 }
 
@@ -290,9 +290,9 @@ extension LimitsFormat {
         }
         guard let worst else { return nil }
         let name = worst.window.label.lowercased()
-        let period = name.hasPrefix("weekly") ? "the week passes" : name.hasPrefix("session") ? "the session passes" : "its window passes"
+        let period = name.hasPrefix("weekly") ? "weekly pace" : name.hasPrefix("session") ? "session pace" : "even pace"
         let resets = Self.resets(worst.window, now: now).map { " and " + $0.prefix(1).lowercased() + $0.dropFirst() } ?? ""
-        return "\(AgentName.of(worst.agent.kind))'s \(name) limit has \(worst.left)% left\(resets). You're using it faster than \(period)."
+        return "\(AgentName.of(worst.agent.kind))'s \(name) limit has \(worst.left)% left\(resets) (ahead of \(period))."
     }
 }
 

@@ -18,7 +18,7 @@ struct KeysSettings: View {
                         Text("Keys")
                             .font(TextStyle.display)
                             .foregroundStyle(Palette.text)
-                        Text("Agentman's own API keys, and the keys it hands to your agents. Values go into your Mac's Keychain and are never shown again.")
+                        Text("API keys for Agentman and secrets shared with your agents. Stored in macOS Keychain and never displayed again.")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -65,7 +65,7 @@ struct KeysSettings: View {
                         }
                     }
                 }
-                Text("They ask for one through Agentman, or Agentman gives one when you ask. It goes into the project's .env, and only when git ignores that file.")
+                Text("Agents can request keys through Agentman. Keys are written to the project's .env file only if git ignores it.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -99,10 +99,10 @@ struct KeysSettings: View {
 
     static func ruleText(_ key: Key) -> String {
         switch key.rule {
-        case "ask": "Asks you each time"
+        case "ask": "Ask every time"
         case "projects":
             "Only " + (key.projects ?? []).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
-        default: "Given to any agent"
+        default: "Any agent"
         }
     }
 }
@@ -150,15 +150,15 @@ private struct KeyEditor: View {
             }
             LabeledContent("Value") {
                 SecureField("", text: $draft.value,
-                            prompt: Text(draft.original?.set == true ? "Leave empty to keep the current one" : "Paste the key"))
+                            prompt: Text(draft.original?.set == true ? "Leave blank to keep existing value" : "Paste key"))
                     .font(TextStyle.code)
                     .multilineTextAlignment(.trailing)
             }
-            TextField("What it's for", text: $draft.description, prompt: Text("Voices for the launch videos"))
-            Picker("Give it", selection: $draft.rule) {
-                Text("To any agent that asks").tag("auto")
-                Text("Only to agents in these folders").tag("projects")
-                Text("Ask me every time").tag("ask")
+            TextField("Description", text: $draft.description, prompt: Text("Voices for the launch videos"))
+            Picker("Access", selection: $draft.rule) {
+                Text("Any agent").tag("auto")
+                Text("Specific folders only").tag("projects")
+                Text("Ask every time").tag("ask")
             }
             if draft.rule == "projects" {
                 ForEach(draft.projects, id: \.self) { folder in

@@ -58,7 +58,7 @@ export default function Steps() {
           ))}
         </View>
       ) : (
-        <Text style={styles.empty}>These steps aren't loaded any more. Close this and open them again.</Text>
+        <Text style={styles.empty}>These steps are no longer loaded. Close and reopen them.</Text>
       )}
     </ScrollView>
   );

@@ -42,7 +42,7 @@ struct NoteSuggestionCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Dismiss: don't keep it")
+                .help("Dismiss")
                 .disabled(busy)
             }
 
@@ -113,9 +113,9 @@ struct NoteSuggestionCard: View {
             HStack(spacing: 6) {
                 Image(systemName: note?.tier == "private" ? "lock" : "person.2")
                     .font(.system(size: 10, weight: .medium))
-                Text(note?.tier == "private" ? "Only Agentman reads it" : "Shared with your agents")
+                Text(note?.tier == "private" ? "Private to Agentman" : "Shared with your agents")
                 if note?.always == true {
-                    Text("· In every project's instructions")
+                    Text("· Synced to all projects")
                 }
             }
             .font(TextStyle.caption)
@@ -142,7 +142,7 @@ struct NoteSuggestionCard: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            Toggle("Put it in every project's instructions", isOn: $always)
+            Toggle("Include in all project instructions", isOn: $always)
                 .toggleStyle(.checkbox)
                 .font(TextStyle.caption)
                 .disabled(tier == "private")

@@ -68,7 +68,7 @@ export async function fetchOriginal(options: {
 
     const bytes = base64Bytes(piece.data ?? "");
     if (piece.kind !== "chunk" || bytes === 0 || !piece.size || !piece.version || !piece.mime) {
-      throw new Error("Your Mac sent something that is not part of the image.");
+      throw new Error("Received an invalid image chunk from your Mac.");
     }
     if ((piece.offset ?? 0) !== received) {
       throw new Error("Your Mac sent the image out of order.");

@@ -21,23 +21,23 @@ export interface SetupStep {
 
 export const SETUP_STEPS: readonly SetupStep[] = [
   {
-    title: "Install agentman",
-    detail: "On the Mac or Linux machine where your agents run, in a terminal.",
+    title: "Install Agentman",
+    detail: "Run this in a terminal on the Mac or Linux machine where your agents run.",
     command: INSTALL_COMMAND,
   },
   {
     title: "Connect your agents",
-    detail: "Once. Your agents then tell Agentman when they finish or need you.",
+    detail: "Run once so your agents notify Agentman when they finish or need input.",
     command: "am install-hooks",
   },
   {
     title: "Start Agentman",
-    detail: "Leave it running in a terminal tab of its own.",
+    detail: "Leave this running in its own terminal tab.",
     command: "am serve",
   },
   {
     title: "Get a pairing code",
-    detail: "In a second terminal. It shows a QR code and ten digits, for 60 seconds. Scan it with the button above.",
+    detail: "Run in a second terminal to get a QR code and 10-digit code (valid for 60 seconds), then scan it above.",
     command: "am pair",
   },
 ];

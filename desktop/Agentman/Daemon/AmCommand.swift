@@ -82,7 +82,7 @@ protocol AmRunner: Sendable {
 struct ProcessAmRunner: AmRunner {
     struct Unreadable: LocalizedError {
         let output: String
-        var errorDescription: String? { "am didn't say its version: \(output)" }
+        var errorDescription: String? { "Couldn't read am version: \(output)" }
     }
 
     func version(of am: String) async throws -> AmVersion {

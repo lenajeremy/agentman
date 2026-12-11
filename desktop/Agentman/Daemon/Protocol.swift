@@ -948,9 +948,9 @@ struct FolderTrust: Codable, Sendable, Hashable {
     var level: String
 
     static let levels: [(id: String, title: String, detail: String)] = [
-        ("watch", "Watch", "Reports and asks. Acts on nothing."),
-        ("suggest", "Suggest", "Marks the answer it would give, and waits."),
-        ("handle", "Handle", "Answers what the permission rules allow."),
+        ("watch", "Watch", "Reports activity and asks for approval."),
+        ("suggest", "Suggest", "Highlights a suggested answer and waits for you."),
+        ("handle", "Handle", "Auto-approves actions allowed by your rules."),
     ]
 
     /// The level that applies to a folder: the closest entry, or what the

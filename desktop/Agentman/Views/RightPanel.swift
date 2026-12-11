@@ -597,7 +597,7 @@ struct DiffPanel: View, Equatable {
         } else if let problem = model.problem {
             note(problem)
         } else if model.changes.isEmpty {
-            note(model.hidden > 0 ? "Only files holding secrets have changed; they aren't shown."
+            note(model.hidden > 0 ? "Only secret files have changed (hidden for security)."
                  : commit != nil ? "No file changes in this commit."
                  : scope == .branch ? "No branch changes." : "No uncommitted changes.")
         } else {
@@ -663,7 +663,7 @@ struct DiffPanel: View, Equatable {
     @ViewBuilder private func section(_ change: WorkspaceChange, width: CGFloat) -> some View {
         if let diff = model.diffs[change.path] {
             if diff.items.isEmpty {
-                sectionNote(diff.truncated ? "This diff is too large to show." : ignoreWhitespace && diff.text.isEmpty ? "No changes with whitespace hidden." : "No line changes: a binary file, or only its mode changed.", width: width)
+                sectionNote(diff.truncated ? "This diff is too large to show." : ignoreWhitespace && diff.text.isEmpty ? "No changes with whitespace hidden." : "No diff available (binary file or permissions change only).", width: width)
             } else if split {
                 ForEach(diff.split) { item in
                     switch item {
@@ -936,7 +936,7 @@ private struct FoldRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Show the unchanged lines")
+        .help("Expand unchanged lines")
     }
 }
 
@@ -1144,7 +1144,7 @@ struct FolderTerminal: View, Equatable {
         let store = EditorRegistry.shared.store(for: folder)
         Group {
             if !FileManager.default.fileExists(atPath: folder) {
-                note("This folder isn't on this Mac any more.")
+                note("This folder no longer exists.")
             } else if store.terminals.isEmpty {
                 VStack(spacing: 10) {
                     Text("No terminal open in this folder.")

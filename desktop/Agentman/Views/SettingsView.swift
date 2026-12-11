@@ -244,13 +244,13 @@ private struct GeneralPage: View {
 
         if let binding = Binding($draft) {
             SettingsSection(title: "Models", footer: missingKeyNote(binding.wrappedValue)) {
-                SettingsRow(title: "Conversation", detail: "Answers you and acts on your agents.") {
+                SettingsRow(title: "Conversation", detail: "Used for chatting with Agentman and managing your agents.") {
                     modelPicker(binding.chatModel)
                 }
-                SettingsRow(title: "Briefs", detail: "Summarises each agent after its turns.") {
+                SettingsRow(title: "Briefs", detail: "Summarizes each agent after a turn.") {
                     modelPicker(binding.briefModel)
                 }
-                SettingsRow(title: "Effort", detail: "How hard the conversation model thinks.", divider: false) {
+                SettingsRow(title: "Effort", detail: "Reasoning depth for the conversation model.", divider: false) {
                     Picker("", selection: binding.effort) {
                         ForEach(Choices.efforts, id: \.self) { Text($0 == "xhigh" ? "Extra high" : $0.capitalized).tag($0) }
                     }
@@ -259,8 +259,8 @@ private struct GeneralPage: View {
                 }
             }
             SettingsSection(title: "Briefs") {
-                SettingsRow(title: "Brief me on each agent",
-                            detail: "A short summary after an agent's turns, so you don't have to read them all.", divider: false) {
+                SettingsRow(title: "Summarize agent turns",
+                            detail: "Show a short summary after each turn so you don't have to read the full output.", divider: false) {
                     Toggle("", isOn: binding.briefs)
                         .toggleStyle(.appSwitch)
                         .labelsHidden()
@@ -313,7 +313,7 @@ struct KeySection: View {
 
     var body: some View {
         SettingsSection(title: gemini ? "Gemini API key" : "Anthropic API key",
-                        footer: message ?? "Kept in your Mac's Keychain and only ever sent to \(gemini ? "Google" : "Anthropic").") {
+                        footer: message ?? "Stored in your macOS Keychain and sent only to \(gemini ? "Google" : "Anthropic").") {
             SettingsRow(title: saved ? "Saved in your Keychain" : "Not set yet",
                         detail: saved ? "Paste a new key below to replace it."
                             : gemini ? "For running Agentman on Gemini models." : "For running Agentman on Claude models.") {
@@ -356,14 +356,14 @@ private struct PermissionsPage: View {
     var body: some View {
         if let binding = Binding($draft) {
             SettingsSection {
-                SettingsRow(title: "Approve low-risk requests for me",
-                            detail: "Agentman answers these the moment an agent asks, and tells you in a line.", divider: false) {
+                SettingsRow(title: "Approve low-risk requests automatically",
+                            detail: "Agentman approves these automatically and logs a one-line summary.", divider: false) {
                     Toggle("", isOn: binding.autoApprove)
                         .toggleStyle(.appSwitch)
                         .labelsHidden()
                 }
             }
-            SettingsSection(title: "Agentman may approve", footer: "Inside the agent's own folder, and never anything that touches keys or credentials.") {
+            SettingsSection(title: "Agentman may approve", footer: "Limited to the project folder; never includes keys or credentials.") {
                 kindRow("Reading and searching files", \.reads)
                 kindRow("Changing files", \.edits)
                 kindRow("Tests, builds and read-only commands", \.commands)
@@ -376,29 +376,29 @@ private struct PermissionsPage: View {
             // stays, to bring back): HiddenFeatures.autopilot.
             if HiddenFeatures.autopilot {
                 SettingsSection(title: "When an agent asks",
-                                footer: "Only when that is all it's asking, in folders on Handle, at most twice for one request, and never while you're looking at it. Agentman sends a fixed yes and lists it under Handled. Pushing, deploying and merging always come to you.") {
-                    autopilotRow("Say yes to committing finished work", detail: "The agent is told not to push.", \.answersCommit)
-                    autopilotRow("Say yes to installing on my phone or Mac", detail: "A finished build, on your own device.", \.answersInstall, divider: false)
+                                footer: "Applies only in Handle folders (up to twice per request, never while you're viewing the thread). Logged under Handled. Pushing, deploying, and merging always require approval.") {
+                    autopilotRow("Approve committing finished work", detail: "The agent is told not to push.", \.answersCommit)
+                    autopilotRow("Approve installing on my phone or Mac", detail: "A finished build on your own device.", \.answersInstall, divider: false)
                 }
 
                 SettingsSection(title: "When an agent finishes",
-                                footer: "Has your Agentman model compare the change with what was asked, up to \(Self.dailyReviews) reviews a day on your API key. In folders on Handle it runs their tests first, and only there can failures go back.") {
-                    autopilotRow("Offer rules for what I keep approving", detail: "After three approvals of the same safe thing. Never for pushes, deletes, deploys or keys.", \.learnRules)
-                    autopilotRow("Check its work", detail: "The card on the Board says whether it holds up.", \.verify)
-                    autopilotRow("Send failing tests back to the agent", detail: "In folders on Handle, at most twice for one request, and never while you're looking at it.", \.sendBack, divider: false)
+                                footer: "Uses your API key to review changes against your prompt (up to \(Self.dailyReviews) reviews/day). In Handle folders, runs tests first and can send failures back to the agent.") {
+                    autopilotRow("Suggest rules for repeated approvals", detail: "After 3 approvals of the same safe action. Never for pushes, deletes, deploys, or keys.", \.learnRules)
+                    autopilotRow("Verify agent work", detail: "Shows verification status on the Board card.", \.verify)
+                    autopilotRow("Send failing tests back to the agent", detail: "In Handle folders, up to twice per request while you aren't viewing the thread.", \.sendBack, divider: false)
                         .disabled(!(binding.wrappedValue.autopilot?.verify ?? false))
                         .opacity(binding.wrappedValue.autopilot?.verify == true ? 1 : 0.5)
                 }
 
                 SettingsSection(title: "While agents work",
-                                footer: "Noticing is read from their transcripts, without using your API key. What happens next follows the folder's trust below.") {
-                    autopilotRow("Notice stuck agents", detail: "The same thing failing, long silences, a full context or a usage limit.", \.unstick)
-                    autopilotRow("Notice agents on the same files", detail: "Two changing one file, or one changing what another has read.", \.overlap)
-                    autopilotRow("Suggest notes for what I keep telling agents", detail: "Once a day, on your API key. You approve each note.", \.learnNotes, divider: false)
+                                footer: "Detected locally from transcripts without using your API key. Follow-up actions depend on each folder's trust level below.") {
+                    autopilotRow("Notice stuck agents", detail: "Repeated failures, stalled sessions, full context, or usage limits.", \.unstick)
+                    autopilotRow("Notice agents on the same files", detail: "Two agents editing the same file, or editing a file another agent read.", \.overlap)
+                    autopilotRow("Suggest notes for repeated instructions", detail: "Once a day, using your API key. You approve each note.", \.learnNotes, divider: false)
                 }
 
                 SettingsSection(title: "Overnight",
-                                footer: "Only what you line up on the Board starts, a few at a time and one to a folder, and you get a report when the night ends.") {
+                                footer: "Runs only tasks queued on the Board (one per folder at a time) and prepares a morning summary.") {
                     autopilotRow("Run my queue overnight", detail: nil, \.overnight)
                     hourRow("Starts", key: \.nightStart, fallback: "23:00", divider: true)
                     hourRow("Ends", key: \.nightEnd, fallback: "07:00", divider: false)
@@ -406,7 +406,7 @@ private struct PermissionsPage: View {
             }
 
             SettingsSection(title: "Trust by folder",
-                            footer: "Watch reports and asks. Suggest marks the answer it would give and waits. Handle answers what the rules here allow. A folder without a level follows the switch at the top.") {
+                            footer: "Watch reports and asks you. Suggest highlights a recommended answer and waits. Handle auto-approves matching rules. Unlisted folders follow the global toggle above.") {
                 let trust = binding.wrappedValue.trust ?? []
                 ForEach(Array(trust.enumerated()), id: \.element.folder) { index, entry in
                     trustRow(entry, index: index, count: trust.count)
@@ -431,11 +431,11 @@ private struct PermissionsPage: View {
             .task { await store.loadFolders() }
 
             SettingsSection(title: "Your rules",
-                            footer: "An “Always ask” rule wins over everything. No rule lets an agent touch keys and credentials or run anything as root. Use * for anything and ? for one character.") {
+                            footer: "“Always ask” rules take priority. Rules never allow accessing keys/credentials or running as root. Use * for anything and ? for one character.") {
                 let rules = binding.wrappedValue.rules ?? []
                 if rules.isEmpty {
                     HStack {
-                        Text("No rules yet. Allow something Agentman would ask you about, or make it always ask.")
+                        Text("No rules yet. Add a rule to auto-approve or always require confirmation for specific actions.")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                         Spacer()
@@ -474,7 +474,7 @@ private struct PermissionsPage: View {
 
         TryPermission()
 
-        SettingsSection(title: "Always waits for you", footer: "Unless one of your rules allows it. Anything Agentman doesn't recognise waits for you too, as a card.") {
+        SettingsSection(title: "Always requires approval", footer: "Unless matched by an Allow rule. Unrecognized actions also wait for your approval.") {
             ForEach(Array(Self.asked.enumerated()), id: \.offset) { index, item in
                 RuleRow(icon: "hand.raised", tint: Palette.needsYou, text: item, divider: index < Self.asked.count - 1)
             }
@@ -501,7 +501,7 @@ private struct PermissionsPage: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.muted)
-                .help("Follow the switch at the top instead")
+                .help("Use default permission level")
             }
         }
     }
@@ -730,7 +730,7 @@ private struct NewRuleSheet: View {
         let trimmed = pattern.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty { return "" }
         if action == "allow" && trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "*? ")).isEmpty {
-            return "That would allow everything. Name something more specific."
+            return "Pattern is too broad. Enter something more specific."
         }
         return nil
     }
@@ -738,10 +738,10 @@ private struct NewRuleSheet: View {
     private var hint: String {
         if let problem, !problem.isEmpty { return problem }
         switch kind {
-        case "command": return "Checked against each part of a command: `npm run *` covers npm run build."
-        case "edit", "read": return "A path inside the agent's folder, or a full one: `docs/*`, `*.md`."
-        case "network": return "The address the agent wants to open."
-        default: return "Any request whose command, path or address matches."
+        case "command": return "Matched against each command: `npm run *` covers npm run build."
+        case "edit", "read": return "Relative or full path, e.g. `docs/*` or `*.md`."
+        case "network": return "URL the agent wants to access."
+        default: return "Matches any command, path, or URL."
         }
     }
 
@@ -765,7 +765,7 @@ private struct TryPermission: View {
     @State private var check: PermissionCheck?
 
     var body: some View {
-        SettingsSection(title: "Try it", footer: "Uses your saved settings, so save changes first to try them.") {
+        SettingsSection(title: "Test a rule", footer: "Tests against saved settings. Save your changes first.") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Picker("", selection: $kind) {
@@ -797,7 +797,7 @@ private struct TryPermission: View {
                 }
                 if let check {
                     Label {
-                        Text(check.auto ? "Agentman would approve it: \(check.summary)." : "It would wait for you: \(check.reason ?? check.summary).")
+                        Text(check.auto ? "Would auto-approve: \(check.summary)." : "Would ask you: \(check.reason ?? check.summary).")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.text)
                     } icon: {
@@ -851,15 +851,15 @@ private struct PersonalityPage: View {
     var body: some View {
         if let binding = Binding($draft) {
             VStack(alignment: .trailing, spacing: 6) {
-                SettingsSection(title: "How Agentman talks") {
+                SettingsSection(title: "Tone and style") {
                     editor(binding.style, height: 96)
                 }
-                Button("Use the default style") { draft?.style = Choices.defaultStyle }
+                Button("Reset to default style") { draft?.style = Choices.defaultStyle }
                     .buttonStyle(.link)
                     .font(TextStyle.caption)
             }
-            SettingsSection(title: "Anything else Agentman should know",
-                            footer: "Both go into Agentman's prompt on every message. Notes for your agents belong in Knowledge.") {
+            SettingsSection(title: "Additional instructions",
+                            footer: "Included in Agentman's prompt on every message. Put instructions for coding agents in Knowledge.") {
                 editor(binding.instructions, height: 150)
             }
         }
@@ -918,14 +918,14 @@ private struct AppearanceSection: View {
         @Bindable var choice = ThemeChoice.shared
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Look").font(Fonts.sans(15, .semibold)).foregroundStyle(Palette.text)
-                Text("Change it any time. Nothing else changes.").font(Fonts.sans(12)).foregroundStyle(Palette.muted)
+                Text("Theme").font(Fonts.sans(15, .semibold)).foregroundStyle(Palette.text)
+                Text("Switch anytime without affecting your settings.").font(Fonts.sans(12)).foregroundStyle(Palette.muted)
             }
             HStack(spacing: 12) {
-                LookCard(theme: .site, detail: "warm, with bold edges", selected: choice.theme == .site) { choice.theme = .site }
-                LookCard(theme: .classic, detail: "quiet and grey", selected: choice.theme == .classic) { choice.theme = .classic }
+                LookCard(theme: .site, detail: "warm, bold borders", selected: choice.theme == .site) { choice.theme = .site }
+                LookCard(theme: .classic, detail: "minimal, neutral grey", selected: choice.theme == .classic) { choice.theme = .classic }
             }
-            SettingsRow(title: "Light or dark", divider: false) {
+            SettingsRow(title: "Appearance", divider: false) {
                 Segments(options: ["system", "light", "dark"], selection: $appearance) { Self.lookTitle($0) }
             }
         }
@@ -936,7 +936,7 @@ private struct AppearanceSection: View {
         switch choice {
         case "light": "Light"
         case "dark": "Dark"
-        default: "Match the Mac"
+        default: "Match System"
         }
     }
 }
@@ -1006,7 +1006,7 @@ private struct NewTaskSection: View {
 
     var body: some View {
         SettingsSection(title: "New tasks") {
-            SettingsRow(title: "Agent", detail: "Who starts a task unless you pick someone else.") {
+            SettingsRow(title: "Default agent", detail: "Used when starting a new task unless you choose another.") {
                 Menu {
                     ForEach(NewAgentView.kinds, id: \.self) { option in
                         Button(AgentName.of(option)) { kind = option }
@@ -1027,8 +1027,8 @@ private struct NewTaskSection: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            SettingsRow(title: "Where agents work", detail: "On a copy keeps your files as they are until you commit.", divider: false) {
-                Segments(options: [true, false], selection: $onACopy) { $0 ? "On a copy" : "My folder" }
+            SettingsRow(title: "Working directory", detail: "Worktree isolates changes on a separate branch until you commit.", divider: false) {
+                Segments(options: [true, false], selection: $onACopy) { $0 ? "New worktree" : "Project folder" }
             }
         }
     }
@@ -1057,8 +1057,8 @@ struct VoiceSection: View {
     @State private var problem: String?
 
     var body: some View {
-        SettingsSection(title: "Voice prompts",
-                        footer: "Speak a message with the mic beside any message box, here or on your phone. Celery writes it out: the ums and false starts go, and nothing is reworded.") {
+        SettingsSection(title: "Voice input",
+                        footer: "Use the mic button beside any message box on Mac or phone. Celery transcribes your speech and removes filler words without rephrasing.") {
             if account?.signedIn == true {
                 SettingsRow(title: "Celery", detail: signedInDetail, divider: false) {
                     Button("Sign Out") { act(.voiceSignOut, nil) }
@@ -1081,7 +1081,7 @@ struct VoiceSection: View {
                     }
                 }
             } else {
-                SettingsRow(title: "Celery", detail: "Sign in to your Celery account to speak your messages.", divider: false) {
+                SettingsRow(title: "Celery", detail: "Sign in to Celery to enable voice dictation.", divider: false) {
                     HStack(spacing: 8) {
                         // Verbatim: as a localized key, the example address
                         // became a mailto link.
@@ -1167,9 +1167,9 @@ private struct EditorSection: View {
 
     var body: some View {
         SettingsSection(title: "Editor",
-                        footer: problem ?? "macOS asks you to confirm each change. For other kinds of file, choose Agentman in Finder: Get Info, Open with, Change All.") {
+                        footer: problem ?? "macOS will ask you to confirm each change. For other file types, set Agentman in Finder › Get Info › Open with › Change All.") {
             SettingsRow(title: "Vim mode",
-                        detail: "Vim's keys in the code editor and its file tree. Press ? in the tree to see its keys.") {
+                        detail: "Enable Vim keybindings in the editor and file tree. Press ? in the tree for shortcuts.") {
                 Toggle("", isOn: $vim).toggleStyle(.appSwitch).labelsHidden()
             }
             ForEach(FileHandlers.Kind.allCases) { kind in
@@ -1198,7 +1198,7 @@ private struct EditorSection: View {
                 // No to macOS's question: the switch goes back as it was.
                 problem = nil
             } catch {
-                problem = "macOS didn't change what opens \(kind == .markdown ? "Markdown" : "text") files: \(error.localizedDescription)"
+                problem = "Couldn't set Agentman as the default app for \(kind == .markdown ? "Markdown" : "text") files: \(error.localizedDescription)"
             }
             read()
         }
@@ -1239,7 +1239,7 @@ struct AboutSection: View {
                         .labelsHidden()
                 }
                 SettingsRow(title: "Update Agentman when am serve is newer",
-                            detail: "Without asking: it downloads in the background and installs when you quit.") {
+                            detail: "Downloads matching updates automatically in the background and installs when you quit.") {
                     Toggle("", isOn: $updateWithDaemon)
                         .toggleStyle(.appSwitch)
                         .labelsHidden()
@@ -1270,15 +1270,15 @@ private struct NotificationsPage: View {
 
     var body: some View {
         SettingsSection(title: "Agentman") {
-            toggle("Agentman's messages", "Its replies and briefs while you're elsewhere.", $agentman)
-            toggle("Note suggestions", "Quietly, when it suggests something worth remembering.", $notes, divider: false)
+            toggle("Agentman messages", "Replies and summaries while you're away from the app.", $agentman)
+            toggle("Note suggestions", "Silent notification when Agentman suggests a note.", $notes, divider: false)
         }
-        SettingsSection(title: "Agents", footer: "Never for the thread you're looking at. While Agentman is on, it tells you what matters from your agents, so they only notify you themselves when you ask: here for all of them, or one at a time from an agent's menu in the sidebar.") {
-            toggle("An agent finishes", "When it ends a turn, with what it said last.", $finished)
-            toggle("An agent needs you", "When it waits on an approval or a question.", $needsYou)
-            toggle("Every agent, while Agentman is on", "Hear from each agent itself too, not only through Agentman.", $everyAgent, divider: false)
+        SettingsSection(title: "Agents", footer: "Muted for the thread you're currently viewing. While Agentman is active, it filters agent updates—enable direct notifications below or per agent in the sidebar.") {
+            toggle("Agent finishes", "Notify when an agent finishes a turn, showing its last message.", $finished)
+            toggle("Agent needs input", "Notify when an agent waits for approval or a question.", $needsYou)
+            toggle("Direct notifications from all agents", "Receive notifications directly from each agent in addition to Agentman.", $everyAgent, divider: false)
         }
-        SettingsSection(title: "Quiet hours", footer: "Nothing else comes through in quiet hours; it's all in Agentman when you look.") {
+        SettingsSection(title: "Quiet hours", footer: "Other notifications are muted during quiet hours and stay available in the app.") {
             toggle("Use quiet hours", nil, $quiet)
             SettingsRow(title: "From", divider: true) {
                 HStack(spacing: 8) {
@@ -1349,8 +1349,8 @@ private struct NotificationsPage: View {
             .padding(.vertical, 10)
         }
         .task { await store.loadFolders() }
-        SettingsSection(title: "While you were away", footer: "Back at the Mac after a while (the app in the background, the screen locked or the Mac asleep), a summary of what each agent did and what needs you.") {
-            toggle("Show a summary when I'm back", nil, $awaySummary)
+        SettingsSection(title: "While you were away", footer: "Show a summary of agent activity when you return after being away or waking your Mac.") {
+            toggle("Show summary on return", nil, $awaySummary)
             SettingsRow(title: "After being away for", divider: false) {
                 Picker("", selection: $awayMinutes) {
                     Text("10 minutes").tag(10.0)
@@ -1366,7 +1366,7 @@ private struct NotificationsPage: View {
             .opacity(awaySummary ? 1 : 0.5)
         }
         SettingsSection(title: "Sound") {
-            toggle("Play a sound", "With each notification but note suggestions.", $sound, divider: false)
+            toggle("Play a sound", "Play a sound for notifications (except note suggestions).", $sound, divider: false)
         }
     }
 
@@ -1404,8 +1404,8 @@ private struct WelcomeAgainSection: View {
 
     var body: some View {
         SettingsSection(title: "Welcome") {
-            SettingsRow(title: "Show the welcome again",
-                        detail: "Walk through the first-run screens. Nothing that is already set up is set up again.", divider: false) {
+            SettingsRow(title: "Replay welcome guide",
+                        detail: "Walk through the onboarding screens again without changing your existing setup.", divider: false) {
                 Button("Show") {
                     store.onboarding.begin(replaying: true)
                     openWindow(id: "main")
