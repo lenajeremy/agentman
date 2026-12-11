@@ -1025,10 +1025,10 @@ struct BranchButton: View {
     var body: some View {
         let state = work.state
         if let state, let branch = state.branch {
-            DropMenu(open: $open, width: 290) {
+            DropMenu(open: $open, width: 304) {
                 HStack(spacing: 6) {
-                    VectorIcon(glyph: .gitBranch, size: 12.5).foregroundStyle(Palette.muted)
-                    Text(branch).foregroundStyle(Palette.textSecondary).lineLimit(1)
+                    VectorIcon(glyph: .gitBranch, size: 12.5).foregroundStyle(open ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                    Text(branch).foregroundStyle(open ? Palette.text : Palette.textSecondary).lineLimit(1)
                     if let running = work.running {
                         ProgressView().controlSize(.mini)
                         Text(running).foregroundStyle(Palette.muted)
@@ -1038,35 +1038,73 @@ struct BranchButton: View {
                     } else if state.ahead > 0 {
                         Text("↑\(state.ahead)").foregroundStyle(Palette.workingText)
                     }
-                    VectorIcon(glyph: .chevronDown, size: 9.5, lineWidth: 1.5).foregroundStyle(Palette.faint)
+                    VectorIcon(glyph: .chevronDown, size: 9.5, lineWidth: 1.5)
+                        .foregroundStyle(open ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                        .animation(.spring(response: 0.2, dampingFraction: 0.85), value: open)
                 }
                 .font(Fonts.mono(12))
                 .padding(.horizontal, 8)
                 .frame(height: 24)
-                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open ? AskInk.chip.opacity(1.6) : AskInk.chip) }
+                .background {
+                    if Look.site && open {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Palette.cream)
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.edge, lineWidth: 1.2))
+                    } else {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open ? AskInk.chip.opacity(1.6) : AskInk.chip)
+                    }
+                }
                 .contentShape(Rectangle())
+            } header: {
+                DropMenuHeader(
+                    eyebrow: "Git Branch",
+                    title: branch,
+                    subtitle: Self.summary(state),
+                    mono: true
+                ) {
+                    VectorIcon(glyph: .gitBranch, size: 15, weight: .bold)
+                        .foregroundStyle(Look.site ? Palette.prompt : Palette.textSecondary)
+                } trailing: {
+                    if !work.changes.isEmpty {
+                        HStack(spacing: 4) {
+                            Text("+\(work.added)").foregroundStyle(Palette.ok)
+                            Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                        }
+                        .font(Fonts.mono(10, .medium))
+                        .padding(.horizontal, 7)
+                        .frame(height: 19)
+                        .background(Palette.surface, in: Capsule())
+                        .overlay {
+                            Capsule().strokeBorder(Look.site ? Palette.edge.opacity(0.28) : Palette.line, lineWidth: 1)
+                        }
+                        .fixedSize()
+                    } else if state.ahead > 0 {
+                        MenuHeaderPill(text: "↑\(state.ahead)", tint: Palette.workingText, fill: Palette.workingWash)
+                    }
+                }
             } content: {
-                DropMenuHeading(text: Self.summary(state))
                 let idle = work.running == nil
-                DropMenuRow("Commit to \(branch)…", enabled: state.changes > 0 && idle) { commit(.commit) }
-                DropMenuRow("Commit and push…", enabled: state.changes > 0 && (state.upstream != nil || state.remote != nil) && idle) {
+                DropMenuSection("Changes")
+                DropMenuRow("Commit to \(branch)…", glyph: .checkCircle, enabled: state.changes > 0 && idle) { commit(.commit) }
+                DropMenuRow("Commit and push…", glyph: .upload, enabled: state.changes > 0 && (state.upstream != nil || state.remote != nil) && idle) {
                     commit(.commitAndPush)
                 }
-                DropMenuRow("Create a pull request…", enabled: GitAction.canCreatePR(state) && idle) { confirming = .createPR }
-                DropMenuRow("Push", note: GitAction.canPush(state) ? nil : "nothing to push", enabled: GitAction.canPush(state) && idle) {
+                DropMenuRow("Create a pull request…", glyph: .gitPullRequest, enabled: GitAction.canCreatePR(state) && idle) { confirming = .createPR }
+                DropMenuRow("Push", glyph: .arrowUp, note: GitAction.canPush(state) ? nil : "nothing to push", enabled: GitAction.canPush(state) && idle) {
                     confirming = .push
                 }
-                DropMenuDivider()
+                DropMenuSection("Workspace")
                 if Worktrees.inRepository(session.cwd) {
-                    DropMenuRow("New Worktree…") {
+                    DropMenuRow("New worktree…", glyph: .layers, subtitle: "Separate branch and folder") {
                         store.newAgentPreset = NewAgentPreset(folder: session.cwd, newWorktree: true)
                         store.selection = .newAgent
                     }
                     if Worktrees.parts(of: session.cwd) != nil {
-                        DropMenuRow("Remove Worktree…", action: removeCopy)
+                        DropMenuRow("Remove worktree…", glyph: .trash, role: .destructive, action: removeCopy)
                     }
                 }
-                DropMenuRow("History", trailing: "Opens panel", action: showHistory)
+                DropMenuRow("History", glyph: .history, trailing: "Opens panel", action: showHistory)
             }
             .fixedSize()
             .help("Commit, push, or open a pull request")

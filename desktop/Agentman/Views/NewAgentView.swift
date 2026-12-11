@@ -22,6 +22,8 @@ struct NewAgentView: View {
     @State private var focused = true
     @State private var starting = false
     @State private var problem: String?
+    @State private var agentMenuOpen = false
+    @State private var whereMenuOpen = false
     /// Where in the folder it works.
     @State private var place: Place = .folder
     /// The folder's worktrees, its own first; none when it isn't in a repository.
@@ -295,27 +297,26 @@ struct NewAgentView: View {
     }
 
     private var agentMenu: some View {
-        Menu {
-            ForEach(Self.kinds, id: \.self) { option in
-                Button {
-                    kind = option
-                } label: {
-                    if option == kind {
-                        Label(AgentName.of(option), systemImage: "checkmark")
-                    } else {
-                        Text(AgentName.of(option))
-                    }
-                }
-            }
-        } label: {
+        DropMenu(open: $agentMenuOpen, edge: .leading, width: 236) {
             Pill {
                 AgentMark(kind: kind, size: 14)
                 Text(AgentName.of(kind))
             }
+        } header: {
+            DropMenuHeader(eyebrow: "Agent", title: AgentName.of(kind)) {
+                AgentMark(kind: kind, size: 16)
+            }
+        } content: {
+            ForEach(Self.kinds, id: \.self) { option in
+                DropMenuRow(
+                    title: AgentName.of(option),
+                    checked: option == kind,
+                    icon: { AgentMark(kind: option, size: 14) }
+                ) {
+                    kind = option
+                }
+            }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Which agent to start")
     }
@@ -323,34 +324,7 @@ struct NewAgentView: View {
     /// Where it works: a recent project, and in a repository, a copy of it
     /// made before.
     private var whereMenu: some View {
-        Menu {
-            Section("Recent") {
-                ForEach(store.folders.prefix(10)) { recent in
-                    Button {
-                        folder = recent.path
-                        place = .folder
-                    } label: {
-                        if recent.path == folder && place == .folder {
-                            Label(shortened(recent.path), systemImage: "checkmark")
-                        } else {
-                            Text(shortened(recent.path))
-                        }
-                    }
-                }
-            }
-            let copies = worktrees.filter { $0.path != folder && $0.main != true }
-            if !copies.isEmpty {
-                Section("Worktrees of \(repo)") {
-                    ForEach(copies) { worktree in
-                        Button { place = .worktree(worktree) } label: {
-                            if place == .worktree(worktree) { Label(worktree.name, systemImage: "checkmark") } else { Text(worktree.name) }
-                        }
-                    }
-                }
-            }
-            Divider()
-            Button("Choose a Folder…", action: choose)
-        } label: {
+        DropMenu(open: $whereMenuOpen, edge: .leading, width: 296) {
             Pill {
                 switch place {
                 case .folder:
@@ -364,10 +338,45 @@ struct NewAgentView: View {
                     Text("\(repo) · \(name)")
                 }
             }
+        } header: {
+            DropMenuHeader(
+                eyebrow: "Workspace",
+                title: folder.isEmpty ? "Choose a project" : (folder as NSString).abbreviatingWithTildeInPath,
+                mono: !folder.isEmpty
+            )
+        } content: {
+            let recents = Array(store.folders.prefix(10))
+            if !recents.isEmpty {
+                DropMenuSection("Recent")
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(recents) { recent in
+                            DropMenuRow(
+                                shortened(recent.path),
+                                glyph: .folder,
+                                checked: recent.path == folder && place == .folder
+                            ) {
+                                folder = recent.path
+                                place = .folder
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.automatic)
+                .frame(maxHeight: 240)
+            }
+            let copies = worktrees.filter { $0.path != folder && $0.main != true }
+            if !copies.isEmpty {
+                DropMenuSection("Worktrees of \(repo)")
+                ForEach(copies) { worktree in
+                    DropMenuRow(worktree.name, glyph: .layers, checked: place == .worktree(worktree)) {
+                        place = .worktree(worktree)
+                    }
+                }
+            }
+            DropMenuDivider()
+            DropMenuRow("Choose a Folder…", glyph: .folderPlus, action: choose)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help(folder.isEmpty ? "Project folder" : folder)
     }

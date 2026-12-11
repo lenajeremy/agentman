@@ -64,7 +64,11 @@ struct Sidebar: View {
         List {
             if let group = chosen {
                 ProjectHeader(group: group, open: true, renaming: $renamingProject) {}
-                    .contextMenu { projectMenu(group) }
+                    .agentContextMenu(width: 262) {
+                        projectMenuHeader(group)
+                    } content: {
+                        projectMenu(group)
+                    }
                 ForEach(group.sessions) { row($0) }
                 if !earlier.isEmpty {
                     EarlierHeading(count: earlier.count)
@@ -75,7 +79,11 @@ struct Sidebar: View {
             } else {
                 ForEach(groups) { group in
                     ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) { toggle(group.id) }
-                        .contextMenu { projectMenu(group) }
+                        .agentContextMenu(width: 262) {
+                            projectMenuHeader(group)
+                        } content: {
+                            projectMenu(group)
+                        }
                     if !closed.contains(group.id) {
                         ForEach(group.sessions) { row($0) }
                     }
@@ -158,22 +166,41 @@ struct Sidebar: View {
         }
     }
 
+    @ViewBuilder private func projectMenuHeader(_ group: ProjectGroup) -> some View {
+        DropMenuHeader(
+            eyebrow: "Project",
+            title: group.name,
+            subtitle: (group.folder as NSString).abbreviatingWithTildeInPath
+        ) {
+            ProjectTile(group: group, size: 22)
+        } trailing: {
+            MenuHeaderPill(text: group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
+        }
+    }
+
     /// A project's menu, on its name.
     @ViewBuilder private func projectMenu(_ group: ProjectGroup) -> some View {
         let prefs = ProjectPrefs.shared
-        Button("New Task in \(group.name)") { store.newAgent(in: group.folder) }
-        Divider()
-        Button("Rename…") { renamingProject = group.id }
-        Button("Choose Picture…") { prefs.choosePicture(for: group.id) }
+        DropMenuRow("New Task in \(group.name)", glyph: .newChat) { store.newAgent(in: group.folder) }
+        DropMenuSection("Appearance")
+        DropMenuRow("Rename…", glyph: .annotatePen) { renamingProject = group.id }
+        DropMenuRow("Choose Picture…", glyph: .image) { prefs.choosePicture(for: group.id) }
         if prefs.icons[group.id] != nil {
-            Button("Remove Picture") { prefs.removePicture(of: group.id) }
+            DropMenuRow("Remove Picture", glyph: .trash, role: .destructive) { prefs.removePicture(of: group.id) }
         }
-        Divider()
-        FolderMuteButton(folder: group.folder)
+        DropMenuSection("Visibility")
+        DropMenuToggle(
+            title: "Folder notifications",
+            glyph: .bell,
+            isOn: Binding(
+                get: { !NotificationPolicy.isMuted(group.folder) },
+                set: { on in NotificationPolicy.setMuted(group.folder, !on) }
+            )
+        )
         if prefs.hidden.contains(group.id) {
-            Button("Show Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, false) } }
+            DropMenuRow("Show Project", glyph: .eye) { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, false) } }
         } else {
-            Button("Hide Project") { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
+            DropMenuRow("Hide Project", glyph: .eyeOff) { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
         }
     }
 
@@ -201,49 +228,70 @@ struct Sidebar: View {
         TaskRow(session: session, showProject: showProject)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
-            .contextMenu {
-                Button("Rename…") { store.renaming = session.id }
+            .agentContextMenu(width: 268) {
+                DropMenuHeader(
+                    eyebrow: AgentName.of(session.kind),
+                    title: session.name
+                ) {
+                    AgentMark(kind: session.kind, size: 17)
+                } trailing: {
+                    MenuHeaderPill.status(session.state)
+                }
+            } content: {
+                DropMenuSection("Thread")
+                DropMenuRow("Rename…", glyph: .annotatePen) { store.renaming = session.id }
                 if let own = session.originalName {
-                    Button("Reset name to “\(own)”") {
+                    DropMenuRow("Reset name", glyph: .undo, subtitle: "“\(own)”") {
                         Task { await store.rename(session.id, to: "") }
                     }
                 }
-                Divider()
-                Button("Fork Thread") {
+                DropMenuRow("Fork Thread", glyph: .gitFork) {
                     Task { _ = await store.forkSession(session.id) }
                 }
-                Menu("Switch Provider") {
+                DropMenuSubmenu(title: "Switch Provider", glyph: .handoff, width: 224) {
+                    DropMenuSection("Continue thread on")
                     ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
-                        Button(AgentName.of(kind)) {
+                        DropMenuRow(title: AgentName.of(kind), icon: { AgentMark(kind: kind, size: 14) }) {
                             store.selection = .agent(session.id)
                             store.stageProviderSwitch(for: session.id, to: kind)
                         }
                     }
                 }
-                Divider()
+                DropMenuSection("Organize")
                 if store.isPinned(session.id) {
-                    Button("Unpin") { store.unpin(session.id) }
+                    DropMenuRow("Unpin", glyph: .pin) { store.unpin(session.id) }
                 } else {
-                    Button("Pin") { store.pin(session.id) }
+                    DropMenuRow("Pin", glyph: .pin) { store.pin(session.id) }
                 }
                 if store.isArchived(session) {
-                    Button("Unarchive") { store.unarchive(session.id) }
+                    DropMenuRow("Unarchive", glyph: .stash) { store.unarchive(session.id) }
                 } else {
-                    Button("Archive") { store.archive(session.id) }
+                    DropMenuRow("Archive", glyph: .stash) { store.archive(session.id) }
                 }
-                if AgentThreadView.endable(session) {
-                    Button("End Session…") { store.confirmEnd = session.id }
-                }
-                Divider()
                 // Agentman speaks for the agents while it is on;
                 // this one can speak for itself as well.
                 if store.manager.on {
-                    Toggle("Notify Me About This Agent", isOn: Binding(
-                        get: { session.alerts == true },
-                        set: { on in Task { await store.setAlerts(session.id, on) } }
-                    ))
+                    DropMenuToggle(
+                        title: "Notify about this agent",
+                        glyph: .bell,
+                        isOn: Binding(
+                            get: { session.alerts == true },
+                            set: { on in Task { await store.setAlerts(session.id, on) } }
+                        )
+                    )
                 }
-                FolderMuteButton(folder: session.cwd)
+                DropMenuToggle(
+                    title: "Folder notifications",
+                    glyph: .bell,
+                    isOn: Binding(
+                        get: { !NotificationPolicy.isMuted(session.cwd) },
+                        set: { on in NotificationPolicy.setMuted(session.cwd, !on) }
+                    )
+                )
+                if AgentThreadView.endable(session) {
+                    DropMenuDivider()
+                    DropMenuRow("End Session…", glyph: .xCircle, role: .destructive) { store.confirmEnd = session.id }
+                }
             }
     }
 
@@ -385,27 +433,32 @@ private struct ProjectsHeading: View {
             }
             // The card as wide as the heading and under it, not run off the
             // sidebar's edge: its right edge past the + to the heading's.
-            DropMenu(open: $open, edge: .trailing, width: width, shift: 4 + 20 + SidebarMetrics.inset) {
+            DropMenu(open: $open, edge: .trailing, width: max(width, 250), shift: 4 + 20 + SidebarMetrics.inset) {
                 VectorIcon(glyph: .filter, size: 14.5, weight: store.projectFilter != nil ? .duotone : .bold)
                     .foregroundStyle(store.projectFilter != nil ? (Look.site ? Palette.prompt : Palette.working) : (open ? Palette.text : Palette.textSecondary))
                     .frame(width: 22, height: 20)
                     .background(open ? AskInk.chip : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .contentShape(Rectangle())
+            } header: {
+                DropMenuHeader(eyebrow: "Filter", title: "Show agents in")
             } content: {
-                DropMenuHeading(text: "Filter by project")
-                FilterRow(title: "All projects", chosen: store.projectFilter == nil) {
-                    VectorIcon(glyph: .layoutGrid, size: 14.5, weight: .duotone).foregroundStyle(Palette.working)
-                } action: { store.projectFilter = nil }
+                DropMenuRow("All projects", glyph: .layoutGrid, checked: store.projectFilter == nil) {
+                    store.projectFilter = nil
+                }
                 if !choices.isEmpty {
-                    DropMenuDivider()
+                    DropMenuSection("Projects")
                     ScrollView {
-                        VStack(spacing: 0) {
+                        VStack(spacing: 2) {
                             ForEach(choices) { choice in
-                                FilterRow(title: choice.group.name, note: choice.hidden ? "hidden" : nil,
-                                          trailing: choice.active > 0 ? "\(choice.active) active" : nil,
-                                          chosen: store.projectFilter?.id == choice.id) {
-                                    ProjectTile(group: choice.group, size: 16)
-                                } action: { store.projectFilter = ProjectFilter(folder: choice.group.folder) }
+                                DropMenuRow(
+                                    title: choice.group.name,
+                                    note: choice.hidden ? "hidden" : nil,
+                                    trailing: choice.active > 0 ? "\(choice.active) active" : nil,
+                                    checked: store.projectFilter?.id == choice.id,
+                                    icon: { ProjectTile(group: choice.group, size: 16) }
+                                ) {
+                                    store.projectFilter = ProjectFilter(folder: choice.group.folder)
+                                }
                             }
                         }
                     }
@@ -413,9 +466,7 @@ private struct ProjectsHeading: View {
                     .frame(maxHeight: 300)
                 }
                 DropMenuDivider()
-                DropMenuRow(title: "Choose a folder…") {
-                    VectorIcon(glyph: .folder, size: 15, weight: .duotone).foregroundStyle(Palette.mention)
-                } action: { chooseFolder() }
+                DropMenuRow("Choose a folder…", glyph: .folder) { chooseFolder() }
             }
             .help("Filter to one project, including past sessions")
             .accessibilityLabel("Filter by project")
@@ -476,53 +527,6 @@ private struct FilterChip: View {
         .onHover { hovering = $0 }
         .help("Show all projects")
         .accessibilityLabel("Filtered to \(name). Click to show all projects")
-    }
-}
-
-/// A row in the filter's menu: the project's tile, its name, a note, how
-/// many agents work there now, and a tick on the one shown.
-private struct FilterRow<Icon: View>: View {
-    @Environment(\.closeDropMenu) private var close
-    let title: String
-    var note: String?
-    var trailing: String?
-    let chosen: Bool
-    @ViewBuilder let icon: () -> Icon
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button {
-            close()
-            action()
-        } label: {
-            HStack(spacing: 10) {
-                icon().frame(width: 16, height: 16)
-                Text(title)
-                    .font(Fonts.sans(13.5, chosen ? .medium : .regular))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(1)
-                if let note {
-                    Text(note).font(Fonts.sans(12)).foregroundStyle(Palette.faint).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if let trailing {
-                    Text(trailing).font(Fonts.sans(12)).foregroundStyle(Palette.faint).lineLimit(1)
-                }
-                VectorIcon(glyph: .check, size: 12)
-                    .foregroundStyle(Palette.text)
-                    .opacity(chosen ? 1 : 0)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background {
-                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? AskInk.chip : .clear)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
@@ -1319,21 +1323,6 @@ private struct RenameField: View {
         store.renaming = nil
         guard new != session.name else { return }
         Task { await store.rename(session.id, to: new) }
-    }
-}
-
-/// A folder's name over its agents; its menu mutes the folder's
-/// notifications.
-/// Mutes or unmutes the notifications from an agent's folder, as read
-/// when the menu opens.
-private struct FolderMuteButton: View {
-    let folder: String
-
-    var body: some View {
-        let muted = NotificationPolicy.isMuted(folder)
-        Button(muted ? "Unmute Notifications From This Folder" : "Mute Notifications From This Folder") {
-            NotificationPolicy.setMuted(folder, !muted)
-        }
     }
 }
 

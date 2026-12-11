@@ -46,6 +46,7 @@ struct RightPanel: View {
     @AppStorage(tabsKey) private var tabsRaw = RightPanelTab.diff.rawValue
     @AppStorage(tabKey) private var tab: RightPanelTab = .diff
     @Environment(\.detailHeaderLeading) private var headerLeading
+    @State private var addTabOpen = false
 
     /// The tabs open, in order.
     static func tabs(_ raw: String) -> [RightPanelTab] {
@@ -138,26 +139,31 @@ struct RightPanel: View {
                 ForEach(tabs) { item in
                     PanelTab(tab: item, selected: item == shown, select: { tab = item }, close: { closeTab(item) })
                 }
-                Menu {
+                DropMenu(open: $addTabOpen, edge: .leading, width: 224) {
+                    VectorIcon(glyph: .plus, size: 13)
+                        .foregroundStyle(addTabOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                        .frame(width: 24, height: 24)
+                        .background {
+                            if addTabOpen {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Look.site ? Palette.cream : AskInk.chip)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                } header: {
+                    DropMenuHeader(eyebrow: "Panels", title: "Open a tab")
+                } content: {
                     ForEach(RightPanelTab.allCases) { item in
-                        Button {
+                        DropMenuRow(item.title, symbol: item.symbol, checked: tabs.contains(item) && item == shown) {
                             if item == .terminal {
                                 Self.startTerminal(in: session.cwd)
                                 Self.dockTerminal(.side)
                             } else {
                                 Self.show(item)
                             }
-                        } label: { Label(item.title, systemImage: item.symbol) }
+                        }
                     }
-                } label: {
-                    VectorIcon(glyph: .plus, size: 13)
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize()
                 .padding(.leading, 2)
                 .help("Open a panel")
@@ -519,6 +525,7 @@ struct DiffPanel: View, Equatable {
     /// The agent's state when the list was last read.
     @State private var seenState: SessionState?
     @State private var scope: DiffScope = .uncommitted
+    @State private var scopeOpen = false
 
     nonisolated static func == (a: DiffPanel, b: DiffPanel) -> Bool {
         a.sessionID == b.sessionID && a.cwd == b.cwd && a.state == b.state && a.activity == b.activity && a.commit == b.commit
@@ -587,22 +594,35 @@ struct DiffPanel: View, Equatable {
                     .foregroundStyle(Palette.text)
                     .help(commit.subject)
             } else {
-                Menu {
-                    Button { scope = .uncommitted } label: {
-                        Label("Uncommitted", systemImage: scope == .uncommitted ? "checkmark" : "")
+                DropMenu(open: $scopeOpen, edge: .leading, width: 228) {
+                    HStack(spacing: 4) {
+                        Text(scopeTitle)
+                        VectorIcon(glyph: .chevronDown, size: 9.5, weight: .bold)
+                            .foregroundStyle(scopeOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
+                            .rotationEffect(.degrees(scopeOpen ? 180 : 0))
+                            .animation(.spring(response: 0.2, dampingFraction: 0.85), value: scopeOpen)
                     }
-                    Button { scope = .branch } label: {
-                        Label(model.baseBranch.map { "Branch vs \($0)" } ?? "Branch changes",
-                              systemImage: scope == .branch ? "checkmark" : "")
+                    .font(TextStyle.captionMedium)
+                    .foregroundStyle(Palette.text)
+                    .padding(.horizontal, 6)
+                    .frame(height: 22)
+                    .background(scopeOpen ? (Look.site ? Palette.cream : AskInk.chip) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+                } header: {
+                    DropMenuHeader(eyebrow: "Diff Scope", title: scopeTitle)
+                } content: {
+                    DropMenuRow("Uncommitted", glyph: .diff, checked: scope == .uncommitted) {
+                        scope = .uncommitted
                     }
-                } label: {
-                    (Text("\(scopeTitle) ") + Text(Image(systemName: "chevron.down")).font(.system(size: 8, weight: .semibold)))
-                        .font(TextStyle.captionMedium)
+                    DropMenuRow(
+                        model.baseBranch.map { "Branch vs \($0)" } ?? "Branch changes",
+                        glyph: .gitBranch,
+                        checked: scope == .branch
+                    ) {
+                        scope = .branch
+                    }
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .fixedSize()
-                .foregroundStyle(Palette.text)
                 .help("Which changes to show")
             }
             Spacer(minLength: 8)

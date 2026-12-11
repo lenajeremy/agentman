@@ -96,6 +96,7 @@ struct HistoryPanel: View, Equatable {
     @State private var ref: String?
     @State private var selected: WorkspaceCommit?
     @State private var lastSelected: String?
+    @State private var branchMenuOpen = false
 
     var body: some View {
         Group {
@@ -127,33 +128,54 @@ struct HistoryPanel: View, Equatable {
     private var list: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Menu {
-                    Button { ref = nil } label: {
-                        Label("Checked-out branch", systemImage: ref == nil ? "checkmark" : "point.3.connected.trianglepath.dotted")
-                    }
-                    ForEach(model.branches) { branch in
-                        Button { ref = branch.current == true ? nil : branch.ref } label: {
-                            Label(branch.name + (branch.current == true ? " (checked out)" : ""),
-                                  systemImage: ref == branch.ref ? "checkmark" : "point.3.connected.trianglepath.dotted")
-                        }
-                    }
-                } label: {
+                DropMenu(open: $branchMenuOpen, edge: .leading, width: 264) {
                     HStack(spacing: 5) {
                         VectorIcon(glyph: .gitBranch, size: 12.5)
-                            .foregroundStyle(Palette.muted)
+                            .foregroundStyle(branchMenuOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.muted)
                         Text(model.branches.first { $0.ref == ref }?.name ?? model.branch ?? "Current branch")
                             .lineLimit(1).truncationMode(.middle)
                         VectorIcon(glyph: .chevronDown, size: 9.5, lineWidth: 1.5)
-                            .foregroundStyle(Palette.faint)
+                            .foregroundStyle(branchMenuOpen ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                            .rotationEffect(.degrees(branchMenuOpen ? 180 : 0))
+                            .animation(.spring(response: 0.2, dampingFraction: 0.85), value: branchMenuOpen)
                     }
                     .font(TextStyle.captionMedium)
+                    .foregroundStyle(Palette.text)
+                    .padding(.horizontal, 6)
+                    .frame(height: 22)
+                    .background(branchMenuOpen ? (Look.site ? Palette.cream : AskInk.chip) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .contentShape(Rectangle())
+                } header: {
+                    DropMenuHeader(
+                        eyebrow: "Browse Branch",
+                        title: model.branches.first { $0.ref == ref }?.name ?? model.branch ?? "Current branch",
+                        mono: true
+                    )
+                } content: {
+                    DropMenuRow("Checked-out branch", glyph: .gitBranch, checked: ref == nil) {
+                        ref = nil
+                    }
+                    if !model.branches.isEmpty {
+                        DropMenuSection("Branches")
+                        ScrollView {
+                            VStack(spacing: 2) {
+                                ForEach(model.branches) { branch in
+                                    DropMenuRow(
+                                        branch.name,
+                                        glyph: .gitBranch,
+                                        note: branch.current == true ? "checked out" : nil,
+                                        checked: ref == branch.ref
+                                    ) {
+                                        ref = branch.current == true ? nil : branch.ref
+                                    }
+                                }
+                            }
+                        }
+                        .scrollIndicators(.automatic)
+                        .frame(maxHeight: 240)
+                    }
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize()
-                .foregroundStyle(Palette.text)
                 .help("Browse a branch’s history without checking it out")
                 Spacer(minLength: 8)
                 PanelButton(symbol: "arrow.clockwise", help: "Refresh history") {
