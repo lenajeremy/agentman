@@ -308,6 +308,8 @@ type Request struct {
 	Change *PrefsChange `json:"change,omitempty"`
 	// Seed is ReqSeedPrefs's prefs.
 	Seed *PrefsSeed `json:"seed,omitempty"`
+	// RelayURL is the relay ReqCheckRelay checks and ReqSetRelay switches to.
+	RelayURL string `json:"relayUrl,omitempty"`
 	// Alerts is the choice on ReqSetAgentAlerts.
 	Alerts *bool `json:"alerts,omitempty"`
 	// Port names the server on ReqOpenServer and ReqCloseServer.
@@ -477,6 +479,8 @@ type Event struct {
 	Prefs *Prefs `json:"prefs,omitempty"`
 	// ProjectPicture answers ReqProjectPicture.
 	ProjectPicture *ProjectPicture `json:"projectPicture,omitempty"`
+	// Relay answers ReqRelay, ReqCheckRelay and ReqSetRelay.
+	Relay *RelayInfo `json:"relay,omitempty"`
 	// Device is the device that has just paired, on EvtDevicePaired.
 	Device *Device        `json:"device,omitempty"`
 	Search *SearchResults `json:"search,omitempty"`

@@ -159,7 +159,7 @@ func NewCursorCLISource(home string) (*CursorCLISource, error) {
 		processes:  tmux.SnapshotProcessTree,
 		processCwd: liveProcessCwd,
 		models:     make(map[string]cursorCLIModelEntry),
-		sessions:  make(map[string]cursorCLISession),
+		sessions:   make(map[string]cursorCLISession),
 	}, nil
 }
 

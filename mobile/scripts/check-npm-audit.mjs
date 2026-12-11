@@ -38,6 +38,14 @@ const allowedAdvisories = new Set([
   // escape(). Its latest release (0.22.0) requires ^10.2.6, and the fix is in
   // 11.0.8.
   "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+  // css-what <8.1.0: selector delimiter re-emission and deep-nesting stack
+  // overflow. Reached only through react-native-svg -> css-select ^5.1.0
+  // (used by SvgCss/SvgCssUri, which this app does not import or call). Even
+  // react-native-svg's latest 15.x release still requires css-select ^5.1.0,
+  // while the fix is in css-what 8.1.0 (css-select 7.x).
+  "https://github.com/advisories/GHSA-4x64-245j-54h4",
+  "https://github.com/advisories/GHSA-2xp8-p559-r942",
+  "https://github.com/advisories/GHSA-9j36-46c5-8qff",
 ]);
 
 const audit = spawnSync("npm", ["audit", "--omit=dev", "--json"], {

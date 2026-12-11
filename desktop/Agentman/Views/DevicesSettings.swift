@@ -8,19 +8,21 @@ import SwiftUI
 struct DevicesSettings: View {
     @Environment(AgentsStore.self) private var store
     @State private var pairing: Bool
-    /// What the pairing panel shows in pictures of the page.
+    /// What the pairing panel and the relay show in pictures of the page.
     private let shown: PairingPanel?
+    private let relay: RelayCard?
 
-    init(pairing: PairingPanel? = nil) {
+    init(pairing: PairingPanel? = nil, relay: RelayCard? = nil) {
         _pairing = State(initialValue: pairing != nil)
         shown = pairing
+        self.relay = relay
     }
 
     var body: some View {
         SettingsPageView(title: "Your phone") {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Your phone").font(Fonts.sans(15, .semibold)).foregroundStyle(Palette.text)
-                Text("See and answer your agents from anywhere. Only this Mac and your phones can read what they say.")
+                Text("Monitor and reply to your agents from your phone. Messages are end-to-end encrypted.")
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -37,7 +39,7 @@ struct DevicesSettings: View {
                     PhoneCard {
                         HStack(spacing: 10) {
                             Loader(size: 11)
-                            Text("Looking…").font(TextStyle.caption).foregroundStyle(Palette.muted)
+                            Text("Loading devices…").font(TextStyle.caption).foregroundStyle(Palette.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -52,7 +54,9 @@ struct DevicesSettings: View {
                             .overlay { Image(systemName: "qrcode").font(.system(size: 28, weight: .light)).foregroundStyle(Palette.muted) }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Add a phone").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
-                            Text("Open the Agentman app on your phone and scan the code this shows, or type the numbers under it.")
+                            Text(store.relay?.isOwn == true
+                                ? "Open Agentman on your phone and scan the QR code."
+                                : "Open Agentman on your phone and scan the QR code or enter the code.")
                                 .font(Fonts.sans(12))
                                 .foregroundStyle(Palette.muted)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +65,7 @@ struct DevicesSettings: View {
                         if pairing {
                             SmallButton(title: "Cancel") { pairing = false }
                         } else {
-                            SmallButton(title: "Show a code", symbol: "qrcode") { pairing = true }
+                            SmallButton(title: "Show code", symbol: "qrcode") { pairing = true }
                         }
                     }
                     .padding(14)
@@ -71,10 +75,20 @@ struct DevicesSettings: View {
                             .padding(14)
                     }
                 }
+                relay ?? RelayCard()
                 ResetPairingsRow()
             }
         }
-        .task { if shown == nil { await store.loadDevices() } }
+        .task(id: store.status) {
+            guard shown == nil, relay == nil, store.status == .connected else { return }
+            await store.loadDevices()
+            await store.loadRelay()
+        }
+        .onChange(of: store.relay?.url) { old, new in
+            // A QR code minted before a relay switch points at the old relay
+            // and identity; close it so the next scan uses a fresh code.
+            if shown == nil, old != nil, old != new { pairing = false }
+        }
         .onAppear { takeRequest(store.pairingRequested) }
         .onChange(of: store.pairingRequested) { _, requested in takeRequest(requested) }
     }
@@ -113,7 +127,7 @@ enum DeviceLabel {
 }
 
 /// A card on the phone page: white, with a light line around it.
-private struct PhoneCard<Content: View>: View {
+struct PhoneCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -132,13 +146,13 @@ private struct EncryptionLabel: View {
         HStack(spacing: 4) {
             Image(systemName: encrypted ? "lock.fill" : "lock.open")
                 .font(.system(size: 9.5, weight: .semibold))
-            Text(encrypted ? "End-to-end encrypted" : "Not encrypted · update Agentman on it")
+            Text(encrypted ? "End-to-end encrypted" : "Not encrypted · update app")
                 .font(TextStyle.caption)
         }
         .foregroundStyle(encrypted ? Palette.muted : Palette.needsYouText)
         .help(encrypted
-            ? "What it and this Mac say to each other, the relay between them can't read."
-            : "Its app is from before encryption, so the relay can read what it and this Mac say. It's encrypted once it updates.")
+            ? "End-to-end encrypted. The relay cannot read messages between this Mac and your phone."
+            : "This device is running an older version without end-to-end encryption. Update the app to enable it.")
     }
 }
 
@@ -194,7 +208,7 @@ private struct DeviceRow: View {
                     Loader(size: 11)
                 } else {
                     SmallButton(title: "Remove…") { confirming = true }
-                        .help("Cut \(DeviceLabel.name(device)) off from this Mac")
+                        .help("Disconnect \(DeviceLabel.name(device)) from this Mac")
                 }
             }
             .padding(.horizontal, 16)
@@ -203,7 +217,7 @@ private struct DeviceRow: View {
                 Button("Remove", role: .destructive) { Task { await remove() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("It loses access to this Mac's agents at once, and its notifications stop. To use it again, pair it again.")
+                Text("This device will immediately lose access to your agents and stop receiving notifications. You can pair it again anytime.")
             }
             if divider {
                 Rectangle().fill(Palette.line).frame(height: 1).padding(.leading, 50)
@@ -240,7 +254,7 @@ private struct ResetPairingsRow: View {
                 Text("Lost a phone?")
                     .font(Fonts.sans(13.5, .medium))
                     .foregroundStyle(Palette.text)
-                Text(problem ?? "Disconnect every phone at once. You'll scan again on the ones you keep.")
+                Text(problem ?? "Disconnect all devices immediately. You'll need to pair them again.")
                     .font(TextStyle.caption)
                     .foregroundStyle(problem == nil ? Palette.muted : Palette.errorText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -264,7 +278,7 @@ private struct ResetPairingsRow: View {
             Button("Reset All Pairings", role: .destructive) { Task { await reset() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Every device paired with this Mac loses access to its agents at once, and its notifications stop. You'll need to pair each one you want again.")
+            Text("All paired devices will immediately lose access to your agents and stop receiving notifications. You'll need to pair them again.")
         }
     }
 
@@ -314,7 +328,7 @@ struct PairingPanel: View {
                         Text("\(DeviceLabel.name(connected)) is connected")
                             .font(TextStyle.bodyMedium)
                             .foregroundStyle(Palette.text)
-                        Text("Agentman tells it when an agent finishes or needs you.")
+                        Text("Notifications are enabled for finished turns and questions.")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                     }
@@ -338,7 +352,7 @@ struct PairingPanel: View {
             } else {
                 HStack(spacing: 10) {
                     Loader(size: 11)
-                    Text("Making a code…").font(TextStyle.caption).foregroundStyle(Palette.muted)
+                    Text("Generating code…").font(TextStyle.caption).foregroundStyle(Palette.muted)
                     Spacer()
                 }
                 .frame(height: 28)
@@ -377,27 +391,37 @@ struct PairingPanel: View {
                     Text("Scan with the Agentman app")
                         .font(TextStyle.bodyMedium)
                         .foregroundStyle(Palette.text)
-                    Text("On the phone, tap Scan QR code, or Enter the code instead and type it.")
+                    Text(ownRelay
+                        ? "Tap Scan QR code in the Agentman app. Manual code entry only works with the default relay."
+                        : "Tap Scan QR code in the Agentman app, or enter the code below.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // The buttons beside the code, or under it when narrow.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        codePill(code)
-                        copyButtons(code)
+                // The buttons beside the code, or under it when narrow; with
+                // the user's own relay, only the link, as the digits can't
+                // be typed.
+                if ownRelay {
+                    SmallButton(title: copied == "link" ? "Copied" : "Copy link", symbol: copied == "link" ? "checkmark" : "link") {
+                        copy(code.url, as: "link")
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        codePill(code)
-                        HStack(spacing: 8) { copyButtons(code) }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            codePill(code)
+                            copyButtons(code)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            codePill(code)
+                            HStack(spacing: 8) { copyButtons(code) }
+                        }
                     }
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     // Pictures hold it 42 seconds from running out.
                     let now = asks ? context.date : code.expires.addingTimeInterval(-42)
                     let left = Int(max(0, code.expires.timeIntervalSince(now)).rounded(.up))
-                    Text("Works for 0:\(String(format: "%02d", left)) · a new one follows")
+                    Text("Expires in 0:\(String(format: "%02d", left)) · refreshes automatically")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.faint)
                         .monospacedDigit()
@@ -407,6 +431,8 @@ struct PairingPanel: View {
         }
         .onChange(of: code.code) { _, _ in copied = nil }
     }
+
+    private var ownRelay: Bool { store.relay?.isOwn == true }
 
     private func codePill(_ code: PairCode) -> some View {
         Text(Self.grouped(code.code))

@@ -64,18 +64,40 @@ const relayFlagHelp = "relay URL; defaults to the public relay, " +
 // prints locally, which is a legitimate way to run it and the reason an opt
 // out exists at all.
 func resolveRelay(flagValue string) string {
-	value := strings.TrimSpace(flagValue)
+	url, _ := chooseRelay(flagValue, "")
+	return url
+}
+
+// chooseRelay is resolveRelay with the relay chosen in Agentman for Mac
+// (config.json's relay) between the environment and the default. fixedBy
+// names the flag or the variable when one of them chose, as the Mac app
+// can't change a relay chosen that way.
+func chooseRelay(flagValue, saved string) (url, fixedBy string) {
+	value, by := strings.TrimSpace(flagValue), "the -relay flag"
 	if value == "" {
-		value = strings.TrimSpace(os.Getenv(relayEnv))
+		value, by = strings.TrimSpace(os.Getenv(relayEnv)), relayEnv
 	}
 	if value == "" {
-		value = DefaultRelay
+		value, by = strings.TrimSpace(saved), ""
+	}
+	if value == "" {
+		value, by = DefaultRelay, ""
 	}
 	switch strings.ToLower(value) {
 	case "none", "off", "-":
+		return "", by
+	}
+	return value, by
+}
+
+// savedRelay is the relay chosen in Agentman for Mac, if any; a config that
+// can't be read chooses nothing here, as the daemon reports it later.
+func savedRelay(configHome string) string {
+	cfg, err := hook.LoadConfig(configHome)
+	if err != nil {
 		return ""
 	}
-	return value
+	return cfg.Relay
 }
 
 // normalizeRelayURL accepts websocket-style spelling for convenience but
@@ -183,7 +205,7 @@ func runServe(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	relayURL := resolveRelay(*relayFlag)
+	relayURL, relayFixedBy := chooseRelay(*relayFlag, savedRelay(*configHome))
 	if relayURL != "" {
 		var err error
 		relayURL, err = normalizeRelayURL(relayURL)
@@ -400,6 +422,8 @@ func runServe(ctx context.Context, args []string) error {
 		forgetAllPush: agent.ForgetAllPush,
 		newIdentity:   func() (string, error) { return hook.NewRelayIdentity(*configHome) },
 		secure:        secure,
+		relayFixedBy:  relayFixedBy,
+		saveRelay:     func(url string) error { return saveRelay(*configHome, url) },
 	}
 	if local != nil {
 		devices.OnChange(func(list []protocol.Device) {
@@ -634,7 +658,7 @@ func runPair(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	relayURL := resolveRelay(*relayFlag)
+	relayURL, _ := chooseRelay(*relayFlag, savedRelay(*configHome))
 	if relayURL == "" {
 		return fmt.Errorf("pairing needs a relay, but it was disabled with -relay none")
 	}
@@ -725,7 +749,7 @@ func allDigits(value string) bool {
 // public relay would be a far worse outcome than a slightly taller square.
 func PairingURL(relayURL, token string) string {
 	relay := strings.TrimRight(relayURL, "/")
-	if relay == DefaultRelay {
+	if sameRelay(relay, DefaultRelay) {
 		return "agentman://pair?token=" + url.QueryEscape(token)
 	}
 	return fmt.Sprintf("agentman://pair?relay=%s&token=%s",
@@ -778,6 +802,13 @@ func printPairCode(link, code string, expiresAt time.Time) {
 			WhiteBlackChar: qrterminal.WHITE_BLACK,
 			QuietZone:      1,
 		})
+	}
+
+	if parsed, err := url.Parse(link); err == nil && parsed.Query().Get("relay") != "" {
+		fmt.Printf("\n  %s\n\n", dim(link))
+		fmt.Printf("  %s\n", dim(fmt.Sprintf(
+			"scan the code above or open the link — typing digits only works on Agentman's relay, for %s", remaining)))
+		return
 	}
 
 	fmt.Printf("\n  %s\n\n", bold(spaced(relay.FormatPairingCode(code))))

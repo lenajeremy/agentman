@@ -46,6 +46,10 @@ type Config struct {
 	// LSP shapes the language servers am runs for the editor in Agentman
 	// for Mac.
 	LSP LSPConfig `json:"lsp,omitzero"`
+	// Relay is the relay chosen in Agentman for Mac (Settings › Your phone),
+	// used when neither -relay nor AGENTMAN_RELAY says otherwise. Empty is
+	// Agentman's own.
+	Relay string `json:"relay,omitempty"`
 }
 
 // LSPConfig shapes the editor's language servers (internal/lsp).

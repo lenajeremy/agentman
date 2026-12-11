@@ -31,7 +31,9 @@ func runExpose(ctx context.Context, args []string) error {
 		return fmt.Errorf("%q is not a valid port", fs.Arg(0))
 	}
 
-	relayURL := resolveRelay(*relayFlag)
+	// The relay the daemon reaches the phone through, chosen on the Mac
+	// too: a link on another relay would be one the phone isn't on.
+	relayURL, _ := chooseRelay(*relayFlag, savedRelay(""))
 	if relayURL == "" {
 		return fmt.Errorf("sharing a port needs a relay, but it was disabled with -relay none")
 	}
