@@ -256,9 +256,9 @@ struct AgentThreadView: View {
         }
     }
 
-    /// The conversation's width at most, as T3 Code's: long lines read
-    /// worse than short ones.
-    static let column: CGFloat = 740
+    /// The conversation's width at most: wide enough for comfortable reading
+    /// without stretching lines across ultra-wide monitors.
+    static let column: CGFloat = 850
     /// The least the conversation keeps beside the right panel.
     static let threadRoom: CGFloat = 380
 
