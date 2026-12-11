@@ -63,6 +63,19 @@ struct RightPanel: View {
         defaults.set(true, forKey: openKey)
     }
 
+    /// Toggles the panel on `tab`: closes the panel when already open on `tab`,
+    /// otherwise opens the panel and switches to `tab`.
+    static func toggle(_ tab: RightPanelTab) {
+        let defaults = UserDefaults.standard
+        let isOpen = defaults.bool(forKey: openKey)
+        let current = defaults.string(forKey: tabKey)
+        if isOpen && current == tab.rawValue {
+            defaults.set(false, forKey: openKey)
+        } else {
+            show(tab)
+        }
+    }
+
     /// Where the main window's terminal opens: under the conversation, or
     /// as a tab of this panel.
     enum TerminalDock: String { case bottom, side }
