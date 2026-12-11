@@ -25,20 +25,14 @@ var version = "dev"
 
 // deployedVersion is what the relay reports it is running.
 //
-// The build-time stamp is the one to trust, but it is easy to lose: a Dockerfile
-// build only sees a variable an ARG declares, and Railway's own git variables
-// are injected at run time rather than being readable while building — so the
-// stamp arrives empty or defaulted more often than anyone notices, and "which
-// commit is in production?" stops having an answer. Falling back to the run-time
-// variable costs nothing and means the question is always answerable.
+// The build-time stamp is the one to trust, falling back to a runtime VERSION
+// variable when the platform builds the Dockerfile without passing build args.
 func deployedVersion() string {
 	if v := strings.TrimSpace(version); v != "" && v != "dev" {
 		return v
 	}
-	for _, name := range []string{"VERSION", "RAILWAY_GIT_COMMIT_SHA"} {
-		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return v
-		}
+	if v := strings.TrimSpace(os.Getenv("VERSION")); v != "" {
+		return v
 	}
 	return "dev"
 }
@@ -75,8 +69,9 @@ func main() {
 		listenAddr = ":" + port
 	}
 
-	// Railway overwrites X-Forwarded-For, so it can be believed there; a relay
-	// exposed straight to the internet receives whatever the client sent.
+	// Pier's embedded Caddy (and other trusted proxies) overwrite X-Forwarded-For,
+	// so it can be believed there; a relay exposed straight to the internet
+	// receives whatever the client sent.
 	trustProxy := isTruthy(os.Getenv("AGENTMAN_TRUST_PROXY"))
 	if !trustProxy {
 		log.Info("rate limiting by socket address",

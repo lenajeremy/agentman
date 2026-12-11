@@ -14,7 +14,7 @@
  * daemon is not. For the same reason it never follows the development relay
  * below: a code without an address always means this one.
  */
-export const DEFAULT_RELAY = "https://agentman-production.up.railway.app";
+export const DEFAULT_RELAY = "https://agentman-relay.thesunset.live";
 
 /**
  * The relay the code screen starts with. A development bundle (Expo Go, a dev

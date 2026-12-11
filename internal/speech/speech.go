@@ -27,7 +27,7 @@ import (
 )
 
 // DefaultEndpoint is Celery's speech service.
-const DefaultEndpoint = "https://celery-api-production-150e.up.railway.app/v1/speak"
+const DefaultEndpoint = "https://celery-server.thesunset.live/v1/speak"
 
 // DefaultVoice is a neutral one; the delivery is directed by instructions
 // rather than by picking a character.

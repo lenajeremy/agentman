@@ -109,7 +109,7 @@ Relay selection uses this precedence:
 
 1. `-relay <url>`
 2. `AGENTMAN_RELAY`
-3. `https://agentman-production.up.railway.app`
+3. `https://agentman-relay.thesunset.live`
 
 The values `none`, `off`, and `-` disable the relay.
 

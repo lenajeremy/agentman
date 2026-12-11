@@ -35,7 +35,7 @@ var celeryAPI = func() string {
 	if url := strings.TrimRight(os.Getenv("AGENTMAN_CELERY_URL"), "/"); url != "" {
 		return url
 	}
-	return "https://celery-api-production-150e.up.railway.app"
+	return "https://celery-server.thesunset.live"
 }()
 
 // celeryKey names the Keychain item holding the Celery account.

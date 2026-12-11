@@ -51,7 +51,7 @@ const maxPairCodeResponse = 16 * 1024
 // The service has no transcript database, but it remains a live trust boundary
 // because payloads are not end-to-end encrypted. Users can point at a relay
 // they operate themselves, and `-relay none` opts out entirely.
-const DefaultRelay = "https://agentman-production.up.railway.app"
+const DefaultRelay = "https://agentman-relay.thesunset.live"
 
 // relayFlagHelp describes the flag consistently across subcommands.
 const relayFlagHelp = "relay URL; defaults to the public relay, " +

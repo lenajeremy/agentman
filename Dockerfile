@@ -18,17 +18,9 @@ RUN go mod download
 COPY . .
 
 # Stamped so a running relay can say what it is. Without this /health reports
-# "dev" forever, and "which commit is actually deployed?" has no answer — a
-# question that already cost us once, when a hand-deploy left production ahead
-# of main without anything showing it.
-#
-# Nothing on Railway fills this in, which is worth stating because two plausible
-# ways to do it do not work: railway.json's build.buildArgs is not honoured, and
-# a service variable set to ${{RAILWAY_GIT_COMMIT_SHA}} resolves empty during a
-# build because Railway injects its git variables at run time. Both failures are
-# silent, since the default below reads like a real answer. The relay therefore
-# falls back to the run-time variable itself; see deployedVersion in cmd/relay.
-# This ARG stays for a plain `docker build --build-arg VERSION=...`.
+# "dev" forever, and "which commit is actually deployed?" has no answer.
+# Pass --build-arg VERSION=... for a plain docker build, or set VERSION at
+# run time; see deployedVersion in cmd/relay.
 ARG VERSION=dev
 
 # Static, stripped, and reproducible. CGO is off so the result runs on scratch.
@@ -43,7 +35,7 @@ USER 10001:10001
 
 COPY --from=build /out/relay /relay
 
-# Railway supplies PORT; this is only the fallback for a plain docker run.
+# Pier and other hosts may supply PORT; this is the fallback for a plain docker run.
 ENV PORT=8080
 EXPOSE 8080
 

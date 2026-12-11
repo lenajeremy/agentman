@@ -20,7 +20,7 @@
 set -euo pipefail
 
 PORT="${1:-8099}"
-PUBLIC_RELAY="${AGENTMAN_PUBLIC_RELAY:-https://agentman-production.up.railway.app}"
+PUBLIC_RELAY="${AGENTMAN_PUBLIC_RELAY:-https://agentman-relay.thesunset.live}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STATE="${TMPDIR:-/tmp}/agentman-dev-relay"
 mkdir -p "$STATE"

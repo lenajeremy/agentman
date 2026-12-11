@@ -8,15 +8,15 @@ import XCTest
 /// with TEST_RUNNER_AGENTMAN_SHOTS=<folder> set.
 @MainActor
 final class RelaySettingsTests: XCTestCase {
-    private static let agentmans = RelayInfo(url: "https://agentman-production.up.railway.app", isDefault: true)
+    private static let agentmans = RelayInfo(url: "https://agentman-relay.thesunset.live", isDefault: true)
     private static let own = RelayInfo(url: "https://relay.mycompany.dev")
 
     func testTheDaemonsAnswerIsRead() throws {
         let event = try JSONDecoder().decode(DaemonEvent.self, from: Data("""
-        {"type":"relay","relay":{"url":"https://agentman-production.up.railway.app","default":true}}
+        {"type":"relay","relay":{"url":"https://agentman-relay.thesunset.live","default":true}}
         """.utf8))
         XCTAssertEqual(event.relay?.isDefault, true)
-        XCTAssertEqual(event.relay?.host, "agentman-production.up.railway.app")
+        XCTAssertEqual(event.relay?.host, "agentman-relay.thesunset.live")
         XCTAssertEqual(event.relay?.isOwn, false)
         let checked = try JSONDecoder().decode(DaemonEvent.self, from: Data("""
         {"type":"relay","relay":{"url":"https://relay.mycompany.dev","ok":true,"version":"0.51.1"}}
