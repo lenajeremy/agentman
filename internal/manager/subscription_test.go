@@ -239,6 +239,99 @@ func TestCLIModelBridgesToolCalls(t *testing.T) {
 	}
 }
 
+func TestCLIModelParsesRealAgyEventsAndSetsInternalEnv(t *testing.T) {
+	var gotArgs []string
+	var gotEnv []string
+	m := &cliModel{
+		sub:    subAgy,
+		binary: "/bin/echo",
+		run: func(_ context.Context, _ string, args []string, _ string, env []string, _ string, onLine func(string)) (string, error) {
+			gotArgs = args
+			gotEnv = env
+			onLine(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"Hel"}}`)
+			onLine(`{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"lo"}}`)
+			onLine(`{"event":"result","result":{"status":"SUCCESS","response":"Hello"}}`)
+			return "", nil
+		},
+	}
+	var streamed strings.Builder
+	msg, err := m.Stream(context.Background(), anthropic.BetaMessageNewParams{
+		Model:     anthropic.Model(defaultModel),
+		MaxTokens: 100,
+		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("hi"))},
+	}, func(delta string) { streamed.WriteString(delta) })
+	if err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	if replyText(msg) != "Hello" || streamed.String() != "Hello" {
+		t.Fatalf("got text=%q streamed=%q, want Hello", replyText(msg), streamed.String())
+	}
+	if !strings.Contains(strings.Join(gotArgs, " "), "--print") {
+		t.Fatalf("expected --print in agy args, got %v", gotArgs)
+	}
+	foundInternal := false
+	for _, kv := range gotEnv {
+		if kv == "AGENTMAN_INTERNAL=1" {
+			foundInternal = true
+		}
+	}
+	if !foundInternal {
+		t.Fatalf("expected AGENTMAN_INTERNAL=1 in env")
+	}
+}
+
+func TestAutoSubscriptionFailsOverOnBillingOrAuthError(t *testing.T) {
+	dir := t.TempDir()
+	var tried []string
+	mgr, err := New(Config{
+		Dir:     dir,
+		Secrets: &memorySecrets{values: map[string]string{}},
+		Agents:  &fakeAgents{},
+		DetectSubscriptions: func() []protocol.SubscriptionOption {
+			return []protocol.SubscriptionOption{
+				{ID: "claude", Name: "Claude Code", Available: true},
+				{ID: "codex", Name: "Codex", Available: true},
+			}
+		},
+		NewSubscriptionModel: func(sub string) Model {
+			return modelFunc(func(_ context.Context, _ anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error) {
+				tried = append(tried, sub)
+				if sub == "claude" {
+					return nil, &subscriptionError{Sub: "claude", Detail: "payment is past due (oauth_not_allowed_for_organization)"}
+				}
+				if onText != nil {
+					onText("ok from codex")
+				}
+				return buildBetaMessage(defaultModel, "ok from codex", nil)
+			})
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	m, err := mgr.model(context.Background())
+	if err != nil {
+		t.Fatalf("model: %v", err)
+	}
+	msg, err := m.Stream(context.Background(), anthropic.BetaMessageNewParams{
+		Model:     anthropic.Model(defaultModel),
+		MaxTokens: 100,
+		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("yo"))},
+	}, nil)
+	if err != nil {
+		t.Fatalf("expected failover to codex, got error: %v", err)
+	}
+	if replyText(msg) != "ok from codex" {
+		t.Fatalf("replyText = %q, want ok from codex", replyText(msg))
+	}
+	if got := mgr.currentSettings().ActiveSubscription; got != "codex" {
+		t.Fatalf("ActiveSubscription = %q, want codex", got)
+	}
+	if len(tried) != 2 || tried[0] != "claude" || tried[1] != "codex" {
+		t.Fatalf("tried = %v, want [claude codex]", tried)
+	}
+}
+
 type modelFunc func(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error)
 
 func (f modelFunc) Stream(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error) {

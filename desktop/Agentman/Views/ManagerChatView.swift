@@ -503,9 +503,27 @@ private struct ChatItemView: View {
                     }
                 }
             case "error":
-                Label(entry.text, systemImage: "exclamationmark.circle")
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.errorText)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(entry.text, systemImage: "exclamationmark.circle")
+                        .font(TextStyle.caption)
+                        .foregroundStyle(Palette.errorText)
+                    let alternatives = store.manager.availableSubscriptions.filter { $0.id != store.manager.activeSubscription }
+                    if !alternatives.isEmpty,
+                       entry.text.localizedCaseInsensitiveContains("subscription")
+                        || entry.text.localizedCaseInsensitiveContains("billing")
+                        || entry.text.localizedCaseInsensitiveContains("signed in")
+                        || entry.text.localizedCaseInsensitiveContains("usage limit") {
+                        HStack(spacing: 8) {
+                            ForEach(alternatives) { alt in
+                                Button("Switch to \(alt.name)") {
+                                    Task { _ = await store.manager.selectSubscription(alt.id) }
+                                }
+                                .buttonStyle(.brandSecondary)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
             case "compacted":
                 CompactedDivider(text: entry.text)
             default:

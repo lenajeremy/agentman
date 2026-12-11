@@ -326,7 +326,10 @@ private struct GeneralPage: View {
     private func subscriptionPicker(_ binding: Binding<ManagerSettings>) -> some View {
         let selection = Binding<String>(
             get: { binding.wrappedValue.subscription ?? "" },
-            set: { binding.wrappedValue.subscription = $0.isEmpty ? nil : $0 }
+            set: { next in
+                binding.wrappedValue.subscription = next.isEmpty ? nil : next
+                Task { _ = await store.manager.selectSubscription(next) }
+            }
         )
         return Picker("", selection: selection) {
             Text("Automatic").tag("")

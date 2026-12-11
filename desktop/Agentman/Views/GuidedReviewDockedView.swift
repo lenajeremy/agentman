@@ -425,6 +425,7 @@ struct GuidedDockedDrillInView: View {
                     onDismissSpotlight: { work.activeLink = nil },
                     onAskNow: onAskNow
                 )
+                .id(path)
             }
             .background(GuideInk.canvas)
 
@@ -432,9 +433,6 @@ struct GuidedDockedDrillInView: View {
             nextBar(nextPath: nextPath, totalCount: paths.count)
         }
         .background(GuideInk.canvas)
-        .task(id: "\(session.id)\0\(scope.rawValue)\0\(path)\0\(work.reread)") {
-            await cache.load(path: path, store: store, session: session.id, scope: scope)
-        }
     }
 
     private func drillInHeader(prevPath: String?, nextPath: String?, spotlight: ReviewLink?) -> some View {

@@ -139,10 +139,28 @@ func (e *subscriptionError) Error() string {
 	return fmt.Sprintf("subscription %s: %s", e.Sub, e.Detail)
 }
 
+func (e *subscriptionError) isAuthOrQuota() bool {
+	lower := strings.ToLower(e.Detail)
+	for _, needle := range []string{
+		"not logged in", "sign in", "authenticate", "unauthorized", "login",
+		"payment", "past due", "billing", "oauth_not_allowed", "oauth_org_not_allowed",
+		"permission_error", "403", "rate limit", "quota", "usage limit", "429",
+		"not found", "no such file", "subscription",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *subscriptionError) UserMessage() string {
 	name := subscriptionName(e.Sub)
 	lower := strings.ToLower(e.Detail)
 	switch {
+	case strings.Contains(lower, "payment"), strings.Contains(lower, "past due"),
+		strings.Contains(lower, "billing"), strings.Contains(lower, "oauth_not_allowed"):
+		return fmt.Sprintf("%s billing or org access failed. Switch to another subscription in Settings.", name)
 	case strings.Contains(lower, "not logged in"), strings.Contains(lower, "sign in"),
 		strings.Contains(lower, "authenticate"), strings.Contains(lower, "unauthorized"),
 		strings.Contains(lower, "login"):
@@ -206,14 +224,14 @@ func (c *cliModel) Stream(
 	}
 	defer os.RemoveAll(dir)
 
-	args, env := c.commandSpec(wire)
+	args, env, stdinText := c.commandSpec(wire, prompt)
 	var acc cliAccumulator
 	acc.sub = c.sub
 	if onText != nil && !hasTools {
 		acc.onText = onText
 	}
 
-	stderr, runErr := c.run(ctx, binary, args, dir, env, prompt, acc.consumeLine)
+	stderr, runErr := c.run(ctx, binary, args, dir, env, stdinText, acc.consumeLine)
 	if runErr != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, context.Canceled
@@ -228,10 +246,10 @@ func (c *cliModel) Stream(
 		return nil, &subscriptionError{Sub: c.sub, Detail: detail}
 	}
 
-	fullText := acc.text()
-	if fullText == "" && acc.errText != "" {
+	if acc.errText != "" {
 		return nil, &subscriptionError{Sub: c.sub, Detail: acc.errText}
 	}
+	fullText := acc.text()
 
 	var cleanText string
 	var toolCalls []parsedToolCall
@@ -247,8 +265,8 @@ func (c *cliModel) Stream(
 	return buildBetaMessage(string(params.Model), cleanText, toolCalls)
 }
 
-func (c *cliModel) commandSpec(wire claudeWire) ([]string, []string) {
-	baseEnv := cleanSubscriptionEnv(os.Environ())
+func (c *cliModel) commandSpec(wire claudeWire, prompt string) ([]string, []string, string) {
+	baseEnv := append(cleanSubscriptionEnv(os.Environ()), "AGENTMAN_INTERNAL=1")
 	switch c.sub {
 	case subClaude:
 		args := []string{
@@ -260,7 +278,10 @@ func (c *cliModel) commandSpec(wire claudeWire) ([]string, []string) {
 			"--setting-sources", "user",
 			"--settings", `{"disableAllHooks":true}`,
 			"--strict-mcp-config",
+			"--mcp-config", `{"mcpServers":{}}`,
+			"--disable-slash-commands",
 			"--tools", "",
+			"--effort", "low",
 		}
 		// Map fast haiku requests onto Claude CLI's haiku alias when applicable.
 		if strings.Contains(strings.ToLower(wire.Model), "haiku") {
@@ -271,33 +292,37 @@ func (c *cliModel) commandSpec(wire claudeWire) ([]string, []string) {
 			"ENABLE_CLAUDEAI_MCP_SERVERS=false",
 			"CLAUDE_CODE_AUTO_CONNECT_IDE=0",
 			"CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1",
-		)
+		), prompt
 	case subCodex:
 		args := []string{
 			"exec",
 			"--json",
 			"--ephemeral",
+			"--ignore-user-config",
+			"--ignore-rules",
 			"--skip-git-repo-check",
 			"--sandbox", "read-only",
 			"--color", "never",
+			"-c", `model_reasoning_effort="low"`,
 			"-",
 		}
-		return args, baseEnv
+		return args, baseEnv, prompt
 	case subAgy:
 		args := []string{
-			"-p",
 			"--output-format", "stream-json",
 			"--disable-slash-commands",
+			"--effort", "low",
+			"--print", prompt,
 		}
-		return args, baseEnv
+		return args, baseEnv, ""
 	case subGemini:
 		args := []string{
 			"-p", "",
 			"--output-format", "stream-json",
 		}
-		return args, baseEnv
+		return args, baseEnv, prompt
 	default:
-		return []string{"-p"}, baseEnv
+		return []string{"-p"}, baseEnv, prompt
 	}
 }
 
@@ -403,6 +428,9 @@ func (a *cliAccumulator) consumeLine(line string) {
 		return
 	}
 	eventType, _ := obj["type"].(string)
+	if eventType == "" {
+		eventType, _ = obj["event"].(string)
+	}
 
 	switch a.sub {
 	case subClaude:
@@ -433,6 +461,14 @@ func (a *cliAccumulator) consumeClaude(eventType string, obj map[string]any) {
 			}
 		}
 	case "assistant":
+		if isErr, _ := obj["is_api_error_message"].(bool); isErr {
+			if msg, _ := obj["message"].(map[string]any); msg != nil {
+				if extracted := extractContentBlocksText(msg["content"]); extracted != "" {
+					a.errText = extracted
+				}
+			}
+			return
+		}
 		if msg, _ := obj["message"].(map[string]any); msg != nil {
 			if extracted := extractContentBlocksText(msg["content"]); extracted != "" {
 				a.final = extracted
@@ -504,6 +540,16 @@ func (a *cliAccumulator) consumeCodex(eventType string, obj map[string]any) {
 
 func (a *cliAccumulator) consumeAgy(eventType string, obj map[string]any) {
 	switch eventType {
+	case "step_update":
+		su, _ := obj["step_update"].(map[string]any)
+		if su == nil {
+			return
+		}
+		if stepType, _ := su["step_type"].(string); stepType == "agent_response" || stepType == "" {
+			if delta := stringField(su, "text_delta", "delta", "text"); delta != "" {
+				a.emitDelta(delta)
+			}
+		}
 	case "text", "delta", "content_delta", "assistant_delta", "message_delta":
 		if delta := stringField(obj, "delta", "text", "content"); delta != "" {
 			a.emitDelta(delta)
@@ -526,12 +572,19 @@ func (a *cliAccumulator) consumeAgy(eventType string, obj map[string]any) {
 			}
 		}
 	case "result", "response", "done":
-		if status, _ := obj["status"].(string); status != "" && status != "SUCCESS" && status != "success" && status != "ok" {
-			if msg := nestedErrorMessage(obj); msg != "" {
-				a.errText = msg
-			}
+		target := obj
+		if nested, _ := obj["result"].(map[string]any); nested != nil {
+			target = nested
 		}
-		if res := stringField(obj, "response", "result", "text", "output"); res != "" {
+		if status, _ := target["status"].(string); status != "" && status != "SUCCESS" && status != "success" && status != "ok" {
+			if msg := nestedErrorMessage(target); msg != "" {
+				a.errText = msg
+			} else {
+				a.errText = "Antigravity returned status " + status
+			}
+			return
+		}
+		if res := stringField(target, "response", "result", "text", "output"); res != "" {
 			a.final = res
 			if a.streamed.Len() == 0 {
 				a.emitDelta(res)

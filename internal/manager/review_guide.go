@@ -14,7 +14,7 @@ import (
 
 const (
 	maxReviewGuideChapters   = 5
-	maxReviewGuideInputBytes = 48 << 10
+	maxReviewGuideInputBytes = 28 << 10
 )
 
 const reviewGuidePrompt = `You write a Linear-style Guided Review for a developer reviewing an AI coding agent's diff.

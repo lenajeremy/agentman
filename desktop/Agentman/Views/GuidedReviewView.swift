@@ -88,9 +88,11 @@ enum GuideInk {
     static let activeLinkWash = Color(light: 0xFFF1E3, dark: 0x351F14)
 }
 
-// MARK: - Shared Diff Cache for Guided Review
+// MARK: - Shared Non-Observable Diff Cache for Guided Review
+// Plain reference cache (NOT @Observable) so loading or expanding one file
+// never invalidates or redraws unrelated diff cards on screen.
 
-@MainActor @Observable
+@MainActor
 final class GuidedDiffCache {
     struct LoadedDiff: Sendable {
         var raw: String
@@ -102,89 +104,135 @@ final class GuidedDiffCache {
         var styled: [String: AttributedString]
     }
 
+    enum LoadOutcome: Sendable {
+        case loaded(LoadedDiff)
+        case failed(String)
+    }
+
     private(set) var diffs: [String: LoadedDiff] = [:]
     private(set) var errors: [String: String] = [:]
     var splitFiles: Set<String> = []
-    @ObservationIgnored private var loading: Set<String> = []
-    @ObservationIgnored private var expandedFolds: [String: Set<Int>] = [:]
-    @ObservationIgnored private var fullFiles: [String: [String]] = [:]
-    @ObservationIgnored private var cacheTag = ""
-    @ObservationIgnored private var isSeeded = false
+    private var inFlight: [String: Task<LoadOutcome, Never>] = [:]
+    private var expandedFolds: [String: Set<Int>] = [:]
+    private var fullFiles: [String: [String]] = [:]
+    private var cacheTag = ""
+    private var isSeeded = false
 
     func resetIfNeeded(tag: String) {
         guard !isSeeded, cacheTag != tag else { return }
         cacheTag = tag
+        for task in inFlight.values { task.cancel() }
+        inFlight = [:]
         diffs = [:]
         errors = [:]
-        loading = []
         expandedFolds = [:]
         fullFiles = [:]
     }
 
     func invalidate(_ path: String) {
+        inFlight[path]?.cancel()
+        inFlight.removeValue(forKey: path)
         diffs.removeValue(forKey: path)
         errors.removeValue(forKey: path)
         expandedFolds.removeValue(forKey: path)
         fullFiles.removeValue(forKey: path)
     }
 
-    func load(path: String, store: AgentsStore, session: String, scope: DiffScope) async {
-        guard diffs[path] == nil, !loading.contains(path) else { return }
-        let tag = cacheTag
-        loading.insert(path)
-        defer { loading.remove(path) }
-        do {
-            let result = try await store.workspace(.fileDiff, session: session, path: path, scope: scope)
-            guard cacheTag == tag, !Task.isCancelled else { return }
-            let raw = result.diff ?? ""
-            let built = await Self.build(path: path, raw: raw, truncated: result.truncated == true, expanded: [], fileLines: nil)
-            guard cacheTag == tag, !Task.isCancelled else { return }
-            diffs[path] = built
-            errors.removeValue(forKey: path)
-        } catch {
-            guard cacheTag == tag, !Task.isCancelled else { return }
-            errors[path] = error.localizedDescription
+    @discardableResult
+    func load(path: String, store: AgentsStore, session: String, scope: DiffScope) async -> LoadOutcome {
+        if let existing = diffs[path] {
+            return .loaded(existing)
         }
+        if let existingTask = inFlight[path] {
+            return await existingTask.value
+        }
+        let tag = cacheTag
+        let task = Task<LoadOutcome, Never> { @MainActor in
+            do {
+                let result = try await store.workspace(.fileDiff, session: session, path: path, scope: scope)
+                guard self.cacheTag == tag, !Task.isCancelled else {
+                    return .failed("Cancelled")
+                }
+                let raw = result.diff ?? ""
+                let built = await Self.build(path: path, raw: raw, truncated: result.truncated == true, expanded: [], fileLines: nil)
+                guard self.cacheTag == tag, !Task.isCancelled else {
+                    return .failed("Cancelled")
+                }
+                self.diffs[path] = built
+                self.errors.removeValue(forKey: path)
+                return .loaded(built)
+            } catch {
+                if self.cacheTag == tag, !Task.isCancelled {
+                    self.errors[path] = error.localizedDescription
+                }
+                return .failed(error.localizedDescription)
+            }
+        }
+        inFlight[path] = task
+        let outcome = await task.value
+        if inFlight[path] == task {
+            inFlight.removeValue(forKey: path)
+        }
+        return outcome
     }
 
-    func expandFold(_ fold: DiffLayout.Fold, in path: String, store: AgentsStore, session: String) async {
+    @discardableResult
+    func expandFold(_ fold: DiffLayout.Fold, in path: String, store: AgentsStore, session: String) async -> LoadedDiff? {
         if fullFiles[path] == nil {
             guard let read = try? await store.workspace(.readFile, session: session, path: path),
-                  let text = read.text else { return }
+                  let text = read.text else { return nil }
             fullFiles[path] = text.components(separatedBy: "\n")
         }
         expandedFolds[path, default: []].insert(fold.id)
         if let existing = diffs[path] {
-            diffs[path] = await Self.build(
+            let built = await Self.build(
                 path: path,
                 raw: existing.raw,
                 truncated: existing.truncated,
                 expanded: expandedFolds[path] ?? [],
                 fileLines: fullFiles[path]
             )
+            diffs[path] = built
+            return built
         }
+        return nil
     }
 
-    func expandAllFolds(in path: String, store: AgentsStore, session: String) async {
-        guard let existing = diffs[path] else { return }
+    @discardableResult
+    func expandAllFolds(in path: String, store: AgentsStore, session: String) async -> LoadedDiff? {
+        guard let existing = diffs[path] else { return nil }
         let foldIDs = existing.items.compactMap { item -> Int? in
             if case .fold(let fold) = item { return fold.id }
             return nil
         }
-        guard !foldIDs.isEmpty else { return }
+        guard !foldIDs.isEmpty else { return existing }
         if fullFiles[path] == nil {
             guard let read = try? await store.workspace(.readFile, session: session, path: path),
-                  let text = read.text else { return }
+                  let text = read.text else { return nil }
             fullFiles[path] = text.components(separatedBy: "\n")
         }
         expandedFolds[path, default: []].formUnion(foldIDs)
-        diffs[path] = await Self.build(
+        let built = await Self.build(
             path: path,
             raw: existing.raw,
             truncated: existing.truncated,
             expanded: expandedFolds[path] ?? [],
             fileLines: fullFiles[path]
         )
+        diffs[path] = built
+        return built
+    }
+
+    /// Fast O(n) highlight overlay on an already syntax-highlighted AttributedString
+    /// without re-running regex syntax highlighting on the main thread.
+    static func highlightToken(_ token: String, in base: AttributedString) -> AttributedString {
+        guard !token.isEmpty, let range = base.range(of: token, options: .caseInsensitive) else {
+            return base
+        }
+        var copy = base
+        copy[range].backgroundColor = GuideInk.tokenHighlightBg
+        copy[range].foregroundColor = GuideInk.tokenHighlightInk
+        return copy
     }
 
     func seed(_ rawByPath: [String: String]) {
@@ -504,6 +552,8 @@ struct GuidedReviewExpandedView: View {
 
     /// Optional initial Ask state for screenshot tests (path + line range + draft).
     var initialAsk: (path: String, start: Int, end: Int, draft: String)? = nil
+    /// Optional path to scroll to when opening Expanded Review from Drill-In.
+    var initialScrollPath: String? = nil
 
     @State private var scrollTarget: String?
     @State private var diffFilter = ""
@@ -559,7 +609,7 @@ struct GuidedReviewExpandedView: View {
                     expandedHeader(guide: guide)
                         .padding(.bottom, 32)
 
-                    VStack(alignment: .leading, spacing: 36) {
+                    LazyVStack(alignment: .leading, spacing: 36) {
                         ForEach(allChapters) { chapter in
                             pairedChapterRow(
                                 chapter: chapter,
@@ -588,6 +638,12 @@ struct GuidedReviewExpandedView: View {
                 .padding(.top, 28)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 40)
+            }
+            .onAppear {
+                if let path = initialScrollPath,
+                   let ch = allChapters.first(where: { $0.files.contains(path) }) {
+                    scrollTarget = cardID(chapter: ch.id, path: path)
+                }
             }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }
@@ -1010,12 +1066,17 @@ struct GuidedFileDiffCard: View {
     @State private var undoError: String?
     @State private var askRange: (start: Int, end: Int)?
     @State private var askText = ""
-    @State private var hoveredLineKey: String?
     @State private var seededInitialAsk = false
+    @State private var loaded: GuidedDiffCache.LoadedDiff?
+    @State private var loadError: String?
+    @State private var localSplit = false
+    @State private var showAllLines = false
+    @FocusState private var askFocused: Bool
 
     private var isReviewed: Bool { work.reviewedFiles.contains(change.path) }
-    private var isSplit: Bool { forceSplit || cache.splitFiles.contains(change.path) }
+    private var isSplit: Bool { forceSplit || localSplit }
     private var fileNotes: [QueuedReviewNote] { work.notes(for: change.path) }
+    private var effectiveDiff: GuidedDiffCache.LoadedDiff? { loaded ?? cache.diffs[change.path] }
 
     var body: some View {
         Group {
@@ -1026,6 +1087,10 @@ struct GuidedFileDiffCard: View {
             }
         }
         .onAppear {
+            if loaded == nil, let cached = cache.diffs[change.path] {
+                loaded = cached
+            }
+            localSplit = cache.splitFiles.contains(change.path)
             if !seededInitialAsk, let initialAsk {
                 seededInitialAsk = true
                 askRange = (initialAsk.start, initialAsk.end)
@@ -1034,10 +1099,29 @@ struct GuidedFileDiffCard: View {
         }
         .task(id: "\(session.id)\0\(scope.rawValue)\0\(change.path)\0\(isReviewed)\0\(work.reread)") {
             guard !isReviewed || embedded else { return }
-            await cache.load(path: change.path, store: store, session: session.id, scope: scope)
+            if let cached = cache.diffs[change.path] {
+                loaded = cached
+                loadError = nil
+                return
+            }
+            let outcome = await cache.load(path: change.path, store: store, session: session.id, scope: scope)
+            switch outcome {
+            case .loaded(let diff):
+                loaded = diff
+                loadError = nil
+            case .failed(let message):
+                if message != "Cancelled" {
+                    loadError = message
+                }
+            }
         }
         .onChange(of: externalAskTick) { _, _ in
             toggleAskOnBestHunk()
+        }
+        .onChange(of: askRange != nil) { _, open in
+            if open && initialAsk == nil {
+                askFocused = true
+            }
         }
         .alert("Undo all changes in \((change.path as NSString).lastPathComponent)?", isPresented: $confirmUndoFile) {
             Button("Undo file changes", role: .destructive) { revertFile() }
@@ -1048,7 +1132,7 @@ struct GuidedFileDiffCard: View {
     }
 
     private func toggleAskOnBestHunk() {
-        let diff = cache.diffs[change.path]
+        let diff = effectiveDiff
         let spotlightHunk = spotlight.flatMap { lnk in
             diff.flatMap { DiffHunk.matching(startLine: lnk.startLine, endLine: lnk.endLine, in: $0.hunks) }
         }
@@ -1120,7 +1204,7 @@ struct GuidedFileDiffCard: View {
     }
 
     private var expandedCard: some View {
-        let diff = cache.diffs[change.path]
+        let diff = effectiveDiff
         let spotlightHunk = spotlight.flatMap { lnk in
             diff.flatMap { DiffHunk.matching(startLine: lnk.startLine, endLine: lnk.endLine, in: $0.hunks) }
         }
@@ -1153,7 +1237,6 @@ struct GuidedFileDiffCard: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: embedded ? 0 : 10, style: .continuous))
-            .shadow(color: embedded ? .clear : Color.black.opacity(0.025), radius: 2, y: 1)
 
             if !fileNotes.isEmpty {
                 queuedNotesStrips
@@ -1252,12 +1335,19 @@ struct GuidedFileDiffCard: View {
             DropMenuRow(isSplit ? "Inline diff" : "Side-by-side diff", checked: isSplit) {
                 if cache.splitFiles.contains(change.path) {
                     cache.splitFiles.remove(change.path)
+                    localSplit = false
                 } else {
                     cache.splitFiles.insert(change.path)
+                    localSplit = true
                 }
             }
             DropMenuRow("Expand unchanged lines") {
-                Task { await cache.expandAllFolds(in: change.path, store: store, session: session.id) }
+                Task {
+                    if let updated = await cache.expandAllFolds(in: change.path, store: store, session: session.id) {
+                        loaded = updated
+                        showAllLines = true
+                    }
+                }
             }
             DropMenuRow("Copy path") {
                 NSPasteboard.general.clearContents()
@@ -1328,7 +1418,7 @@ struct GuidedFileDiffCard: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
             }
-        } else if let err = cache.errors[change.path] {
+        } else if let err = loadError ?? cache.errors[change.path] {
             Text(err)
                 .font(Fonts.sans(12.5))
                 .foregroundStyle(GuideInk.red)
@@ -1342,14 +1432,15 @@ struct GuidedFileDiffCard: View {
         }
     }
 
+    private static let cardPreviewLineLimit = 90
+
     private func inlineLinesView(diff: GuidedDiffCache.LoadedDiff, spotlight: ReviewLink?, spotlightHunk: DiffHunk?) -> some View {
-        let language = CodeHighlighter.language(for: change.path)
         let numWidth: CGFloat = CGFloat(max(3, diff.digits)) * 8 + (embedded ? 8 : 10)
         let signWidth: CGFloat = embedded ? 15 : 17
         let hPad: CGFloat = embedded ? 12 : 14
         let codeFontSize: CGFloat = embedded ? 11.5 : 12
 
-        // Locate the first item index belonging to the spotlighted hunk so the
+        // Locate the first/last item index belonging to the spotlighted hunk so the
         // spotlight header sits directly above THAT hunk (matching State 2 & State 3).
         let firstSpotlightIndex: Int? = {
             guard spotlight != nil else { return nil }
@@ -1379,124 +1470,104 @@ struct GuidedFileDiffCard: View {
         }()
 
         let total = diff.items.count
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(diff.items.enumerated()), id: \.element.id) { idx, item in
+        let visibleRange: Range<Int> = {
+            if embedded || showAllLines || total <= Self.cardPreviewLineLimit {
+                return 0..<total
+            }
+            // Keep spotlight or Ask range inside the visible window for huge files.
+            let anchor = firstSpotlightIndex ?? askInsertAfterIndex ?? 0
+            let start = max(0, min(anchor - 12, total - Self.cardPreviewLineLimit))
+            let end = min(total, start + Self.cardPreviewLineLimit)
+            return start..<end
+        }()
+        let hiddenBefore = visibleRange.lowerBound
+        let hiddenAfter = total - visibleRange.upperBound
+        let highlightToken = spotlight?.highlight ?? ""
+
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if hiddenBefore > 0 {
+                moreLinesBar(count: hiddenBefore, label: "Show \(hiddenBefore) earlier lines")
+            }
+
+            ForEach(visibleRange, id: \.self) { idx in
+                let item = diff.items[idx]
                 if let firstIdx = firstSpotlightIndex, idx == firstIdx, let spotlight {
                     spotlightHeaderBar(spotlight: spotlight, hunk: spotlightHunk)
                 }
 
                 switch item {
                 case .fold(let fold):
-                    foldRow(fold: fold, hasTopDivider: idx > 0, hasBottomDivider: idx < total - 1)
+                    foldRow(fold: fold, hasTopDivider: idx > visibleRange.lowerBound, hasBottomDivider: idx < visibleRange.upperBound - 1)
 
                 case .line(let line):
                     let lineNum = line.row.kind == .remove ? line.row.oldNumber : line.row.newNumber
+                    let targetLine = line.row.newNumber ?? line.row.oldNumber
                     let inSpotlight = isLineInSpotlight(line: line, spotlight: spotlight, spotlightHunk: spotlightHunk)
                     let inAskSelection: Bool = {
-                        guard let range = askRange, let n = line.row.newNumber ?? line.row.oldNumber else { return false }
+                        guard let range = askRange, let n = targetLine else { return false }
                         return n >= range.start && n <= range.end
                     }()
                     let prevIsLine: Bool = {
-                        guard idx > 0 else { return false }
+                        guard idx > visibleRange.lowerBound else { return false }
                         if case .line = diff.items[idx - 1] { return true }
                         return false
                     }()
                     let nextIsLine: Bool = {
-                        guard idx + 1 < total else { return false }
+                        guard idx + 1 < visibleRange.upperBound else { return false }
                         if case .line = diff.items[idx + 1] { return true }
                         return false
                     }()
                     let startsBlock = !prevIsLine || idx == firstSpotlightIndex || (askInsertAfterIndex != nil && idx == askInsertAfterIndex! + 1)
                     let endsBlock = !nextIsLine || idx == lastSpotlightIndex || idx == askInsertAfterIndex || (firstSpotlightIndex != nil && idx + 1 == firstSpotlightIndex!)
-                    let styledText: AttributedString = {
-                        if inSpotlight, let token = spotlight?.highlight, !token.isEmpty {
-                            return GuidedDiffCache.styleLine(line, language: language, spotlight: token)
+                    let baseStyled = diff.styled[line.key] ?? AttributedString(line.row.text)
+                    let styledText = (inSpotlight && !highlightToken.isEmpty)
+                        ? GuidedDiffCache.highlightToken(highlightToken, in: baseStyled)
+                        : baseStyled
+
+                    GuidedDiffLineRow(
+                        lineNum: lineNum,
+                        targetLine: targetLine,
+                        kind: line.row.kind,
+                        styledText: styledText,
+                        inSpotlight: inSpotlight,
+                        inAskSelection: inAskSelection,
+                        startsBlock: startsBlock,
+                        endsBlock: endsBlock,
+                        numWidth: numWidth,
+                        signWidth: signWidth,
+                        hPad: hPad,
+                        codeFontSize: codeFontSize,
+                        onAskLine: { lineNumber in
+                            askRange = (lineNumber, lineNumber)
                         }
-                        return diff.styled[line.key] ?? AttributedString(line.row.text)
-                    }()
-                    let hovering = hoveredLineKey == line.key
-
-                    if startsBlock {
-                        Rectangle()
-                            .fill(inSpotlight ? GuideInk.spotlightBg : .clear)
-                            .frame(height: 6)
-                            .overlay(alignment: .leading) {
-                                if inSpotlight { Rectangle().fill(GuideInk.orange).frame(width: 3) }
-                            }
-                    }
-
-                    HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        ZStack(alignment: .leading) {
-                            Text(lineNum.map(String.init) ?? "")
-                                .foregroundStyle(
-                                    inAskSelection ? GuideInk.orangeText
-                                        : line.row.kind == .add ? GuideInk.lineNumAdd
-                                        : line.row.kind == .remove ? GuideInk.lineNumRem
-                                        : GuideInk.lineNum
-                                )
-                                .frame(width: numWidth, alignment: .leading)
-                            if hovering, let targetLine = line.row.newNumber ?? line.row.oldNumber {
-                                Button {
-                                    askRange = (targetLine, targetLine)
-                                } label: {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 8.5, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 15, height: 15)
-                                        .background(GuideInk.orange, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .help("Ask about line \(targetLine)")
-                            }
-                        }
-                        .frame(width: numWidth)
-
-                        Text(marker(line.row.kind))
-                            .foregroundStyle(
-                                inAskSelection ? GuideInk.orange
-                                    : line.row.kind == .add ? GuideInk.green
-                                    : line.row.kind == .remove ? GuideInk.red
-                                    : .clear
-                            )
-                            .frame(width: signWidth, alignment: .leading)
-
-                        Text(styledText)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .font(Fonts.mono(codeFontSize))
-                    .padding(.horizontal, hPad)
-                    .padding(.vertical, 3)
-                    .background(rowFill(kind: line.row.kind, inSpotlight: inSpotlight, inAsk: inAskSelection), in: Rectangle())
-                    .overlay(alignment: .leading) {
-                        if inSpotlight {
-                            Rectangle().fill(GuideInk.orange).frame(width: 3)
-                        } else if inAskSelection {
-                            Rectangle().fill(GuideInk.orange).frame(width: 2.5)
-                        } else if line.row.kind == .add {
-                            Rectangle().fill(GuideInk.green).frame(width: 2.5)
-                        } else if line.row.kind == .remove {
-                            Rectangle().fill(GuideInk.red).frame(width: 2.5)
-                        }
-                    }
-                    .textSelection(.enabled)
-                    .onHover { on in hoveredLineKey = on ? line.key : (hoveredLineKey == line.key ? nil : hoveredLineKey) }
-
-                    if endsBlock {
-                        Rectangle()
-                            .fill(inSpotlight ? GuideInk.spotlightBg : .clear)
-                            .frame(height: 6)
-                            .overlay(alignment: .leading) {
-                                if inSpotlight { Rectangle().fill(GuideInk.orange).frame(width: 3) }
-                            }
-                    }
+                    )
+                    .equatable()
                 }
 
                 if let askIdx = askInsertAfterIndex, idx == askIdx, let range = askRange {
                     inlineAskBox(startLine: range.start, endLine: range.end)
                 }
             }
+
+            if hiddenAfter > 0 {
+                moreLinesBar(count: hiddenAfter, label: "Show \(hiddenAfter) more lines")
+            }
         }
+    }
+
+    private func moreLinesBar(count: Int, label: String) -> some View {
+        Button {
+            showAllLines = true
+        } label: {
+            Text("↕ \(label)")
+                .font(Fonts.sans(11.5, .medium))
+                .foregroundStyle(GuideInk.muted)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(GuideInk.strip, in: Rectangle())
+                .overlay(alignment: .top) { Rectangle().fill(GuideInk.hairline).frame(height: 1) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func isLineInSpotlight(line: DiffLayout.Line, spotlight: ReviewLink?, spotlightHunk: DiffHunk?) -> Bool {
@@ -1526,7 +1597,12 @@ struct GuidedFileDiffCard: View {
 
     private func foldRow(fold: DiffLayout.Fold, hasTopDivider: Bool = true, hasBottomDivider: Bool = true) -> some View {
         Button {
-            Task { await cache.expandFold(fold, in: change.path, store: store, session: session.id) }
+            Task {
+                if let updated = await cache.expandFold(fold, in: change.path, store: store, session: session.id) {
+                    loaded = updated
+                    showAllLines = true
+                }
+            }
         } label: {
             Text("↕ \(fold.count) unchanged \(fold.count == 1 ? "line" : "lines")")
                 .font(Fonts.sans(11))
@@ -1546,8 +1622,11 @@ struct GuidedFileDiffCard: View {
 
     private func splitLinesView(diff: GuidedDiffCache.LoadedDiff) -> some View {
         let gutterWidth = CGFloat(diff.digits) * 7.0 + 10
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(diff.split) { item in
+        let total = diff.split.count
+        let visibleCount = (embedded || showAllLines || total <= Self.cardPreviewLineLimit) ? total : Self.cardPreviewLineLimit
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<visibleCount, id: \.self) { idx in
+                let item = diff.split[idx]
                 switch item {
                 case .fold(let fold):
                     foldRow(fold: fold)
@@ -1558,6 +1637,9 @@ struct GuidedFileDiffCard: View {
                         splitCell(line: pair.new, old: false, diff: diff, gutterWidth: gutterWidth)
                     }
                 }
+            }
+            if total > visibleCount {
+                moreLinesBar(count: total - visibleCount, label: "Show \(total - visibleCount) more lines")
             }
         }
         .padding(.vertical, 4)
@@ -1649,6 +1731,7 @@ struct GuidedFileDiffCard: View {
                     .font(Fonts.sans(13.5))
                     .foregroundStyle(GuideInk.ink)
                     .lineLimit(1...5)
+                    .focused($askFocused)
 
                 HStack(spacing: 8) {
                     Text("⌘↵ to send")
@@ -1737,8 +1820,11 @@ struct GuidedFileDiffCard: View {
             do {
                 try await store.undoChange(session: session.id, path: change.path, undo: hunk.undoChange)
                 cache.invalidate(change.path)
+                loaded = nil
                 work.bumpReread()
-                await cache.load(path: change.path, store: store, session: session.id, scope: scope)
+                if case .loaded(let updated) = await cache.load(path: change.path, store: store, session: session.id, scope: scope) {
+                    loaded = updated
+                }
             } catch {
                 undoError = error.localizedDescription
             }
@@ -1751,11 +1837,146 @@ struct GuidedFileDiffCard: View {
             do {
                 try await store.undoFile(session: session.id, path: change.path)
                 cache.invalidate(change.path)
+                loaded = nil
                 work.reviewedFiles.remove(change.path)
                 work.bumpReread()
             } catch {
                 undoError = error.localizedDescription
             }
+        }
+    }
+}
+
+// MARK: - Equatable Diff Line Row (isolates hover state to one 23pt row)
+
+private struct GuidedDiffLineRow: View, Equatable {
+    let lineNum: Int?
+    let targetLine: Int?
+    let kind: DiffRow.Kind
+    let styledText: AttributedString
+    let inSpotlight: Bool
+    let inAskSelection: Bool
+    let startsBlock: Bool
+    let endsBlock: Bool
+    let numWidth: CGFloat
+    let signWidth: CGFloat
+    let hPad: CGFloat
+    let codeFontSize: CGFloat
+    let onAskLine: (Int) -> Void
+
+    @State private var hovering = false
+
+    nonisolated static func == (lhs: GuidedDiffLineRow, rhs: GuidedDiffLineRow) -> Bool {
+        lhs.lineNum == rhs.lineNum
+            && lhs.targetLine == rhs.targetLine
+            && lhs.kind == rhs.kind
+            && lhs.styledText == rhs.styledText
+            && lhs.inSpotlight == rhs.inSpotlight
+            && lhs.inAskSelection == rhs.inAskSelection
+            && lhs.startsBlock == rhs.startsBlock
+            && lhs.endsBlock == rhs.endsBlock
+            && lhs.numWidth == rhs.numWidth
+            && lhs.signWidth == rhs.signWidth
+            && lhs.hPad == rhs.hPad
+            && lhs.codeFontSize == rhs.codeFontSize
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if startsBlock {
+                Rectangle()
+                    .fill(inSpotlight ? GuideInk.spotlightBg : .clear)
+                    .frame(height: 6)
+                    .overlay(alignment: .leading) {
+                        if inSpotlight { Rectangle().fill(GuideInk.orange).frame(width: 3) }
+                    }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                ZStack(alignment: .leading) {
+                    Text(lineNum.map(String.init) ?? "")
+                        .foregroundStyle(
+                            inAskSelection ? GuideInk.orangeText
+                                : kind == .add ? GuideInk.lineNumAdd
+                                : kind == .remove ? GuideInk.lineNumRem
+                                : GuideInk.lineNum
+                        )
+                        .frame(width: numWidth, alignment: .leading)
+                    if hovering, let targetLine {
+                        Button {
+                            onAskLine(targetLine)
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 15, height: 15)
+                                .background(GuideInk.orange, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Ask about line \(targetLine)")
+                    }
+                }
+                .frame(width: numWidth)
+
+                Text(marker)
+                    .foregroundStyle(
+                        inAskSelection ? GuideInk.orange
+                            : kind == .add ? GuideInk.green
+                            : kind == .remove ? GuideInk.red
+                            : .clear
+                    )
+                    .frame(width: signWidth, alignment: .leading)
+
+                Text(styledText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(Fonts.mono(codeFontSize))
+            .padding(.horizontal, hPad)
+            .padding(.vertical, 3)
+            .background(rowFill, in: Rectangle())
+            .overlay(alignment: .leading) {
+                if inSpotlight {
+                    Rectangle().fill(GuideInk.orange).frame(width: 3)
+                } else if inAskSelection {
+                    Rectangle().fill(GuideInk.orange).frame(width: 2.5)
+                } else if kind == .add {
+                    Rectangle().fill(GuideInk.green).frame(width: 2.5)
+                } else if kind == .remove {
+                    Rectangle().fill(GuideInk.red).frame(width: 2.5)
+                }
+            }
+            .textSelection(.enabled)
+            .onHover { hovering = $0 }
+
+            if endsBlock {
+                Rectangle()
+                    .fill(inSpotlight ? GuideInk.spotlightBg : .clear)
+                    .frame(height: 6)
+                    .overlay(alignment: .leading) {
+                        if inSpotlight { Rectangle().fill(GuideInk.orange).frame(width: 3) }
+                    }
+            }
+        }
+    }
+
+    private var marker: String {
+        switch kind {
+        case .add: "+"
+        case .remove: "−"
+        default: ""
+        }
+    }
+
+    private var rowFill: Color {
+        if inAskSelection { return GuideInk.askLineBg }
+        if inSpotlight {
+            return kind == .add ? GuideInk.diffAddSpotlightBg : kind == .remove ? GuideInk.diffRemoveBg : GuideInk.spotlightBg
+        }
+        switch kind {
+        case .add: return GuideInk.diffAddBg
+        case .remove: return GuideInk.diffRemoveBg
+        default: return .clear
         }
     }
 }

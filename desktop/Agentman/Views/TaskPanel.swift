@@ -26,6 +26,7 @@ struct TaskPanel: View {
     @State private var reviewMode: ReviewTabMode = .guide
     @State private var rawSplit = false
     @State private var diffCache = GuidedDiffCache()
+    @State private var expandedScrollPath: String?
 
     init(
         session: Session,
@@ -116,7 +117,8 @@ struct TaskPanel: View {
                         scope = next
                         if case .diff = route { route = nil }
                     },
-                    initialAsk: initialAsk
+                    initialAsk: initialAsk,
+                    initialScrollPath: expandedScrollPath
                 )
             } else if let path = dockedDiffPath {
                 GuidedDockedDrillInView(
@@ -130,7 +132,10 @@ struct TaskPanel: View {
                     onSelectFile: { route = .diff($0) },
                     onQuote: { quote in attachToComposer(nil, quote) },
                     onAskNow: sendInlineAsk,
-                    onExpand: { maximised = true }
+                    onExpand: {
+                        expandedScrollPath = path
+                        maximised = true
+                    }
                 )
             } else if let route {
                 routeHeader(route)
@@ -173,9 +178,9 @@ struct TaskPanel: View {
         .background(
             BranchScopeWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, active: scope == .branch, work: work)
         )
-        .task(id: "\(session.id)\0\(scope.rawValue)\0\(work.changeSignature(for: scope))\0\(work.reread)") {
+        .task(id: "\(session.id)\0\(scope.rawValue)\0\(session.state == .busy)\0\(work.changeSignature(for: scope))\0\(work.reread)") {
             diffCache.resetIfNeeded(tag: "\(session.id)\0\(scope.rawValue)\0\(work.reread)")
-            guard shown == .review, !shownChanges.isEmpty else { return }
+            guard shown == .review, !shownChanges.isEmpty, session.state != .busy else { return }
             await work.readGuide(store, session: session.id, scope: scope)
         }
         .onChange(of: tab) { _, now in

@@ -110,6 +110,7 @@ type Manager struct {
 	engineKeys    map[string]bool
 	subscriptions []protocol.SubscriptionOption
 	activeSub     string
+	subUnhealthy  map[string]time.Time
 	// keySet is whether Agentman has an active subscription or API key.
 	keySet bool
 	// promptTokens is how large the last request to the model was; zero
@@ -519,6 +520,7 @@ func (m *Manager) setSettings(next *protocol.ManagerSettings) protocol.Event {
 	m.settings.KeySet = false
 	m.settings.ActiveSubscription = ""
 	m.settings.Subscriptions = nil
+	m.subUnhealthy = nil
 	m.mu.Unlock()
 	// A chat model or subscription switch may change whether Agentman can run.
 	m.refreshKeys(context.Background())
@@ -638,19 +640,80 @@ func (m *Manager) model(ctx context.Context) (Model, error) {
 // its model runs on.
 type engineRouter struct{ m *Manager }
 
+const subUnhealthyCooldown = 10 * time.Minute
+
 func (r engineRouter) Stream(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error) {
 	r.m.mu.Lock()
 	sub := r.m.activeSub
+	pinned := r.m.settings.Subscription != "" && r.m.settings.Subscription != "auto"
+	options := cloneSubscriptionOptions(r.m.subscriptions)
+	now := r.m.now()
+	if !pinned && sub != "" && r.m.isSubUnhealthyLocked(sub, now) {
+		if next := r.m.nextHealthySubLocked(options, nil, now); next != "" {
+			sub = next
+			r.m.activeSub = next
+		}
+	}
 	r.m.mu.Unlock()
+
 	if sub != "" {
-		client := r.m.subscriptionClient(sub)
-		return client.Stream(ctx, params, onText)
+		tried := map[string]bool{}
+		for sub != "" {
+			tried[sub] = true
+			streamed := false
+			wrappedOnText := onText
+			if onText != nil {
+				wrappedOnText = func(delta string) {
+					streamed = true
+					onText(delta)
+				}
+			}
+			client := r.m.subscriptionClient(sub)
+			msg, err := client.Stream(ctx, params, wrappedOnText)
+			if err == nil {
+				return msg, nil
+			}
+			var subErr *subscriptionError
+			if !pinned && !streamed && errors.As(err, &subErr) && subErr.isAuthOrQuota() {
+				r.m.mu.Lock()
+				if r.m.subUnhealthy == nil {
+					r.m.subUnhealthy = map[string]time.Time{}
+				}
+				r.m.subUnhealthy[sub] = r.m.now().Add(subUnhealthyCooldown)
+				next := r.m.nextHealthySubLocked(r.m.subscriptions, tried, r.m.now())
+				if next != "" {
+					r.m.activeSub = next
+				}
+				r.m.mu.Unlock()
+				if next != "" {
+					r.m.emit(r.m.settingsEvent())
+					sub = next
+					continue
+				}
+			}
+			return nil, err
+		}
 	}
 	client, err := r.m.client(ctx, providerOf(string(params.Model)))
 	if err != nil {
 		return nil, err
 	}
 	return client.Stream(ctx, params, onText)
+}
+
+func (m *Manager) isSubUnhealthyLocked(sub string, now time.Time) bool {
+	until, ok := m.subUnhealthy[sub]
+	return ok && now.Before(until)
+}
+
+func (m *Manager) nextHealthySubLocked(options []protocol.SubscriptionOption, tried map[string]bool, now time.Time) string {
+	for _, opt := range options {
+		if !opt.Available || tried[opt.ID] || m.isSubUnhealthyLocked(opt.ID, now) {
+			continue
+		}
+		return opt.ID
+	}
+	return ""
 }
 
 func (m *Manager) subscriptionClient(sub string) Model {

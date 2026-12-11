@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	reviewGuideTimeout   = 90 * time.Second
-	maxReviewGuideFiles  = 60
-	maxReviewFileDiffLen = 12 << 10
+	reviewGuideTimeout   = 45 * time.Second
+	maxReviewGuideFiles  = 40
+	maxReviewFileDiffLen = 8 << 10
 )
 
 // ReviewGuideWriter is a manager that can synthesize a Linear-style Guided
