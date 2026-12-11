@@ -97,7 +97,8 @@ struct AgentThreadView: View {
         guard await store.loadThrough(session.id, messageId: messageId) else { return }
         // A frame for the rows read back to be laid out before scrolling.
         try? await Task.sleep(for: .milliseconds(60))
-        scrollTarget = ScrollTarget(id: messageId)
+        let target = ThreadItem.itemID(containing: messageId, in: store.threadItems(session.id))
+        scrollTarget = ScrollTarget(id: target)
     }
 
     /// The last of the conversation when it is steps still running.
@@ -1850,13 +1851,30 @@ enum ThreadItem: Identifiable {
     /// and how many steps it took.
     case worked(after: String, seconds: Int, steps: Int)
 
-    /// The last message's ID, so scrolling to the newest message finds it.
+    /// Stable row identity: for a run of tool calls or images, the first call's
+    /// ID so expanding a run stays open as new calls arrive while the agent works.
     var id: String {
         switch self {
         case .message(let message), .image(let message, _): message.id
-        case .tools(let calls, _), .images(let calls, _, _): calls.last?.id ?? ""
+        case .tools(let calls, _), .images(let calls, _, _): calls.first?.id ?? ""
         case .worked(let after, _, _): "worked-" + after
         }
+    }
+
+    /// Finds the row ID containing `messageId`, including any call folded
+    /// inside a multi-call tool or image run.
+    static func itemID(containing messageId: String, in items: [ThreadItem]) -> String {
+        for item in items {
+            switch item {
+            case .message(let m), .image(let m, _):
+                if m.id == messageId { return item.id }
+            case .tools(let calls, _), .images(let calls, _, _):
+                if calls.contains(where: { $0.id == messageId }) { return item.id }
+            case .worked:
+                break
+            }
+        }
+        return messageId
     }
 
     /// The pictures the agent looked at, in order, each once: what the
@@ -2151,7 +2169,9 @@ struct ToolRun: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if calls.count == 1, let call = calls.first {
-                ToolCallRow(call: call, pill: true, open: open)
+                ToolCallRow(call: call, pill: true, open: open) { expanded in
+                    open = expanded
+                }
             } else {
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
@@ -2250,11 +2270,13 @@ private struct ToolCallRow: View {
     /// On its own in the conversation, as a pill; inside an opened run, a
     /// plain row.
     var pill = false
+    var onToggle: ((Bool) -> Void)? = nil
     @State private var showRaw: Bool
 
-    init(call: Message, pill: Bool = false, open: Bool = false) {
+    init(call: Message, pill: Bool = false, open: Bool = false, onToggle: ((Bool) -> Void)? = nil) {
         self.call = call
         self.pill = pill
+        self.onToggle = onToggle
         _showRaw = State(initialValue: open)
     }
 
@@ -2262,7 +2284,10 @@ private struct ToolCallRow: View {
         if let title = call.tool?.title, !title.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Button {
-                    withAnimation(.easeOut(duration: 0.12)) { showRaw.toggle() }
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        showRaw.toggle()
+                        onToggle?(showRaw)
+                    }
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         statusIcon

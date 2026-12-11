@@ -72,7 +72,18 @@ final class ToolRunTests: XCTestCase {
             }
         }
         XCTAssertEqual(shapes, ["message 1", "tools 23", "message 4", "tools 5"])
-        XCTAssertEqual(items[1].id, "3", "a run is found by its newest call")
+        XCTAssertEqual(items[1].id, "2", "a run keeps its first call's id as more calls arrive")
+        // Appending more tool calls to an active run keeps the exact same row id
+        // so an expanded ToolRun stays open while the agent keeps running commands.
+        let grown = ThreadItem.items(from: [
+            message("1", .user),
+            message("2", .tool, tool: "Bash"),
+            message("3", .tool, tool: "Read"),
+            message("3b", .tool, tool: "Bash"),
+            message("3c", .tool, tool: "Edit"),
+        ])
+        XCTAssertEqual(grown[1].id, items[1].id)
+        XCTAssertEqual(ThreadItem.itemID(containing: "3c", in: grown), "2")
     }
 
     func testToolKindsReadAsVerbs() {
@@ -169,7 +180,7 @@ final class ToolRunTests: XCTestCase {
         XCTAssertEqual(calls.map(\.id), ["2", "3"])
         XCTAssertEqual(paths, ["/tmp/a.png", "/tmp/b.jpg"])
         XCTAssertEqual(said, "text")
-        XCTAssertEqual(items[1].id, "3")
+        XCTAssertEqual(items[1].id, "2")
         guard case .tools(let run, _) = items[2], run.map(\.id) == ["4"] else { return XCTFail("items = \(items)") }
         guard case .image(let single, _) = items[3], single.id == "5" else { return XCTFail("items = \(items)") }
     }
