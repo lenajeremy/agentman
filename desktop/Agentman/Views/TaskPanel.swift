@@ -136,19 +136,22 @@ struct TaskPanel: View {
         let sides = store.sideChats(for: session.id)
         let hasServers = !(session.servers ?? []).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .bottom, spacing: 14) {
-                    tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
-                    tabButton("Files", .files)
-                    tabButton("History", .history)
-                    tabButton("Preview", .preview, mark: hasServers)
-                    tabButton("Terminal", .terminal)
-                    if !sides.isEmpty || tab == .sideChat {
-                        tabButton("Side", .sideChat, mark: sides.contains { $0.state == .busy })
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .bottom, spacing: 14) {
+                        tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
+                        tabButton("Files", .files)
+                        tabButton("History", .history)
+                        tabButton("Preview", .preview, mark: hasServers)
+                        tabButton("Terminal", .terminal)
+                        tabButton("Side", .sideChat, mark: sides.contains { $0.state == .busy } || store.startingSideChat[session.id] != nil)
                     }
+                    .padding(.leading, 18)
+                    .padding(.trailing, 4)
                 }
-                .padding(.leading, 18)
-                .padding(.trailing, 4)
+                .onChange(of: tab, initial: true) { _, active in
+                    proxy.scrollTo(active)
+                }
             }
             ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          help: maximised ? "Restore panel" : "Maximize panel", active: maximised) {
@@ -183,6 +186,7 @@ struct TaskPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .id(tab)
     }
 
     // MARK: - Review
