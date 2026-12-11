@@ -1102,6 +1102,7 @@ private struct ThreadComposerBar: View {
             slash: slash,
             allowCmdSStash: allowCmdSStash,
             allowProviderSwitch: !isSideChat,
+            autofocus: !isSideChat,
             focusTick: composer.focusTick,
             onDropTargeted: onDropTargeted,
             onSend: send
@@ -2681,6 +2682,8 @@ struct Composer: View {
     var allowCmdSStash = true
     /// Whether the inline provider/model menu lets you switch providers in place.
     var allowProviderSwitch = true
+    /// Whether this composer claims initial focus when mounted (disabled for embedded side-chat threads).
+    var autofocus = true
     /// Goes up when something wants the cursor here.
     var focusTick = 0
     var onDropTargeted: ((Bool) -> Void)? = nil
@@ -2725,7 +2728,7 @@ struct Composer: View {
             }
             .onChange(of: focusTick) { _, _ in focused = true }
             .onChange(of: store.composerFocusTick) { _, _ in
-                if session != nil { focused = true }
+                if session != nil, autofocus { focused = true }
             }
             .onChange(of: text) { _, _ in
                 if showStashPicker { showStashPicker = false }
@@ -2771,7 +2774,7 @@ struct Composer: View {
                 placeholder: placeholder,
                 enabled: enabled,
                 focused: $focused,
-                autofocus: true,
+                autofocus: autofocus,
                 onSubmit: { if canSend { sendNow() } },
                 onImages: attachments == nil ? nil : { add($0) },
                 onDropTargeted: onDropTargeted,

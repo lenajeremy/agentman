@@ -260,7 +260,7 @@ struct SideChatPanel: View {
                     enabled: !starting,
                     maxLines: 6,
                     focused: $inputFocused,
-                    autofocus: true,
+                    autofocus: parent.question == nil && !(store.pendingSideChatDraft[parent.id] ?? "").isEmpty,
                     onSubmit: submitNewSideChat
                 )
                 .fixedSize(horizontal: false, vertical: true)
