@@ -472,9 +472,9 @@ func (m *Manager) startWakeup() {
 	model, err := m.model(context.Background())
 	if err != nil {
 		if w.user {
-			m.addEntry(protocol.ManagerEntry{Role: "error", Text: "Agentman couldn't act on your reply: it has no API key."})
+			m.addEntry(protocol.ManagerEntry{Role: "error", Text: "Agentman couldn't act on your reply: pick a subscription or add an API key in Settings."})
 		} else {
-			m.addEntry(protocol.ManagerEntry{Role: "scheduled", Text: w.entry + " (not acted on: Agentman has no API key)", Tool: w.tool})
+			m.addEntry(protocol.ManagerEntry{Role: "scheduled", Text: w.entry + " (not acted on: no subscription or API key)", Tool: w.tool})
 		}
 		m.startWakeup()
 		return

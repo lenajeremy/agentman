@@ -105,6 +105,27 @@ const (
 	worktreeSibling
 )
 
+// IsLinkedWorktreeOfMain reports whether candidate sits inside a linked git
+// worktree of the repository whose main checkout contains base. Used to prevent
+// hooks reporting a process's launch directory (the main checkout) from
+// clobbering a session actively working in a sibling worktree.
+func IsLinkedWorktreeOfMain(candidate, base string) bool {
+	if candidate == "" || base == "" || sameDirectory(candidate, base) {
+		return false
+	}
+	candCheckout, candCommon := gitCheckoutInfo(candidate)
+	baseCheckout, baseCommon := gitCheckoutInfo(base)
+	if candCommon == "" || candCommon != baseCommon || sameDirectory(candCheckout, baseCheckout) {
+		return false
+	}
+	candGit, err := os.Lstat(filepath.Join(candCheckout, ".git"))
+	if err != nil || !candGit.Mode().IsRegular() {
+		return false
+	}
+	baseGit, err := os.Lstat(filepath.Join(baseCheckout, ".git"))
+	return err == nil && baseGit.IsDir()
+}
+
 // classifyWorktreeTarget compares targetPath against baseCwd's git checkout.
 // Only paths inside another worktree of the exact same repository return
 // worktreeSibling.
@@ -347,15 +368,24 @@ func parseGitWorktreeAddPath(args []string) string {
 }
 
 // claudeTranscriptLiveCwd returns the live working directory from a Claude Code
-// transcript tail: first the newest non-sidechain record's `cwd`, and if that
+// transcript: first the newest non-sidechain record's `cwd`, and if that
 // matches baseCwd, the newest sibling-worktree edit/worktree command target.
 func claudeTranscriptLiveCwd(path, baseCwd string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	minOffset := max(info.Size()-cwdMaxScanBytes, 0)
+	return claudeTranscriptLiveCwdRange(path, baseCwd, minOffset, info.Size(), cwdScanResult{}).cwd
+}
+
+func claudeTranscriptLiveCwdRange(path, baseCwd string, minOffset, endOffset int64, prev cwdScanResult) cwdScanResult {
 	baseCheckout, baseCommon := gitCheckoutInfo(baseCwd)
 	var explicitCwd string
 	var worktreeCwd string
 	worktreeSettled := false
 
-	scanTail(path, cwdScanBytes, func(line []byte) bool {
+	scanFileRangeReverse(path, minOffset, endOffset, func(line []byte) bool {
 		if bytes.Contains(line, []byte(`"isSidechain":true`)) || bytes.Contains(line, []byte(`"isSidechain": true`)) {
 			return false
 		}
@@ -411,12 +441,20 @@ func claudeTranscriptLiveCwd(path, baseCwd string) string {
 	})
 
 	if explicitCwd != "" && (baseCwd == "" || !sameDirectory(explicitCwd, baseCwd)) {
-		return explicitCwd
+		return cwdScanResult{cwd: explicitCwd, decided: true, viaExplicitCwd: true}
 	}
-	if worktreeCwd != "" {
-		return worktreeCwd
+	if worktreeSettled {
+		return cwdScanResult{cwd: worktreeCwd, decided: true}
 	}
-	return explicitCwd
+	// If the previous cwd came from Claude's own explicit `cwd` field
+	// (EnterWorktree / cd) and newer records report back at baseCwd, honour the
+	// return (ExitWorktree). If it came from sibling-worktree edits while
+	// rec.Cwd stayed at baseCwd, neutral turns with rec.Cwd == baseCwd must
+	// not clear the active worktree.
+	if prev.viaExplicitCwd && explicitCwd != "" {
+		return cwdScanResult{cwd: "", decided: true}
+	}
+	return cwdScanResult{}
 }
 
 func claudeToolWorktreeTarget(baseCwd, name string, raw json.RawMessage) string {
@@ -447,15 +485,24 @@ func claudeToolWorktreeTarget(baseCwd, name string, raw json.RawMessage) string 
 }
 
 // codexTranscriptLiveCwd returns the live working directory from a Codex
-// rollout tail: newest turn_context.payload.cwd, falling back to sibling
+// rollout: newest turn_context.payload.cwd, falling back to sibling
 // worktree targets in FileChange / CommandExecution / function_call records.
 func codexTranscriptLiveCwd(path, baseCwd string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	minOffset := max(info.Size()-cwdMaxScanBytes, 0)
+	return codexTranscriptLiveCwdRange(path, baseCwd, minOffset, info.Size(), cwdScanResult{}).cwd
+}
+
+func codexTranscriptLiveCwdRange(path, baseCwd string, minOffset, endOffset int64, prev cwdScanResult) cwdScanResult {
 	baseCheckout, baseCommon := gitCheckoutInfo(baseCwd)
 	var turnCwd string
 	var worktreeCwd string
 	worktreeSettled := false
 
-	scanTail(path, cwdScanBytes, func(line []byte) bool {
+	scanFileRangeReverse(path, minOffset, endOffset, func(line []byte) bool {
 		var rec struct {
 			Type    string `json:"type"`
 			Payload struct {
@@ -500,12 +547,15 @@ func codexTranscriptLiveCwd(path, baseCwd string) string {
 	})
 
 	if turnCwd != "" && (baseCwd == "" || !sameDirectory(turnCwd, baseCwd)) {
-		return turnCwd
+		return cwdScanResult{cwd: turnCwd, decided: true, viaExplicitCwd: true}
 	}
-	if worktreeCwd != "" {
-		return worktreeCwd
+	if worktreeSettled {
+		return cwdScanResult{cwd: worktreeCwd, decided: true}
 	}
-	return turnCwd
+	if prev.viaExplicitCwd && turnCwd != "" {
+		return cwdScanResult{cwd: "", decided: true}
+	}
+	return cwdScanResult{}
 }
 
 func codexLineWorktreeTargets(baseCwd, recType, payloadType, fnName, fnArgs string, item *struct {
@@ -524,10 +574,14 @@ func codexLineWorktreeTargets(baseCwd, recType, payloadType, fnName, fnArgs stri
 			return out
 		case "CommandExecution":
 			if item.Cwd != "" {
+				var out []string
 				if p := extractWorktreeShellPath(item.Cwd, strings.Join(item.Command, " ")); p != "" {
-					return []string{p, item.Cwd}
+					out = append(out, p)
 				}
-				return []string{item.Cwd}
+				if !sameDirectory(item.Cwd, baseCwd) {
+					out = append(out, item.Cwd)
+				}
+				return out
 			}
 			if len(item.Command) > 0 {
 				if p := extractWorktreeShellPath(baseCwd, item.Command[len(item.Command)-1]); p != "" {
@@ -558,7 +612,7 @@ func codexLineWorktreeTargets(baseCwd, recType, payloadType, fnName, fnArgs stri
 				if p := extractWorktreeShellPath(firstNonEmpty(dir, baseCwd), cmd); p != "" {
 					out = append(out, p)
 				}
-				if dir != "" {
+				if dir != "" && !sameDirectory(dir, baseCwd) {
 					out = append(out, dir)
 				}
 				return out
@@ -606,12 +660,21 @@ func firstNonEmpty(a, b string) string {
 // in baseCwd is editing files or running worktree commands in a sibling git
 // worktree of the same repository without calling chdir on the agy process.
 func antigravityTranscriptWorktreeCwd(path, baseCwd string) string {
-	baseCheckout, baseCommon := gitCheckoutInfo(baseCwd)
-	if baseCommon == "" {
+	info, err := os.Stat(path)
+	if err != nil {
 		return ""
 	}
-	var found string
-	scanTail(path, cwdScanBytes, func(line []byte) bool {
+	minOffset := max(info.Size()-cwdMaxScanBytes, 0)
+	return antigravityTranscriptWorktreeCwdRange(path, baseCwd, minOffset, info.Size(), cwdScanResult{}).cwd
+}
+
+func antigravityTranscriptWorktreeCwdRange(path, baseCwd string, minOffset, endOffset int64, _ cwdScanResult) cwdScanResult {
+	baseCheckout, baseCommon := gitCheckoutInfo(baseCwd)
+	if baseCommon == "" {
+		return cwdScanResult{}
+	}
+	var res cwdScanResult
+	scanFileRangeReverse(path, minOffset, endOffset, func(line []byte) bool {
 		if !bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) {
 			return false
 		}
@@ -634,15 +697,16 @@ func antigravityTranscriptWorktreeCwd(path, baseCwd string) string {
 			kind, checkout := classifyWorktreeTarget(baseCheckout, baseCommon, baseCwd, target)
 			switch kind {
 			case worktreeSibling:
-				found = checkout
+				res = cwdScanResult{cwd: checkout, decided: true}
 				return true
 			case worktreeSameCheckout:
+				res = cwdScanResult{cwd: "", decided: true}
 				return true
 			}
 		}
 		return false
 	})
-	return found
+	return res
 }
 
 func antigravityToolWorktreeTarget(baseCwd, name string, raw json.RawMessage) string {
@@ -673,7 +737,9 @@ func antigravityToolWorktreeTarget(baseCwd, name string, raw json.RawMessage) st
 			if p := extractWorktreeShellPath(firstNonEmpty(args.Cwd, baseCwd), args.CommandLine); p != "" {
 				return p
 			}
-			return args.Cwd
+			if args.Cwd != "" && !sameDirectory(args.Cwd, baseCwd) {
+				return args.Cwd
+			}
 		}
 	}
 	return ""
@@ -682,12 +748,21 @@ func antigravityToolWorktreeTarget(baseCwd, name string, raw json.RawMessage) st
 // kiroTranscriptWorktreeCwd detects when a Kiro session started in baseCwd is
 // editing files or running worktree commands in a sibling git worktree.
 func kiroTranscriptWorktreeCwd(path, baseCwd string) string {
-	baseCheckout, baseCommon := gitCheckoutInfo(baseCwd)
-	if baseCommon == "" {
+	info, err := os.Stat(path)
+	if err != nil {
 		return ""
 	}
-	var found string
-	scanTail(path, cwdScanBytes, func(line []byte) bool {
+	minOffset := max(info.Size()-cwdMaxScanBytes, 0)
+	return kiroTranscriptWorktreeCwdRange(path, baseCwd, minOffset, info.Size(), cwdScanResult{}).cwd
+}
+
+func kiroTranscriptWorktreeCwdRange(path, baseCwd string, minOffset, endOffset int64, _ cwdScanResult) cwdScanResult {
+	baseCheckout, baseCommon := gitCheckoutInfo(baseCwd)
+	if baseCommon == "" {
+		return cwdScanResult{}
+	}
+	var res cwdScanResult
+	scanFileRangeReverse(path, minOffset, endOffset, func(line []byte) bool {
 		if !bytes.Contains(line, []byte(`"AssistantMessage"`)) {
 			return false
 		}
@@ -717,15 +792,16 @@ func kiroTranscriptWorktreeCwd(path, baseCwd string) string {
 			kind, checkout := classifyWorktreeTarget(baseCheckout, baseCommon, baseCwd, target)
 			switch kind {
 			case worktreeSibling:
-				found = checkout
+				res = cwdScanResult{cwd: checkout, decided: true}
 				return true
 			case worktreeSameCheckout:
+				res = cwdScanResult{cwd: "", decided: true}
 				return true
 			}
 		}
 		return false
 	})
-	return found
+	return res
 }
 
 func kiroToolWorktreeTarget(baseCwd, name string, raw json.RawMessage) string {

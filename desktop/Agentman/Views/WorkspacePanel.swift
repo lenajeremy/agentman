@@ -425,7 +425,7 @@ struct DiffLoader: View {
                 if rows.isEmpty {
                     EmptyNote(text: result.truncated == true ? "This diff is too large to show." : "No diff available (binary file or permissions change only).")
                 } else {
-                    DiffView(rows: rows, truncated: result.truncated == true)
+                    DiffView(rows: rows, path: path, truncated: result.truncated == true)
                 }
             }
         }
@@ -436,6 +436,7 @@ struct DiffLoader: View {
 /// green and removed on red.
 struct DiffView: View, Equatable {
     let rows: [DiffRow]
+    var path: String? = nil
     var truncated = false
     /// Hunk rows are folds ("36 lines unchanged"), across the gutter.
     var folds = false
@@ -445,17 +446,26 @@ struct DiffView: View, Equatable {
     var body: some View {
         // Each row is at least as wide as the view, so its colour runs the
         // whole width rather than stopping where its text does.
+        let language = path.flatMap(CodeHighlighter.language(for:))
+        let changedWords = Self.changedRanges(for: rows)
         GeometryReader { geometry in
-            lines(width: geometry.size.width)
+            lines(width: geometry.size.width, language: language, changedWords: changedWords)
         }
     }
 
-    private func lines(width: CGFloat) -> some View {
+    private func lines(width: CGFloat, language: CodeHighlighter.Language?, changedWords: [Int: Range<Int>]) -> some View {
         ScrollView([.vertical, .horizontal]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { row in
-                    DiffViewRow(row: row, width: width, folds: folds, maxChars: Self.maxLineCharacters)
-                        .equatable()
+                    DiffViewRow(
+                        row: row,
+                        language: language,
+                        changedRange: changedWords[row.id],
+                        width: width,
+                        folds: folds,
+                        maxChars: Self.maxLineCharacters
+                    )
+                    .equatable()
                 }
                 if truncated {
                     Text("The rest of this diff is too large to show.")
@@ -467,10 +477,39 @@ struct DiffView: View, Equatable {
             .padding(.vertical, 8)
         }
     }
+
+    /// Pairs consecutive remove/add runs so changed words inside a modified line
+    /// get inline word-diff backgrounds.
+    private static func changedRanges(for rows: [DiffRow]) -> [Int: Range<Int>] {
+        var result: [Int: Range<Int>] = [:]
+        var i = 0
+        while i < rows.count {
+            guard rows[i].kind == .remove else { i += 1; continue }
+            var removes: [DiffRow] = []
+            while i < rows.count, rows[i].kind == .remove {
+                removes.append(rows[i])
+                i += 1
+            }
+            var adds: [DiffRow] = []
+            while i < rows.count, rows[i].kind == .add {
+                adds.append(rows[i])
+                i += 1
+            }
+            for (oldRow, newRow) in zip(removes, adds) {
+                guard oldRow.text.count <= 1500, newRow.text.count <= 1500 else { continue }
+                let (was, now) = DiffLayout.changedWords(oldRow.text, newRow.text)
+                if let was, !was.isEmpty { result[oldRow.id] = was }
+                if let now, !now.isEmpty { result[newRow.id] = now }
+            }
+        }
+        return result
+    }
 }
 
 private struct DiffViewRow: View, Equatable {
     let row: DiffRow
+    let language: CodeHighlighter.Language?
+    let changedRange: Range<Int>?
     let width: CGFloat
     let folds: Bool
     let maxChars: Int
@@ -488,9 +527,10 @@ private struct DiffViewRow: View, Equatable {
             .background(Palette.diffHunk)
             .padding(.vertical, 4)
         } else {
+            let wasClamped = row.text.count > maxChars
             let display: String = if row.text.isEmpty {
                 " "
-            } else if row.text.count > maxChars {
+            } else if wasClamped {
                 String(row.text.prefix(maxChars)) + "…"
             } else {
                 row.text
@@ -501,9 +541,9 @@ private struct DiffViewRow: View, Equatable {
                 Text(row.newNumber.map(String.init) ?? "")
                     .frame(width: 38, alignment: .trailing)
                 Text(Self.marker(row.kind))
+                    .foregroundStyle(Self.markerColor(row.kind))
                     .frame(width: 18)
-                Text(display)
-                    .foregroundStyle(row.kind == .hunk || row.kind == .meta ? Palette.muted : Palette.text)
+                Text(Self.styledText(display, kind: row.kind, language: language, changedRange: wasClamped ? nil : changedRange))
                     .textSelection(.enabled)
                     .fixedSize()
                     .padding(.trailing, 16)
@@ -516,11 +556,48 @@ private struct DiffViewRow: View, Equatable {
         }
     }
 
+    private static func styledText(
+        _ display: String,
+        kind: DiffRow.Kind,
+        language: CodeHighlighter.Language?,
+        changedRange: Range<Int>?
+    ) -> AttributedString {
+        var attributed = AttributedString(display)
+        if kind == .hunk || kind == .meta {
+            attributed.foregroundColor = Palette.muted
+            return attributed
+        }
+        attributed.foregroundColor = Palette.text
+        let nsLen = (display as NSString).length
+        if let language, nsLen <= 1500 {
+            for (range, token) in CodeHighlighter.tokens(in: display, language: language) {
+                if let found = Range(range, in: attributed) {
+                    attributed[found].foregroundColor = CodeHighlighter.swiftUIColor(token)
+                }
+            }
+        }
+        if let changedRange, changedRange.lowerBound >= 0, changedRange.upperBound <= nsLen {
+            let nsRange = NSRange(location: changedRange.lowerBound, length: changedRange.count)
+            if let found = Range(nsRange, in: attributed) {
+                attributed[found].backgroundColor = kind == .add ? Palette.diffAddWord : Palette.diffRemoveWord
+            }
+        }
+        return attributed
+    }
+
     private static func marker(_ kind: DiffRow.Kind) -> String {
         switch kind {
         case .add: "+"
         case .remove: "−"
         default: ""
+        }
+    }
+
+    private static func markerColor(_ kind: DiffRow.Kind) -> Color {
+        switch kind {
+        case .add: Palette.ok
+        case .remove: Palette.errorText
+        default: Palette.faint
         }
     }
 

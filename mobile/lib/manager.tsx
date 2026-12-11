@@ -68,6 +68,8 @@ export interface Manager {
   close(entry: ManagerEntry): Promise<string | null>;
   /** Switches the model Agentman's conversation runs on. */
   setChatModel(model: string): Promise<string | null>;
+  /** Switches which local CLI harness (or API key) powers Agentman. */
+  setSubscription(subscription: string): Promise<string | null>;
   /** Starts a new conversation; the one before is archived on the Mac, and
    *  Agentman keeps what lasts of it in its private notes. */
   reset(): Promise<string | null>;
@@ -286,7 +288,9 @@ export function ManagerProvider({ children }: { children: ReactNode }) {
     unread: unreadCount(entries, lastRead),
     openCards: openCardsOf(entries),
     thinking: status.state === "thinking",
-    needsKey: settings ? !settings.keySet : status.state === "needs_key",
+    needsKey: settings
+      ? (!settings.keySet && !settings.activeSubscription)
+      : (status.state === "needs_key" && !status.activeSubscription),
     reload,
     async send(text, uploadIds = []) {
       setProblem(null);
@@ -346,6 +350,10 @@ export function ManagerProvider({ children }: { children: ReactNode }) {
     setChatModel(model) {
       if (!settings) return Promise.resolve("Agentman settings haven't loaded yet.");
       return perform({ type: "manager_set_settings", manager: { ...settings, chatModel: model } });
+    },
+    setSubscription(subscription) {
+      if (!settings) return Promise.resolve("Agentman settings haven't loaded yet.");
+      return perform({ type: "manager_set_settings", manager: { ...settings, subscription } });
     },
     saveSettings(next) {
       return perform({ type: "manager_set_settings", manager: next });

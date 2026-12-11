@@ -79,6 +79,10 @@ func (s *ClaudeSource) withoutInfra(ctx context.Context, candidates []claudeCand
 			s.infra[c.key()] = true
 			continue
 		}
+		if strings.HasPrefix(filepath.Base(c.file.Cwd), "agentman-sub-") {
+			s.infra[c.key()] = true
+			continue
+		}
 		if _, judged := s.infra[c.key()]; !judged && !asked[c.file.PID] {
 			asked[c.file.PID] = true
 			unknown = append(unknown, c.file.PID)
@@ -141,6 +145,9 @@ func isClaudeInfra(args string) bool {
 			return true
 		case "daemon":
 			return len(rest) > 1 && rest[1] == "run"
+		}
+		if slices.Contains(rest, "--no-session-persistence") && slices.Contains(rest, "-p") {
+			return true
 		}
 		return false
 	}

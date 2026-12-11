@@ -27,6 +27,9 @@ import (
 // malformed payload must never surface as a hook failure in someone's coding
 // session; missing a status update is always the cheaper outcome.
 func runHook(ctx context.Context, args []string) error {
+	if os.Getenv("AGENTMAN_INTERNAL") == "1" {
+		return nil
+	}
 	if len(args) < 2 {
 		return nil
 	}

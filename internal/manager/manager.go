@@ -47,6 +47,12 @@ type Config struct {
 	// NewModel makes a model client from an API key, for every engine.
 	// Tests replace it; otherwise each engine makes its own.
 	NewModel func(apiKey string) Model
+	// DetectSubscriptions reports which local CLI subscriptions are installed.
+	// Tests replace it; by default it checks PATH (and returns none during go test).
+	DetectSubscriptions func() []protocol.SubscriptionOption
+	// NewSubscriptionModel makes a Model backed by one local CLI subscription.
+	// Tests replace it; by default it runs the CLI headlessly.
+	NewSubscriptionModel func(sub string) Model
 	// ProcessTree reads the process table, to tell which agent is asking.
 	// Tests replace it.
 	ProcessTree func(context.Context) (*tmux.ProcessTree, error)
@@ -64,9 +70,11 @@ type Manager struct {
 	dir          string
 	secrets      secrets.Store
 	agents       Agents
-	emitEvent    func(protocol.Event)
-	news         func(protocol.ManagerEntry)
-	newModel     func(string) Model
+	emitEvent     func(protocol.Event)
+	news          func(protocol.ManagerEntry)
+	newModel      func(string) Model
+	detectSubs    func() []protocol.SubscriptionOption
+	newSubModel   func(string) Model
 	processTree  func(context.Context) (*tmux.ProcessTree, error)
 	conversation *conversation
 	briefs       *briefStore
@@ -96,11 +104,14 @@ type Manager struct {
 
 	mu       sync.Mutex
 	settings protocol.ManagerSettings
-	// clients are the engines' clients, made from their keys when first
-	// needed; engineKeys says which engines have a key.
-	clients    map[string]Model
-	engineKeys map[string]bool
-	// keySet is whether the chat model's engine has its key.
+	// clients are the engines' clients, made from their keys or subscriptions
+	// when first needed; engineKeys says which API engines have a key.
+	clients       map[string]Model
+	engineKeys    map[string]bool
+	subscriptions []protocol.SubscriptionOption
+	activeSub     string
+	subUnhealthy  map[string]time.Time
+	// keySet is whether Agentman has an active subscription or API key.
 	keySet bool
 	// promptTokens is how large the last request to the model was; zero
 	// after a restart or a compaction, until the next one.
@@ -167,6 +178,8 @@ func New(cfg Config) (*Manager, error) {
 		emitEvent:    cfg.Emit,
 		news:         cfg.News,
 		newModel:     cfg.NewModel,
+		detectSubs:   cfg.DetectSubscriptions,
+		newSubModel:  cfg.NewSubscriptionModel,
 		processTree:  cfg.ProcessTree,
 		conversation: conversation,
 		briefs:       loadBriefs(cfg.Dir),
@@ -193,6 +206,12 @@ func New(cfg Config) (*Manager, error) {
 		sessionsChanged: make(chan struct{}, 1),
 	}
 
+	if m.detectSubs == nil {
+		m.detectSubs = defaultDetectSubscriptions
+	}
+	if m.newSubModel == nil {
+		m.newSubModel = newCLIModel
+	}
 	if m.processTree == nil {
 		m.processTree = tmux.SnapshotProcessTree
 	}
@@ -292,6 +311,7 @@ func (m *Manager) Handle(ctx context.Context, req protocol.Request) protocol.Eve
 	case protocol.ReqManagerReset:
 		return m.reset(ctx)
 	case protocol.ReqManagerSettings:
+		m.refreshKeys(ctx)
 		return m.settingsEvent()
 	case protocol.ReqManagerSetSettings:
 		return m.setSettings(req.Manager)
@@ -373,7 +393,7 @@ func (m *Manager) send(ctx context.Context, text string, images ...protocol.Inli
 	model, err := m.model(ctx)
 	if err != nil {
 		m.setStatus("needs_key", "")
-		return protocol.Event{Type: protocol.EvtError, Error: "Add your " + providerName(providerOf(m.currentSettings().ChatModel)) + " API key in Settings first."}
+		return protocol.Event{Type: protocol.EvtError, Error: m.setupNeededMessage()}
 	}
 	m.mu.Lock()
 	if m.stopTurn != nil {
@@ -460,6 +480,8 @@ func (m *Manager) currentSettings() protocol.ManagerSettings {
 	settings.Provider = providerOf(settings.ChatModel)
 	settings.AnthropicKeySet = m.engineKeys[providerAnthropic]
 	settings.GeminiKeySet = m.engineKeys[providerGemini]
+	settings.ActiveSubscription = m.activeSub
+	settings.Subscriptions = cloneSubscriptionOptions(m.subscriptions)
 	return settings
 }
 
@@ -492,9 +514,15 @@ func (m *Manager) setSettings(next *protocol.ManagerSettings) protocol.Event {
 	}
 	m.mu.Lock()
 	m.settings = *next
+	if m.settings.Subscription == "auto" {
+		m.settings.Subscription = ""
+	}
 	m.settings.KeySet = false
+	m.settings.ActiveSubscription = ""
+	m.settings.Subscriptions = nil
+	m.subUnhealthy = nil
 	m.mu.Unlock()
-	// A chat model on the other engine may change whether Agentman can run.
+	// A chat model or subscription switch may change whether Agentman can run.
 	m.refreshKeys(context.Background())
 	if m.active() {
 		m.setStatus("idle", "")
@@ -552,50 +580,158 @@ func (m *Manager) apiKey(ctx context.Context, provider string) (string, error) {
 	return "", err
 }
 
-// refreshKeys notes which engines have a key, and whether the chat model's
-// does.
+// refreshKeys notes which API engines have a key, which local subscriptions
+// are available, and whether Agentman can run.
 func (m *Manager) refreshKeys(ctx context.Context) {
 	found := map[string]bool{}
 	for _, provider := range []string{providerAnthropic, providerGemini} {
 		_, err := m.apiKey(ctx, provider)
 		found[provider] = err == nil
 	}
+	subs := m.detectSubs()
 	m.mu.Lock()
 	m.engineKeys = found
-	m.keySet = found[providerOf(m.settings.ChatModel)]
+	m.subscriptions = subs
+	m.activeSub = resolveSubscription(m.settings.Subscription, subs)
+	m.keySet = m.activeSub != "" || found[providerOf(m.settings.ChatModel)]
 	m.mu.Unlock()
 }
 
+// setupNeededMessage explains how to enable Agentman when neither a
+// subscription nor an API key is ready.
+func (m *Manager) setupNeededMessage() string {
+	settings := m.currentSettings()
+	if settings.Subscription != "" && settings.Subscription != subAPIKey {
+		return subscriptionName(settings.Subscription) + " isn't installed on this Mac. Pick another subscription or add an API key in Settings."
+	}
+	for _, opt := range settings.Subscriptions {
+		if opt.Available {
+			return "Pick a subscription or add your " + providerName(providerOf(settings.ChatModel)) + " API key in Settings first."
+		}
+	}
+	return "Pick a subscription or add your " + providerName(providerOf(settings.ChatModel)) + " API key in Settings first."
+}
+
 // model is the client Agentman's requests go through: it hands each one to
-// the engine its model runs on. It fails when the chat model's engine has
-// no key, since then Agentman cannot reply at all.
+// the active subscription CLI or to the API engine its model runs on.
 //
-// An engine with a client already has its key, which setKey drops with the
-// client. Asking the Keychain again for every brief, title and reply ran
+// An engine with a client already has its credentials, which setKey drops with
+// the client. Asking the Keychain again for every brief, title and reply ran
 // /usr/bin/security each time, for an answer client already keeps.
 func (m *Manager) model(ctx context.Context) (Model, error) {
-	provider := providerOf(m.currentSettings().ChatModel)
 	m.mu.Lock()
-	_, ready := m.clients[provider]
+	sub := m.activeSub
+	chatModel := m.settings.ChatModel
+	_, ready := m.clients[providerOf(chatModel)]
 	m.mu.Unlock()
+	if sub != "" {
+		return engineRouter{m}, nil
+	}
 	if ready {
 		return engineRouter{m}, nil
 	}
-	if _, err := m.apiKey(ctx, provider); err != nil {
+	if _, err := m.apiKey(ctx, providerOf(chatModel)); err != nil {
 		return nil, err
 	}
 	return engineRouter{m}, nil
 }
 
-// engineRouter sends a request to the engine its model runs on.
+// engineRouter sends a request to the active subscription or the API engine
+// its model runs on.
 type engineRouter struct{ m *Manager }
 
+const subUnhealthyCooldown = 10 * time.Minute
+
 func (r engineRouter) Stream(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error) {
+	r.m.mu.Lock()
+	sub := r.m.activeSub
+	pinned := r.m.settings.Subscription != "" && r.m.settings.Subscription != "auto"
+	options := cloneSubscriptionOptions(r.m.subscriptions)
+	now := r.m.now()
+	if !pinned && sub != "" && r.m.isSubUnhealthyLocked(sub, now) {
+		if next := r.m.nextHealthySubLocked(options, nil, now); next != "" {
+			sub = next
+			r.m.activeSub = next
+		}
+	}
+	r.m.mu.Unlock()
+
+	if sub != "" {
+		tried := map[string]bool{}
+		for sub != "" {
+			tried[sub] = true
+			streamed := false
+			wrappedOnText := onText
+			if onText != nil {
+				wrappedOnText = func(delta string) {
+					streamed = true
+					onText(delta)
+				}
+			}
+			client := r.m.subscriptionClient(sub)
+			msg, err := client.Stream(ctx, params, wrappedOnText)
+			if err == nil {
+				return msg, nil
+			}
+			var subErr *subscriptionError
+			if !pinned && !streamed && errors.As(err, &subErr) && subErr.isAuthOrQuota() {
+				r.m.mu.Lock()
+				if r.m.subUnhealthy == nil {
+					r.m.subUnhealthy = map[string]time.Time{}
+				}
+				r.m.subUnhealthy[sub] = r.m.now().Add(subUnhealthyCooldown)
+				next := r.m.nextHealthySubLocked(r.m.subscriptions, tried, r.m.now())
+				if next != "" {
+					r.m.activeSub = next
+				}
+				r.m.mu.Unlock()
+				if next != "" {
+					r.m.emit(r.m.settingsEvent())
+					sub = next
+					continue
+				}
+			}
+			return nil, err
+		}
+	}
 	client, err := r.m.client(ctx, providerOf(string(params.Model)))
 	if err != nil {
 		return nil, err
 	}
 	return client.Stream(ctx, params, onText)
+}
+
+func (m *Manager) isSubUnhealthyLocked(sub string, now time.Time) bool {
+	until, ok := m.subUnhealthy[sub]
+	return ok && now.Before(until)
+}
+
+func (m *Manager) nextHealthySubLocked(options []protocol.SubscriptionOption, tried map[string]bool, now time.Time) string {
+	for _, opt := range options {
+		if !opt.Available || tried[opt.ID] || m.isSubUnhealthyLocked(opt.ID, now) {
+			continue
+		}
+		return opt.ID
+	}
+	return ""
+}
+
+func (m *Manager) subscriptionClient(sub string) Model {
+	key := "sub:" + sub
+	m.mu.Lock()
+	client := m.clients[key]
+	m.mu.Unlock()
+	if client != nil {
+		return client
+	}
+	client = m.newSubModel(sub)
+	m.mu.Lock()
+	if m.clients == nil {
+		m.clients = map[string]Model{}
+	}
+	m.clients[key] = client
+	m.mu.Unlock()
+	return client
 }
 
 // client is one engine's client, made from its key the first time.
@@ -608,7 +744,7 @@ func (m *Manager) client(ctx context.Context, provider string) (Model, error) {
 	}
 	key, err := m.apiKey(ctx, provider)
 	if err != nil {
-		return nil, fmt.Errorf("add your %s API key in Settings", providerName(provider))
+		return nil, fmt.Errorf("pick a subscription or add your %s API key in Settings", providerName(provider))
 	}
 	switch {
 	case m.newModel != nil:
@@ -629,7 +765,7 @@ func (m *Manager) client(ctx context.Context, provider string) (Model, error) {
 
 func (m *Manager) setStatus(state, message string) {
 	m.mu.Lock()
-	m.status = protocol.ManagerStatus{State: state, Error: message, KeySet: m.keySet}
+	m.status = protocol.ManagerStatus{State: state, Error: message, KeySet: m.keySet, ActiveSubscription: m.activeSub}
 	m.mu.Unlock()
 	m.emit(m.statusEvent())
 }
@@ -639,6 +775,7 @@ func (m *Manager) statusEvent() protocol.Event {
 	defer m.mu.Unlock()
 	status := m.status
 	status.KeySet = m.keySet
+	status.ActiveSubscription = m.activeSub
 	return protocol.Event{Type: protocol.EvtManagerStatus, ManagerStatus: &status}
 }
 

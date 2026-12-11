@@ -140,7 +140,7 @@ func (m *Manager) toolsTitle(ctx context.Context, req protocol.Request) protocol
 
 	model, err := m.model(ctx)
 	if err != nil {
-		return protocol.Event{Type: protocol.EvtError, Error: "Agentman needs an API key to title steps"}
+		return protocol.Event{Type: protocol.EvtError, Error: "Agentman needs a subscription or API key to title steps"}
 	}
 	select {
 	case m.titles.slots <- struct{}{}:

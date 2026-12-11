@@ -19,9 +19,47 @@ struct TaskPanel: View {
     let commit: (CommitSheet.Then) -> Void
     let askForChanges: () -> Void
     var attachToComposer: (Attachment?, ReplyQuote?) -> Void = { _, _ in }
+    var initialAsk: (path: String, start: Int, end: Int, draft: String)? = nil
     let close: () -> Void
     @State private var pushing = false
     @State private var scope: DiffScope = .uncommitted
+    @State private var reviewMode: ReviewTabMode = .guide
+    @State private var rawSplit = false
+    @State private var diffCache = GuidedDiffCache()
+    @State private var expandedScrollPath: String?
+    @State private var panelWidth: CGFloat = 0
+
+    /// Panel width at or above which Review automatically uses the full two-column
+    /// expanded layout without needing the maximize toggle.
+    static let wideReviewThreshold: CGFloat = 820
+
+    init(
+        session: Session,
+        work: TaskWork,
+        tab: Binding<RightPanelTab>,
+        maximised: Binding<Bool>,
+        route: Binding<WorkspaceRoute?>,
+        commit: @escaping (CommitSheet.Then) -> Void,
+        askForChanges: @escaping () -> Void,
+        attachToComposer: @escaping (Attachment?, ReplyQuote?) -> Void = { _, _ in },
+        initialReviewMode: ReviewTabMode = .guide,
+        seededCache: GuidedDiffCache? = nil,
+        initialAsk: (path: String, start: Int, end: Int, draft: String)? = nil,
+        close: @escaping () -> Void
+    ) {
+        self.session = session
+        self.work = work
+        self._tab = tab
+        self._maximised = maximised
+        self._route = route
+        self.commit = commit
+        self.askForChanges = askForChanges
+        self.attachToComposer = attachToComposer
+        self.initialAsk = initialAsk
+        self.close = close
+        self._reviewMode = State(initialValue: initialReviewMode)
+        self._diffCache = State(initialValue: seededCache ?? GuidedDiffCache())
+    }
 
     enum Shown: Hashable { case review, files, history, preview, terminal, sideChat }
 
@@ -46,45 +84,81 @@ struct TaskPanel: View {
         return "Branch"
     }
 
-    /// Filling the window, Review sits beside the file it's on.
-    private var sideBySide: Bool {
-        guard maximised, shown == .review, !shownChanges.isEmpty else { return false }
+    private var isWideReview: Bool {
+        maximised || panelWidth >= Self.wideReviewThreshold
+    }
+
+    /// Wide enough (or maximized) in Review renders the Paired Chapters Guided Review
+    /// (or grouped Raw Diff tab) across the panel — only once the agent is done.
+    private var expandedGuidedReview: Bool {
+        guard isWideReview, shown == .review, session.state != .busy, !shownChanges.isEmpty else { return false }
         switch route {
         case nil, .diff?: return true
         default: return false
         }
     }
 
-    /// The file whose changes show beside the review: the one picked, or
-    /// the first.
-    private var fileInView: String? {
-        let paths = shownChanges.map(\.path)
-        if case .diff(let path)? = route, paths.contains(path) { return path }
-        return paths.first
+    /// Docked drill-in into a file diff from Guided Review (only once the agent is done).
+    private var dockedDiffPath: String? {
+        guard !isWideReview, session.state != .busy, case .diff(let path)? = route else { return nil }
+        return path
+    }
+
+    private var activeRouteDiffPath: String? {
+        if case .diff(let path)? = route { return path }
+        return nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if sideBySide, let path = fileInView {
+            if expandedGuidedReview {
                 tabs
-                Rectangle().fill(AskInk.hairline).frame(height: 1)
-                HStack(spacing: 0) {
-                    review.frame(width: 420)
-                    Rectangle().fill(AskInk.hairline).frame(width: 1)
-                    VStack(spacing: 0) {
-                        routeHeader(.diff(path), back: false)
-                        Rectangle().fill(AskInk.hairline).frame(height: 1)
-                        diffBody(path, beside: true)
+                Rectangle().fill(GuideInk.hairline).frame(height: 1)
+                GuidedReviewExpandedView(
+                    session: session,
+                    work: work,
+                    scope: scope,
+                    changes: shownChanges,
+                    hiddenSecrets: shownHidden,
+                    mode: $reviewMode,
+                    rawSplit: $rawSplit,
+                    cache: diffCache,
+                    askForChanges: askForChanges,
+                    sendNotes: sendReviewNotes,
+                    askNow: sendInlineAsk,
+                    onScopeChange: { next in
+                        guard scope != next else { return }
+                        scope = next
+                        if case .diff = route { route = nil }
+                    },
+                    panelWidth: panelWidth,
+                    initialAsk: initialAsk,
+                    initialScrollPath: expandedScrollPath ?? activeRouteDiffPath
+                )
+            } else if let path = dockedDiffPath {
+                GuidedDockedDrillInView(
+                    session: session,
+                    path: path,
+                    scope: scope,
+                    changes: shownChanges,
+                    work: work,
+                    cache: diffCache,
+                    onBack: { route = nil },
+                    onSelectFile: { route = .diff($0) },
+                    onQuote: { quote in attachToComposer(nil, quote) },
+                    onAskNow: sendInlineAsk,
+                    onExpand: {
+                        expandedScrollPath = path
+                        maximised = true
                     }
-                    .background(Palette.surface)
-                }
+                )
             } else if let route {
                 routeHeader(route)
                 Rectangle().fill(AskInk.hairline).frame(height: 1)
                 routeView(route)
             } else {
                 tabs
-                Rectangle().fill(AskInk.hairline).frame(height: 1)
+                Rectangle().fill(GuideInk.hairline).frame(height: 1)
                 switch shown {
                 case .review: review
                 case .files:
@@ -108,8 +182,13 @@ struct TaskPanel: View {
                 }
             }
         }
-        .background(Look.site ? Color(light: 0xFCFBF9, dark: 0x0B0A09) : Palette.paper)
-        .overlay(alignment: .leading) { Rectangle().fill(AskInk.hairline).frame(width: 1) }
+        .background(expandedGuidedReview ? GuideInk.canvas : GuideInk.strip)
+        .overlay(alignment: .leading) { Rectangle().fill(GuideInk.hairline).frame(width: 1) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(width - panelWidth) > 1 {
+                panelWidth = width
+            }
+        }
         .alert("Push \(work.state?.branch ?? "the branch")?", isPresented: $pushing) {
             Button("Push") { work.run([.push], store: store, session: session.id) }
             Button("Cancel", role: .cancel) {}
@@ -119,9 +198,46 @@ struct TaskPanel: View {
         .background(
             BranchScopeWatcher(sessionID: session.id, cwd: session.cwd, state: session.state, active: scope == .branch, work: work)
         )
+        .task(id: GuideTaskKey(
+            sessionID: session.id,
+            scope: scope,
+            busy: session.state == .busy,
+            onReview: shown == .review,
+            signature: work.changeSignature(for: scope),
+            reread: work.reread
+        )) {
+            diffCache.resetIfNeeded(tag: "\(session.id)\0\(scope.rawValue)\0\(work.reread)")
+            guard shown == .review, !shownChanges.isEmpty, session.state != .busy else {
+                work.cancelGuideLoading()
+                return
+            }
+            // Brief settle delay after a turn completes so momentary state flickers
+            // between tool calls never trigger a guide write while working.
+            if work.guide == nil || work.guideScope != scope || work.guideSignature != work.changeSignature(for: scope) {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, session.state != .busy else {
+                    work.cancelGuideLoading()
+                    return
+                }
+            }
+            await work.readGuide(store, session: session.id, scope: scope)
+        }
         .onChange(of: tab) { _, now in
             if now != .diff { route = nil }
         }
+    }
+
+    private func sendReviewNotes(_ notes: [QueuedReviewNote]) {
+        let prompt = QueuedReviewNote.composePrompt(notes)
+        guard !prompt.isEmpty else { return }
+        if maximised { maximised = false }
+        Task { _ = await store.send(prompt, to: session.id) }
+    }
+
+    private func sendInlineAsk(_ prompt: String) {
+        guard !prompt.isEmpty else { return }
+        if maximised { maximised = false }
+        Task { _ = await store.send(prompt, to: session.id) }
     }
 
     private var pushMessage: String {
@@ -133,37 +249,70 @@ struct TaskPanel: View {
     // MARK: - Tabs
 
     private var tabs: some View {
-        let sides = store.sideChats(for: session.id)
         let hasServers = !(session.servers ?? []).isEmpty
         return HStack(alignment: .bottom, spacing: 8) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .bottom, spacing: 14) {
-                        tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy)
+                    HStack(alignment: .bottom, spacing: expandedGuidedReview ? 22 : 18) {
+                        tabButton("Review", .diff, mark: !work.changes.isEmpty && session.state != .busy, badgeCount: work.reviewNotes.count)
                         tabButton("Files", .files)
                         tabButton("History", .history)
                         tabButton("Preview", .preview, mark: hasServers)
                         tabButton("Terminal", .terminal)
-                        tabButton("Side", .sideChat, mark: sides.contains { $0.state == .busy } || store.startingSideChat[session.id] != nil)
+                        SideTabButton(sessionID: session.id, selected: tab == .sideChat) {
+                            tab = .sideChat
+                        }
+                        .id(RightPanelTab.sideChat)
                     }
-                    .padding(.leading, 18)
+                    .padding(.leading, expandedGuidedReview ? 32 : 24)
                     .padding(.trailing, 4)
                 }
                 .onChange(of: tab, initial: true) { _, active in
                     proxy.scrollTo(active)
                 }
             }
+            if expandedGuidedReview {
+                HStack(spacing: 12) {
+                    if reviewMode == .guide {
+                        LineCountBreakdownMenu(changes: shownChanges, work: work)
+                    } else {
+                        HStack(spacing: 0) {
+                            inlineSplitPill("Inline", split: false)
+                            inlineSplitPill("Split", split: true)
+                        }
+                        .padding(2)
+                        .background(GuideInk.segmentTrack, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    ReviewModeToggle(mode: $reviewMode)
+                }
+                .padding(.bottom, 8)
+            }
             ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                          help: maximised ? "Restore panel" : "Maximize panel", active: maximised) {
                 maximised.toggle()
             }
-            .padding(.bottom, 6)
-            .padding(.trailing, 10)
+            .padding(.bottom, 8)
+            .padding(.trailing, 16)
         }
         .frame(height: 44, alignment: .bottom)
+        .background(GuideInk.strip)
     }
 
-    private func tabButton(_ title: String, _ tab: RightPanelTab, mark: Bool = false) -> some View {
+    private func inlineSplitPill(_ title: String, split: Bool) -> some View {
+        let active = rawSplit == split
+        return Button { rawSplit = split } label: {
+            Text(title)
+                .font(Fonts.sans(11.5, active ? .semibold : .regular))
+                .foregroundStyle(active ? GuideInk.ink : GuideInk.muted)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(active ? GuideInk.canvas : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func tabButton(_ title: String, _ tab: RightPanelTab, mark: Bool = false, badgeCount: Int = 0) -> some View {
         let selected = self.tab == tab
         return Button {
             if tab == .terminal {
@@ -176,12 +325,21 @@ struct TaskPanel: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(Fonts.sans(13.5, selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Palette.text : Palette.muted)
-                if mark { Circle().fill(Palette.muted).frame(width: 6, height: 6) }
+                    .foregroundStyle(selected ? GuideInk.ink : GuideInk.muted)
+                if badgeCount > 0 {
+                    Text("\(badgeCount)")
+                        .font(Fonts.sans(10.5, .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 17, minHeight: 17)
+                        .background(GuideInk.orange, in: Capsule())
+                } else if mark {
+                    Circle().fill(tab == .diff ? GuideInk.green : GuideInk.muted).frame(width: 6, height: 6)
+                }
             }
-            .padding(.bottom, 11)
+            .padding(.bottom, 10)
             .overlay(alignment: .bottom) {
-                if selected { Rectangle().fill(Palette.text).frame(height: 2) }
+                if selected { Rectangle().fill(GuideInk.ink).frame(height: 2) }
             }
             .contentShape(Rectangle())
         }
@@ -193,39 +351,62 @@ struct TaskPanel: View {
 
     @ViewBuilder private var review: some View {
         let changes = shownChanges
-        VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if work.canShowBranch || scope == .branch {
-                        scopePicker
-                    }
-                    reviewTop(changes)
-                    if scope == .uncommitted {
-                        VerificationSlot(sessionID: session.id)
-                    }
-                    if !changes.isEmpty {
-                        ChangedFiles(changes: changes, hidden: shownHidden, selected: sideBySide ? fileInView : nil) { route = .diff($0) }
-                            .padding(.top, 4)
-                    }
-                    if (session.artifacts ?? 0) > 0 {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Documents").font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
-                            ArtifactList(session: session) { route = $0 }
-                                .frame(maxHeight: 240)
+        if session.state != .busy, !changes.isEmpty {
+            GuidedReviewDockedView(
+                session: session,
+                work: work,
+                scope: scope,
+                changes: changes,
+                hiddenSecrets: shownHidden,
+                mode: $reviewMode,
+                onOpenFile: { path, link in
+                    if let link { work.activeLink = link }
+                    route = .diff(path)
+                },
+                onOpenArtifact: { route = $0 },
+                onExpand: { maximised = true },
+                onScopeChange: { next in
+                    guard scope != next else { return }
+                    scope = next
+                    if case .diff = route { route = nil }
+                },
+                askForChanges: askForChanges,
+                sendNotes: sendReviewNotes
+            )
+        } else {
+            VStack(spacing: 0) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if session.state != .busy, work.canShowBranch || scope == .branch {
+                            scopePicker
                         }
-                        .padding(.top, 4)
+                        reviewTop(changes)
+                        if session.state == .busy, !changes.isEmpty {
+                            ChangedFiles(changes: changes, hidden: shownHidden) { path in
+                                route = .diff(path)
+                            }
+                        }
+                        if session.state != .busy, scope == .uncommitted {
+                            VerificationSlot(sessionID: session.id)
+                        }
+                        if (session.artifacts ?? 0) > 0 {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Documents").font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
+                                ArtifactList(session: session) { route = $0 }
+                                    .frame(maxHeight: 240)
+                            }
+                            .padding(.top, 4)
+                        }
+                        if let outcome = work.outcome {
+                            OutcomeLine(outcome: outcome) { work.outcome = nil }
+                        }
                     }
-                    if let outcome = work.outcome {
-                        OutcomeLine(outcome: outcome) { work.outcome = nil }
-                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if session.state != .busy, !work.changes.isEmpty {
-                CommitDecisionCard(sessionID: session.id, work: work, askForChanges: askForChanges)
-            } else if session.state != .busy, let state = work.state, GitAction.canPush(state) || GitAction.canCreatePR(state) {
-                ship(state)
+                if session.state != .busy, let state = work.state, GitAction.canPush(state) || GitAction.canCreatePR(state) {
+                    ship(state)
+                }
             }
         }
     }
@@ -265,7 +446,17 @@ struct TaskPanel: View {
     }
 
     @ViewBuilder private func reviewTop(_ changes: [WorkspaceChange]) -> some View {
-        if scope == .branch {
+        if session.state == .busy {
+            HStack(spacing: 9) {
+                Loader(size: 11)
+                Text("Working").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
+                Spacer()
+            }
+            Text("Review will appear once the agent finishes.")
+                .font(Fonts.sans(13))
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if scope == .branch {
             if !work.branchLoaded {
                 Loader(size: 11)
             } else if !changes.isEmpty {
@@ -278,17 +469,6 @@ struct TaskPanel: View {
                     .font(Fonts.sans(13.5))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        } else if session.state == .busy {
-            HStack(spacing: 9) {
-                Loader(size: 11)
-                Text("Working").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
-                Spacer()
-            }
-            if changes.isEmpty {
-                Text("Modified files will appear here.")
-                    .font(Fonts.sans(13.5))
-                    .foregroundStyle(Palette.muted)
             }
         } else if !changes.isEmpty {
             Text("Ready to review").eyebrow(Palette.muted, classic: Fonts.sans(13, .medium))
@@ -431,6 +611,45 @@ struct TaskPanel: View {
         case .artifact(let artifact):
             ArtifactView(session: session, artifact: artifact)
         }
+    }
+}
+
+private struct GuideTaskKey: Equatable {
+    let sessionID: String
+    let scope: DiffScope
+    let busy: Bool
+    let onReview: Bool
+    let signature: String
+    let reread: Int
+}
+
+/// Keeps `store.sessions` / `store.pastSessions` observation out of TaskPanel's
+/// body so background agent ticks never redraw Guided Review or diff views.
+private struct SideTabButton: View {
+    @Environment(AgentsStore.self) private var store
+    let sessionID: String
+    let selected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        let sides = store.sideChats(for: sessionID)
+        let mark = sides.contains { $0.state == .busy } || store.startingSideChat[sessionID] != nil
+        Button(action: select) {
+            HStack(spacing: 6) {
+                Text("Side")
+                    .font(Fonts.sans(13.5, selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? GuideInk.ink : GuideInk.muted)
+                if mark {
+                    Circle().fill(GuideInk.muted).frame(width: 6, height: 6)
+                }
+            }
+            .padding(.bottom, 10)
+            .overlay(alignment: .bottom) {
+                if selected { Rectangle().fill(GuideInk.ink).frame(height: 2) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -591,7 +810,7 @@ struct FoldedDiff: View, Equatable {
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    DiffView(rows: rows, truncated: truncated, folds: true).equatable()
+                    DiffView(rows: rows, path: path, truncated: truncated, folds: true).equatable()
                 }
             } else if let error {
                 VStack(spacing: 8) {

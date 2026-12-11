@@ -31,8 +31,18 @@ struct KeysSettings: View {
                     }
                 }
 
-                // Agentman's own keys first: they used to be in General.
+                // Harness powering Agentman (API keys below are optional while using a harness).
                 let settings = manager.settings
+                SettingsSection(
+                    title: "Agentman",
+                    footer: manager.selectedSubscription == "api_key"
+                        ? "Agentman is set to API key mode and uses the key below."
+                        : "Agentman is powered by \(manager.activeHarnessLabel). API keys below are optional."
+                ) {
+                    SettingsRow(title: "Harness", detail: "Pick which installed agent CLI powers Agentman, or switch to an API key.", divider: false) {
+                        ManagerHarnessMenu(style: .setting, edge: .trailing)
+                    }
+                }
                 KeySection(provider: "anthropic", saved: settings?.anthropicKeySet ?? settings?.keySet == true)
                 KeySection(provider: "gemini", saved: settings?.geminiKeySet == true)
 

@@ -115,4 +115,47 @@ extension AgentsStore {
         guard let reply = try? await client.request(request, timeout: 60), reply.type == "change_titles" else { return nil }
         return reply.titles
     }
+
+    /// Structured Linear-style Guided Review for a session's uncommitted or
+    /// branch diff, cached in the daemon by diff hash.
+    func reviewGuide(session: String, scope: DiffScope = .uncommitted, force: Bool = false) async throws -> ReviewGuide {
+        var request = DaemonRequest(.reviewGuide, sessionId: session)
+        if scope != .uncommitted { request.scope = scope.rawValue }
+        if force { request.force = true }
+        let reply = try await client.request(request, timeout: 95)
+        if reply.type == "error" {
+            let message = (reply.error ?? "Couldn't build the review guide.")
+                .replacingOccurrences(of: "^(daemon|workspace): ", with: "", options: .regularExpression)
+            throw WorkspaceError(message: message.prefix(1).uppercased() + message.dropFirst())
+        }
+        guard let guide = reply.reviewGuide else {
+            throw WorkspaceError(message: "Update am serve for Guided Review.")
+        }
+        return guide
+    }
+
+    /// Reverts a single diff hunk in a file via the daemon.
+    func undoChange(session: String, path: String, undo: UndoChange) async throws {
+        var request = DaemonRequest(.undoChange, sessionId: session)
+        request.path = path
+        request.undo = undo
+        let reply = try await client.request(request, timeout: 20)
+        if reply.type == "error" {
+            let message = (reply.error ?? "That change couldn't be undone.")
+                .replacingOccurrences(of: "^(daemon|workspace): ", with: "", options: .regularExpression)
+            throw WorkspaceError(message: message.prefix(1).uppercased() + message.dropFirst())
+        }
+    }
+
+    /// Discards all uncommitted changes to a single file via the daemon.
+    func undoFile(session: String, path: String) async throws {
+        var request = DaemonRequest(.undoFile, sessionId: session)
+        request.path = path
+        let reply = try await client.request(request, timeout: 20)
+        if reply.type == "error" {
+            let message = (reply.error ?? "That file couldn't be reverted.")
+                .replacingOccurrences(of: "^(daemon|workspace): ", with: "", options: .regularExpression)
+            throw WorkspaceError(message: message.prefix(1).uppercased() + message.dropFirst())
+        }
+    }
 }

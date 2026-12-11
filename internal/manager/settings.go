@@ -107,9 +107,14 @@ func loadSettings(path string) protocol.ManagerSettings {
 }
 
 func saveSettings(path string, settings protocol.ManagerSettings) error {
-	// What the daemon reports about keys is worked out afresh, not kept.
+	// What the daemon reports about keys and subscriptions is worked out afresh, not kept.
 	settings.KeySet, settings.AnthropicKeySet, settings.GeminiKeySet = false, false, false
 	settings.Provider = ""
+	settings.ActiveSubscription = ""
+	settings.Subscriptions = nil
+	if settings.Subscription == "auto" {
+		settings.Subscription = ""
+	}
 	raw, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
@@ -136,6 +141,9 @@ func validateSettings(s protocol.ManagerSettings) error {
 	}
 	if len(s.Style) > maxStyle || len(s.Instructions) > maxStyle {
 		return errors.New("style and instructions are limited to 8000 characters each")
+	}
+	if !validSubscriptionSetting(s.Subscription) {
+		return fmt.Errorf("unknown subscription %q", s.Subscription)
 	}
 	if err := validateTrust(s.Trust); err != nil {
 		return err

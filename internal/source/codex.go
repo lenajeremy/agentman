@@ -649,7 +649,7 @@ func (s *CodexSource) Discover(ctx context.Context) ([]protocol.Session, error) 
 			}
 			cwd := baseCwd
 			if s.cwds != nil {
-				if c := s.cwds.lookup(path, baseCwd, codexTranscriptLiveCwd); c != "" {
+				if c := s.cwds.lookup(path, baseCwd, codexTranscriptLiveCwdRange); c != "" {
 					cwd = preferLiveDir(baseCwd, c)
 				}
 			}

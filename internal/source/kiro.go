@@ -548,7 +548,7 @@ func (s *KiroSource) liveCwd(baseCwd string, pid int, transcript, paneCwd string
 		cwd = preferLiveDir(cwd, paneCwd)
 	}
 	if cwd == baseCwd && s.cwds != nil {
-		if wt := s.cwds.lookup(transcript, baseCwd, kiroTranscriptWorktreeCwd); wt != "" {
+		if wt := s.cwds.lookup(transcript, baseCwd, kiroTranscriptWorktreeCwdRange); wt != "" {
 			cwd = preferLiveDir(baseCwd, wt)
 		}
 	}

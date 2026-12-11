@@ -83,7 +83,12 @@ import { PendingSend, useStore } from "../../lib/store";
 import { isArchived, projectFolder, projectTitle, when } from "../../lib/today";
 import { AskBody } from "../../components/home/AskBody";
 import { askHeadline } from "../../lib/ask-words";
-import { takeCompose } from "../../lib/compose";
+import { takeComposeRequest, type PendingQuote } from "../../lib/compose";
+import {
+  composeQuotedMessage,
+  formatLocationPill,
+  parseQuotedMessage,
+} from "../../lib/review-guide";
 import { GlassButton } from "../../components/home/Glass";
 import type { ChangeTotals } from "../../components/home/changeTotals";
 import { useGitState } from "../../components/home/gitState";
@@ -202,10 +207,16 @@ function SessionScreen() {
     null,
   );
   const [inputFocused, setInputFocused] = useState(false);
+  const [pendingQuote, setPendingQuote] = useState<PendingQuote | null>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
-  // Back from Review's "Ask for changes": the message box, ready to write in.
+  // Back from Review's "Ask for changes" or "Quote in chat": ready to write in.
   useFocusEffect(useCallback(() => {
-    if (!takeCompose(sessionId)) return;
+    const req = takeComposeRequest(sessionId);
+    if (!req) return;
+    if (req.quote) setPendingQuote(req.quote);
+    if (req.prefill) {
+      setDraft((prev) => (prev.trim() ? prev : req.prefill ?? ""));
+    }
     const timer = setTimeout(() => inputRef.current?.focus(), 350);
     return () => clearTimeout(timer);
   }, [sessionId]));
@@ -565,8 +576,8 @@ function SessionScreen() {
 
   const submit = useCallback(async () => {
     const text = draft.trim();
-    // An image with no words is a real message: "look at this".
-    if ((!text && images.attachments.length === 0) || !canSend || awaitingSend)
+    // An image or quote with no extra words is still a valid message.
+    if ((!text && images.attachments.length === 0 && !pendingQuote) || !canSend || awaitingSend)
       return;
     if (sendingImages) return;
     if (Platform.OS !== "web") {
@@ -575,18 +586,13 @@ function SessionScreen() {
       );
     }
 
-    // Uploaded here rather than when the image was chosen: the relay holds one
-    // for two minutes, and the gap between picking a screenshot and finishing
-    // the sentence about it is easily longer than that.
-    // Files go to the Mac first, and the message names each; pictures go
-    // through the relay with it.
     let uploadIds: string[] = [];
-    let message = text;
+    let message = pendingQuote ? composeQuotedMessage(pendingQuote, text) : text;
     if (images.attachments.length > 0) {
       setSendingImages(true);
       try {
         uploadIds = await images.upload();
-        message = withFiles(text, await images.sendFiles(store.ask, sessionId));
+        message = withFiles(message, await images.sendFiles(store.ask, sessionId));
       } catch (reason) {
         images.setError(
           reason instanceof Error ? reason.message : String(reason),
@@ -598,10 +604,11 @@ function SessionScreen() {
     }
 
     setSubmittedClientId(store.sendMessage(sessionId, message, uploadIds));
+    setPendingQuote(null);
     images.clear();
     // Sending always comes back to the latest, wherever the reader was.
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [draft, canSend, awaitingSend, sessionId, store, images, sendingImages]);
+  }, [draft, pendingQuote, canSend, awaitingSend, sessionId, store, images, sendingImages]);
 
   const requestInterrupt = useCallback(() => {
     if (!store.daemonOnline) return;
@@ -1528,6 +1535,24 @@ function SessionScreen() {
                   attachments={images.attachments}
                   onRemove={images.remove}
                 />
+                {pendingQuote ? (
+                  <View style={styles.quoteComposerWrap}>
+                    <View style={styles.quoteChip}>
+                      <View style={styles.quoteChipDot} />
+                      <Text style={styles.quoteChipText} numberOfLines={1}>
+                        {formatLocationPill(pendingQuote.path, pendingQuote.startLine, pendingQuote.endLine)}
+                      </Text>
+                      <MotionPressable
+                        onPress={() => setPendingQuote(null)}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Remove quoted file"
+                      >
+                        <Feather name="x" size={13} color={color.needsYouText} />
+                      </MotionPressable>
+                    </View>
+                  </View>
+                ) : null}
                 {/* Where the text box's own Paste can take an image (iOS, via
                   modules/image-paste), holding it brings up Paste like any
                   other text box. Elsewhere a long press here pastes the image
@@ -2454,6 +2479,7 @@ function SentMessage({
   const held = useHeldMessage();
   // Images sent with it show as pictures, not as the paths the agent got.
   const { images, files, text } = useMemo(() => sentMessageParts(message, attached), [message, attached]);
+  const quoted = useMemo(() => parseQuotedMessage(text), [text]);
   return (
     <Appear enabled={fresh}>
       {images.length > 0 && <SentImages sessionId={sessionId} paths={images} />}
@@ -2476,7 +2502,21 @@ function SentMessage({
           event.nativeEvent.actionName === "copy" && copyMessage(text, onCopied)
         }
       >
-        <Text style={styles.userText}><Marked text={text} /></Text>
+        {quoted ? (
+          <View style={styles.bubbleQuoteWrap}>
+            <View style={styles.quoteChip}>
+              <View style={styles.quoteChipDot} />
+              <Text style={styles.quoteChipText} numberOfLines={1}>
+                {formatLocationPill(quoted.path, quoted.startLine, quoted.endLine)}
+              </Text>
+            </View>
+            {quoted.body ? (
+              <Text style={styles.userText}><Marked text={quoted.body} /></Text>
+            ) : null}
+          </View>
+        ) : (
+          <Text style={styles.userText}><Marked text={text} /></Text>
+        )}
       </Pressable>
       )}
       <MessageMenu
@@ -3485,6 +3525,27 @@ const makeRedesignStyles = (c: Palette) =>
     dockAwayDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.needsYou },
     dockAwayText: { ...font.sansBold, fontSize: scaled(14.5), color: c.text, flex: 1 },
     dockAwayShow: { ...font.sansMedium, fontSize: scaled(13.5), color: c.subtle },
+    quoteComposerWrap: {
+      flexDirection: "row",
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      paddingBottom: 2,
+    },
+    bubbleQuoteWrap: { gap: 8, alignItems: "flex-start" },
+    quoteChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 9,
+      backgroundColor: c.needsYouWash,
+      borderWidth: 1,
+      borderColor: c.needsYouEdge,
+      maxWidth: "100%",
+    },
+    quoteChipDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.needsYou },
+    quoteChipText: { ...font.monoMedium, fontSize: scaled(12), color: c.needsYouText, flexShrink: 1 },
   });
 
 const makeStyles = (c: Palette): Styles =>

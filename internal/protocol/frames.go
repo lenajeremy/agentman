@@ -227,7 +227,13 @@ const (
 	// of the session named by SessionID: Path is the file, Undo the change's
 	// lines. Answered with EvtChangeUndone, or an error when the file no
 	// longer has the change where it was.
-	ReqUndoChange  RequestType = "undo_change"
+	ReqUndoChange RequestType = "undo_change"
+	// ReqUndoFile discards all uncommitted changes to Path in the session's
+	// folder (checkout HEAD for tracked files, remove for untracked files).
+	ReqUndoFile RequestType = "undo_file"
+	// ReqReviewGuide returns a structured Guided Review walkthrough for the
+	// session's uncommitted or branch changes, cached by diff hash.
+	ReqReviewGuide RequestType = "review_guide"
 	ReqGitStatus   RequestType = "git_status"
 	ReqGitCommit   RequestType = "git_commit"
 	ReqGitPush     RequestType = "git_push"
@@ -438,7 +444,9 @@ const (
 	EvtWorkspace      EventType = "workspace"
 	EvtGit            EventType = "git"
 	EvtChangeUndone   EventType = "change_undone"
-	EvtWorktree       EventType = "worktree"
+	// EvtReviewGuide answers ReqReviewGuide with ReviewGuide.
+	EvtReviewGuide EventType = "review_guide"
+	EvtWorktree    EventType = "worktree"
 	EvtWorktrees      EventType = "worktrees"
 	EvtDirectories    EventType = "directories"
 	EvtPicture        EventType = "picture"
@@ -589,6 +597,8 @@ type Event struct {
 	Languages *LanguagesState `json:"languages,omitempty"`
 	// Schedules answers ReqManagerSchedules.
 	Schedules []ManagerSchedule `json:"schedules,omitempty"`
+	// ReviewGuide answers ReqReviewGuide.
+	ReviewGuide *ReviewGuide `json:"reviewGuide,omitempty"`
 
 	Error string `json:"error,omitempty"`
 }
@@ -779,6 +789,8 @@ type WorkspaceEntry struct {
 type WorkspaceChange struct {
 	Path   string `json:"path"`
 	Status string `json:"status"`
+	// Category classifies the path as "code", "tests", or "generated".
+	Category string `json:"category,omitempty"`
 	// Added and Removed are line counts for this file. "Modified" says a file
 	// changed; "+48 -3" says how much, which is what decides whether it is
 	// worth opening on a phone. Zero for a binary file, where git reports no

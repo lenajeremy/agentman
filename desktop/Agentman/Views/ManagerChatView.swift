@@ -503,9 +503,27 @@ private struct ChatItemView: View {
                     }
                 }
             case "error":
-                Label(entry.text, systemImage: "exclamationmark.circle")
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.errorText)
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(entry.text, systemImage: "exclamationmark.circle")
+                        .font(TextStyle.caption)
+                        .foregroundStyle(Palette.errorText)
+                    let alternatives = store.manager.availableSubscriptions.filter { $0.id != store.manager.activeSubscription }
+                    if !alternatives.isEmpty,
+                       entry.text.localizedCaseInsensitiveContains("subscription")
+                        || entry.text.localizedCaseInsensitiveContains("billing")
+                        || entry.text.localizedCaseInsensitiveContains("signed in")
+                        || entry.text.localizedCaseInsensitiveContains("usage limit") {
+                        HStack(spacing: 8) {
+                            ForEach(alternatives) { alt in
+                                Button("Switch to \(alt.name)") {
+                                    Task { _ = await store.manager.selectSubscription(alt.id) }
+                                }
+                                .buttonStyle(.brandSecondary)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                }
             case "compacted":
                 CompactedDivider(text: entry.text)
             default:
@@ -830,6 +848,10 @@ private struct ManagerComposer: View {
                 )
                 .padding(.vertical, large ? 9 : 6)
 
+                if enabled, store.status == .connected, !store.manager.needsKey {
+                    ManagerHarnessMenu(style: .composer, edge: .trailing, preferredVerticalEdge: .top)
+                }
+
                 VoiceButton(size: large ? 32 : 28, onText: { spoken in
                     text = text.adding(spoken: spoken)
                     focused = true
@@ -909,53 +931,83 @@ private struct ManagerComposer: View {
     }
 }
 
-/// Where the API key goes on the entry page, in place of the message box
-/// until there is one.
+/// Where the user picks a subscription or enters an optional API key on the
+/// entry page until Agentman can run.
 private struct KeyBox: View {
     @Environment(AgentsStore.self) private var store
     @State private var key = ""
     @State private var saving = false
     @State private var problem: String?
+    @State private var showAPIKey = false
 
     private var gemini: Bool { store.manager.provider == "gemini" }
+    private var subs: [SubscriptionOption] { store.manager.availableSubscriptions }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // What Agentman is and why it needs a key, before the key.
             VStack(alignment: .leading, spacing: 5) {
-                Text("Agentman needs an API key")
+                Text(subs.isEmpty ? "Connect a harness or API key" : "Pick a harness for Agentman")
                     .font(TextStyle.bodyMedium)
                     .foregroundStyle(Palette.text)
-                Text("Agentman monitors your agents, handles routine requests, and notifies you when you're needed. "
-                     + "Uses your \(gemini ? "Gemini" : "Anthropic") API key, stored in macOS Keychain and sent only to \(gemini ? "Google" : "Anthropic").")
+                Text(subs.isEmpty
+                     ? "Agentman monitors your agents, handles routine requests, and writes review guides. "
+                       + "Run it on any installed coding CLI (Claude Code, Codex, Antigravity, OpenCode, Kiro, Cursor, or Gemini CLI) with no API key, or paste your \(gemini ? "Gemini" : "Anthropic") key."
+                     : "No API key needed. Choose which installed agent harness powers Agentman. You can switch anytime from the chat box or Settings.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 6)
-            HStack(spacing: 10) {
-                Image(systemName: "key")
-                    .foregroundStyle(Palette.muted)
-                SecureField(gemini ? "Paste your Gemini API key" : "Paste your Anthropic API key", text: $key)
-                    .textFieldStyle(.plain)
-                    .font(Fonts.sans(15))
-                    .onSubmit(save)
-                    .padding(.vertical, 9)
-                Button(action: save) {
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Palette.onInverse)
-                        .frame(width: 32, height: 32)
-                        .background(Palette.inverse.opacity(key.isEmpty ? 0.25 : 1), in: Circle())
+
+            if !subs.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(subs) { sub in
+                        Button {
+                            pick(sub.id)
+                        } label: {
+                            HStack(spacing: 6) {
+                                AgentMark(kind: ManagerStore.harnessMarkKind(for: sub.id), size: 14)
+                                Text(sub.name)
+                            }
+                        }
+                        .buttonStyle(.brandSecondary)
+                        .disabled(saving)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || saving)
+                .padding(.horizontal, 6)
             }
-            .padding(.leading, 20)
-            .padding(.trailing, 8)
-            .padding(.vertical, 9)
-            .edged(26, depth: 3)
-            .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
+
+            if subs.isEmpty || showAPIKey {
+                HStack(spacing: 10) {
+                    Image(systemName: "key")
+                        .foregroundStyle(Palette.muted)
+                    SecureField(gemini ? "Paste your Gemini API key" : "Paste your Anthropic API key", text: $key)
+                        .textFieldStyle(.plain)
+                        .font(Fonts.sans(15))
+                        .onSubmit(save)
+                        .padding(.vertical, 9)
+                    Button(action: save) {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Palette.onInverse)
+                            .frame(width: 32, height: 32)
+                            .background(Palette.inverse.opacity(key.isEmpty ? 0.25 : 1), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || saving)
+                }
+                .padding(.leading, 20)
+                .padding(.trailing, 8)
+                .padding(.vertical, 9)
+                .edged(26, depth: 3)
+                .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
+            } else {
+                Button("Use an API key instead") { showAPIKey = true }
+                    .buttonStyle(.plain)
+                    .font(TextStyle.caption)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 6)
+            }
             if let problem {
                 Text(problem)
                     .font(TextStyle.caption)
@@ -964,11 +1016,24 @@ private struct KeyBox: View {
         }
     }
 
+    private func pick(_ subID: String) {
+        saving = true
+        problem = nil
+        Task {
+            problem = await store.manager.selectSubscription(subID)
+            saving = false
+        }
+    }
+
     private func save() {
         let value = key.trimmingCharacters(in: .whitespaces)
         guard !value.isEmpty else { return }
         saving = true
         Task {
+            if var next = store.manager.settings {
+                next.subscription = "api_key"
+                _ = await store.manager.save(next)
+            }
             problem = await store.manager.setKey(value, provider: store.manager.provider)
             if problem == nil { key = "" }
             saving = false
@@ -1101,6 +1166,207 @@ private struct SchedulesList: View {
             }
         }
         return text
+    }
+}
+
+/// Crafted dropdown menu letting the user pick which installed agent CLI
+/// harness (or optional API key) powers Agentman. Shared across the Agentman
+/// composer, Settings → General, and Settings → Keys.
+struct ManagerHarnessMenu: View {
+    enum Style { case composer, setting }
+
+    @Environment(AgentsStore.self) private var store
+    var draft: Binding<ManagerSettings>? = nil
+    var style: Style = .setting
+    var edge: HorizontalEdge = .trailing
+    var preferredVerticalEdge: DropMenuVerticalEdge = .bottom
+
+    @State private var open = false
+    @State private var hovering = false
+
+    private var manager: ManagerStore { store.manager }
+    private var options: [SubscriptionOption] { manager.subscriptionOptions }
+    private var installed: [SubscriptionOption] { options.filter(\.available) }
+    private var missing: [SubscriptionOption] { options.filter { !$0.available } }
+
+    private var selected: String {
+        draft?.wrappedValue.subscription ?? manager.selectedSubscription
+    }
+
+    private var effectiveHarnessID: String? {
+        if selected == "api_key" { return nil }
+        if !selected.isEmpty {
+            return options.first(where: { $0.id == selected })?.id
+        }
+        return manager.activeSubscription ?? installed.first?.id
+    }
+
+    private var triggerTitle: String {
+        if selected == "api_key" { return "API key" }
+        if let id = effectiveHarnessID,
+           let opt = options.first(where: { $0.id == id }) {
+            if style == .setting, selected.isEmpty {
+                return "Auto · \(opt.name)"
+            }
+            return opt.name
+        }
+        if selected.isEmpty {
+            return style == .setting ? "Automatic" : manager.activeHarnessLabel
+        }
+        return manager.activeHarnessLabel
+    }
+
+    private var headerTitle: String {
+        if selected == "api_key" { return "API key" }
+        if let id = effectiveHarnessID,
+           let opt = options.first(where: { $0.id == id }) {
+            return opt.name
+        }
+        return "Automatic"
+    }
+
+    private var headerSubtitle: String {
+        if selected == "api_key" {
+            return "Using your key from Settings → Keys"
+        }
+        if selected.isEmpty {
+            if let id = effectiveHarnessID,
+               let opt = options.first(where: { $0.id == id }) {
+                return "Auto-selected · failover enabled (\(opt.name))"
+            }
+            return "Picks the first installed harness automatically"
+        }
+        return "Pinned harness for Agentman & Review guides"
+    }
+
+    private var autoSubtitle: String {
+        if let first = manager.activeSubscription ?? installed.first?.id,
+           let opt = options.first(where: { $0.id == first }) {
+            return "Uses \(opt.name) with automatic failover"
+        }
+        return "Uses the first available harness"
+    }
+
+    private var apiKeySubtitle: String {
+        let s = manager.settings
+        let hasKey = (s?.anthropicKeySet == true) || (s?.geminiKeySet == true)
+        return hasKey ? "Saved in Keychain" : "Configure in Settings → Keys"
+    }
+
+    var body: some View {
+        DropMenu(open: $open, edge: edge, preferredVerticalEdge: preferredVerticalEdge, width: 268) {
+            trigger
+        } header: {
+            DropMenuHeader(
+                eyebrow: "Agentman harness",
+                title: headerTitle,
+                subtitle: headerSubtitle
+            ) {
+                if let id = effectiveHarnessID {
+                    AgentMark(kind: ManagerStore.harnessMarkKind(for: id), size: 16)
+                } else {
+                    VectorIcon(glyph: selected == "api_key" ? .key : .sparkles, size: 15, weight: .bold)
+                        .foregroundStyle(Look.site ? Palette.prompt : Palette.textSecondary)
+                }
+            }
+        } content: {
+            DropMenuRow(
+                title: "Automatic",
+                subtitle: autoSubtitle,
+                checked: selected.isEmpty,
+                icon: { VectorIcon(glyph: .sparkles, size: 13.5, weight: .bold) }
+            ) {
+                choose("")
+            }
+
+            if !installed.isEmpty {
+                DropMenuSection("Installed on this Mac")
+                ForEach(installed) { opt in
+                    let isActiveAuto = selected.isEmpty && manager.activeSubscription == opt.id
+                    DropMenuRow(
+                        title: opt.name,
+                        trailing: isActiveAuto ? "Active" : nil,
+                        checked: selected == opt.id,
+                        icon: { AgentMark(kind: ManagerStore.harnessMarkKind(for: opt.id), size: 14) }
+                    ) {
+                        choose(opt.id)
+                    }
+                }
+            }
+
+            if !missing.isEmpty {
+                DropMenuSection("Not installed")
+                ForEach(missing) { opt in
+                    DropMenuRow(
+                        title: opt.name,
+                        note: "not installed",
+                        checked: selected == opt.id,
+                        enabled: false,
+                        icon: { AgentMark(kind: ManagerStore.harnessMarkKind(for: opt.id), size: 14, muted: true) }
+                    ) {}
+                }
+            }
+
+            DropMenuDivider()
+            DropMenuRow(
+                title: "API key",
+                subtitle: apiKeySubtitle,
+                checked: selected == "api_key",
+                icon: { VectorIcon(glyph: .key, size: 13.5, weight: .bold) }
+            ) {
+                choose("api_key")
+            }
+        }
+        .fixedSize()
+        .help("Choose which harness powers Agentman")
+    }
+
+    private var trigger: some View {
+        HStack(spacing: 6) {
+            if let id = effectiveHarnessID {
+                AgentMark(kind: ManagerStore.harnessMarkKind(for: id), size: style == .composer ? 13 : 14)
+            } else {
+                VectorIcon(glyph: selected == "api_key" ? .key : .sparkles, size: 12.5, weight: .bold)
+                    .foregroundStyle(Palette.muted)
+            }
+            Text(triggerTitle)
+                .font(Fonts.sans(style == .composer ? 12 : 12.5, .medium))
+                .foregroundStyle(open || hovering || style == .setting ? Palette.text : Palette.textSecondary)
+                .lineLimit(1)
+            VectorIcon(glyph: .chevronDown, size: 9, lineWidth: 1.5)
+                .foregroundStyle(open ? (Look.site ? Palette.prompt : Palette.text) : Palette.faint)
+                .rotationEffect(.degrees(open ? 180 : 0))
+                .animation(.spring(response: 0.2, dampingFraction: 0.85), value: open)
+        }
+        .padding(.horizontal, style == .composer ? 9 : 10)
+        .frame(height: style == .composer ? 28 : 28)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: style == .composer ? 14 : 8, style: .continuous)
+            if style == .composer {
+                if Look.site && open {
+                    shape.fill(Palette.cream)
+                        .overlay(shape.strokeBorder(Palette.edge, lineWidth: 1.2))
+                } else {
+                    shape.fill(open || hovering ? Palette.fill : Palette.fill.opacity(0.65))
+                }
+            } else {
+                shape.fill(open && Look.site ? Palette.cream : Palette.surface)
+                    .overlay(shape.strokeBorder(open && Look.site ? Palette.edge : Palette.line, lineWidth: open && Look.site ? 1.2 : 1))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+    }
+
+    private func choose(_ id: String) {
+        if let draft {
+            draft.wrappedValue.subscription = id.isEmpty ? nil : id
+        }
+        Task {
+            if let err = await manager.selectSubscription(id) {
+                manager.problem = err
+            }
+        }
     }
 }
 

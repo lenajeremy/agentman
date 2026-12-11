@@ -53,8 +53,12 @@ func (m *claudeModel) Stream(
 	return &message, nil
 }
 
-// describeAPIError turns an API failure into a line the user can act on.
+// describeAPIError turns an API or subscription failure into a line the user can act on.
 func describeAPIError(err error) string {
+	var subErr *subscriptionError
+	if errors.As(err, &subErr) {
+		return subErr.UserMessage()
+	}
 	var gemini *geminiError
 	if errors.As(err, &gemini) {
 		return describeGeminiError(gemini)

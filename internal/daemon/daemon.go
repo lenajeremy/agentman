@@ -805,6 +805,9 @@ func clipPreview(text string) string {
 // handleHook applies a hook event to session state and rings the phone when a
 // turn completes.
 func (d *Daemon) handleHook(event hook.Event) {
+	if strings.HasPrefix(filepath.Base(event.Payload.Cwd), "agentman-sub-") {
+		return
+	}
 	state, hasState := event.State()
 	hookDir := existingAbsDir(event.Payload.Cwd)
 
@@ -830,7 +833,7 @@ func (d *Daemon) handleHook(event hook.Event) {
 		session.LastActivityAt = event.ReceivedAt
 		changed = true
 	}
-	if known && hookDir != "" && !sameDirPath(session.Cwd, hookDir) {
+	if known && hookDir != "" && !sameDirPath(session.Cwd, hookDir) && !source.IsLinkedWorktreeOfMain(session.Cwd, hookDir) {
 		if d.hookCwds == nil {
 			d.hookCwds = map[string]hookCwd{}
 		}
@@ -1582,6 +1585,12 @@ func (d *Daemon) HandleFrom(
 	case protocol.ReqUndoChange:
 		return d.undoChange(req)
 
+	case protocol.ReqUndoFile:
+		return d.undoFile(ctx, req)
+
+	case protocol.ReqReviewGuide:
+		return d.reviewGuide(ctx, req)
+
 	case protocol.ReqCreateWorktree, protocol.ReqListWorktrees, protocol.ReqRemoveWorktree:
 		return d.worktrees(ctx, req)
 
@@ -1741,7 +1750,8 @@ func validateRequest(req protocol.Request) error {
 		req.Type == protocol.ReqStartSideChat || req.Type == protocol.ReqForkSession || req.Type == protocol.ReqSwitchAgent ||
 		req.Type == protocol.ReqGitStatus || req.Type == protocol.ReqGitCommit ||
 		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR ||
-		req.Type == protocol.ReqUndoChange
+		req.Type == protocol.ReqUndoChange || req.Type == protocol.ReqUndoFile ||
+		req.Type == protocol.ReqReviewGuide
 	if requiresSession && (req.SessionID == "" || len(req.SessionID) > maxSessionIDBytes) {
 		return fmt.Errorf("daemon: invalid session id")
 	}
@@ -1833,6 +1843,14 @@ func validateRequest(req protocol.Request) error {
 		return validateCommit(req.Text, req.Paths)
 	case protocol.ReqUndoChange:
 		return validateUndo(req)
+	case protocol.ReqUndoFile:
+		_, err := workspacePath(req.Path, false)
+		return err
+	case protocol.ReqReviewGuide:
+		if req.Scope != "" && req.Scope != "uncommitted" && req.Scope != "branch" {
+			return fmt.Errorf("daemon: invalid diff scope")
+		}
+		return nil
 	case protocol.ReqCreateWorktree, protocol.ReqListWorktrees, protocol.ReqRemoveWorktree:
 		return validateWorktree(req)
 	case protocol.ReqUsage:

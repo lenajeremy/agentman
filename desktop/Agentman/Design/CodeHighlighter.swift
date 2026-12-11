@@ -5,17 +5,32 @@ import SwiftUI
 /// type names, by the file's extension. One pass of one expression, so a
 /// string inside a comment stays a comment.
 enum CodeHighlighter {
-    enum Token { case comment, string, number, keyword, type }
+    enum Token { case comment, string, number, keyword, type, function, property }
 
-    struct Language: Sendable {
+    struct Language: Sendable, Equatable {
         var keywords: Set<String>
+        var types: Set<String> = []
         var lineComment: [String] = ["//"]
         var blockComment = true
         var hashComment = false
         var backtick = false
+        var codeExpressions = true
         /// Stable key for regex caching so tokens(in:language:) skips sorting
         /// keywords and rebuilding the pattern string on every call.
         var cacheKey: String = ""
+
+        static func == (lhs: Language, rhs: Language) -> Bool {
+            if !lhs.cacheKey.isEmpty && !rhs.cacheKey.isEmpty {
+                return lhs.cacheKey == rhs.cacheKey
+            }
+            return lhs.keywords == rhs.keywords
+                && lhs.types == rhs.types
+                && lhs.lineComment == rhs.lineComment
+                && lhs.blockComment == rhs.blockComment
+                && lhs.hashComment == rhs.hashComment
+                && lhs.backtick == rhs.backtick
+                && lhs.codeExpressions == rhs.codeExpressions
+        }
     }
 
     private static let cachedLanguages: [String: Language] = {
@@ -31,11 +46,16 @@ enum CodeHighlighter {
         add(["go"], Language(keywords: words("""
             package import func return if else for range switch case default break continue go defer select chan map struct
             interface type var const nil true false fallthrough goto
+            """), types: words("""
+            string bool byte rune error any comparable int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr
+            float32 float64 complex64 complex128
             """), backtick: true, cacheKey: "go"))
         add(["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"], Language(keywords: words("""
             const let var function return if else for while do switch case default break continue new class extends super this
             import export from as async await try catch finally throw typeof instanceof in of null undefined true false void
             interface type enum implements public private protected readonly static yield delete
+            """), types: words("""
+            string number boolean unknown never any bigint symbol object
             """), backtick: true, cacheKey: "js"))
         add(["py"], Language(keywords: words("""
             def class return if elif else for while in not and or is import from as with try except finally raise pass break
@@ -62,9 +82,9 @@ enum CodeHighlighter {
         add(["sh", "bash", "zsh"], Language(keywords: words("""
             if then else elif fi for in do done while until case esac function return export local set echo exit
             """), lineComment: [], blockComment: false, hashComment: true, cacheKey: "sh"))
-        add(["yaml", "yml", "toml"], Language(keywords: words("true false null yes no"), lineComment: [], blockComment: false, hashComment: true, cacheKey: "yaml"))
-        add(["json"], Language(keywords: words("true false null"), lineComment: [], blockComment: false, cacheKey: "json"))
-        add(["css", "scss"], Language(keywords: words("important media import"), lineComment: [], blockComment: true, cacheKey: "css"))
+        add(["yaml", "yml", "toml"], Language(keywords: words("true false null yes no"), lineComment: [], blockComment: false, hashComment: true, codeExpressions: false, cacheKey: "yaml"))
+        add(["json"], Language(keywords: words("true false null"), lineComment: [], blockComment: false, codeExpressions: false, cacheKey: "json"))
+        add(["css", "scss"], Language(keywords: words("important media import"), lineComment: [], blockComment: true, codeExpressions: false, cacheKey: "css"))
         add(["sql"], Language(keywords: words("""
             select from where insert into values update set delete create table index drop alter join left right inner outer on and
             or not null as order by group having limit primary key references
@@ -106,12 +126,21 @@ enum CodeHighlighter {
         var strings = [#""(?:\\.|[^"\\\n])*""#, #"'(?:\\.|[^'\\\n])*'"#]
         if language.backtick { strings.append("`[^`]*`") }
         let keywords = language.keywords.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        let builtinTypes = language.types.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
         var pattern = ""
         if !comment.isEmpty { pattern += "(?<comment>" + comment.joined(separator: "|") + ")|" }
         pattern += "(?<string>" + strings.joined(separator: "|") + ")"
         pattern += "|(?<number>\\b\\d[\\d_]*(?:\\.\\d+)?\\b)"
-        if !keywords.isEmpty { pattern += "|(?<keyword>\\b(?:" + keywords + ")\\b)" }
-        pattern += "|(?<type>\\b[A-Z][A-Za-z0-9]+\\b)"
+        if !keywords.isEmpty { pattern += "|(?<keyword>(?<!\\.)\\b(?:" + keywords + ")\\b)" }
+        if language.codeExpressions {
+            pattern += "|(?<function>(?<=\\.)[A-Za-z_][A-Za-z0-9_]*(?=\\()|\\b[a-z_][A-Za-z0-9_]*(?=\\())"
+            pattern += "|(?<property>(?<=\\.)[a-z_][A-Za-z0-9_]*\\b)"
+        }
+        if !builtinTypes.isEmpty {
+            pattern += "|(?<type>\\b[A-Z][A-Za-z0-9]+\\b|(?<!\\.)\\b(?:" + builtinTypes + ")\\b)"
+        } else {
+            pattern += "|(?<type>\\b[A-Z][A-Za-z0-9]+\\b)"
+        }
 
         let key = language.cacheKey.isEmpty ? pattern : language.cacheKey
         lock.lock()
@@ -123,7 +152,8 @@ enum CodeHighlighter {
     }
 
     private static let tokenGroups: [(String, Token)] = [
-        ("comment", .comment), ("string", .string), ("number", .number), ("keyword", .keyword), ("type", .type),
+        ("comment", .comment), ("string", .string), ("number", .number),
+        ("keyword", .keyword), ("function", .function), ("property", .property), ("type", .type),
     ]
 
     /// Where each kind of token is in text.
@@ -148,6 +178,8 @@ enum CodeHighlighter {
     private static let numberColor = NSColor(Palette.codeNumber)
     private static let keywordColor = NSColor(Palette.codeKeyword)
     private static let typeColor = NSColor(Palette.codeType)
+    private static let functionColor = NSColor(Palette.codeFunction)
+    private static let propertyColor = NSColor(Palette.codeProperty)
 
     static func color(_ token: Token) -> NSColor {
         switch token {
@@ -156,6 +188,20 @@ enum CodeHighlighter {
         case .number: numberColor
         case .keyword: keywordColor
         case .type: typeColor
+        case .function: functionColor
+        case .property: propertyColor
+        }
+    }
+
+    static func swiftUIColor(_ token: Token) -> Color {
+        switch token {
+        case .comment: Palette.codeComment
+        case .string: Palette.codeString
+        case .number: Palette.codeNumber
+        case .keyword: Palette.codeKeyword
+        case .type: Palette.codeType
+        case .function: Palette.codeFunction
+        case .property: Palette.codeProperty
         }
     }
 }

@@ -274,6 +274,8 @@ export type RequestType =
   | "file_diff"
   | "read_seen_file"
   | "undo_change"
+  | "undo_file"
+  | "review_guide"
   | "change_titles"
   | "tools_title"
   | "read_file_chunk"
@@ -510,6 +512,7 @@ export type EventType =
   | "page"
   | "change_undone"
   | "change_titles"
+  | "review_guide"
   | "tools_title"
   | "turn_complete"
   | "send_result"
@@ -550,13 +553,58 @@ export type EventType =
   | "limits"
   | "search";
 
+export type ChangeCategory = "code" | "tests" | "generated";
+
 export interface WorkspaceEntry { name: string; directory: boolean; size?: number }
 export interface WorkspaceChange {
   path: string;
   status: string;
+  /** File group for Guided Review and Raw Diff: "code", "tests", or "generated". */
+  category?: ChangeCategory;
   /** Lines added and removed. Absent or zero for a binary file. */
   added?: number;
   removed?: number;
+}
+
+/** One clickable narrative anchor inside a Guided Review chapter. */
+export interface ReviewLink {
+  text: string;
+  path: string;
+  startLine?: number;
+  endLine?: number;
+  highlight?: string;
+}
+
+/** One logical chapter of a Guided Review walkthrough. */
+export interface ReviewChapter {
+  id: string;
+  index: number;
+  title: string;
+  summary: string;
+  links?: ReviewLink[];
+  files: string[];
+}
+
+/** Structured Guided Review walkthrough for a session's diff. */
+export interface ReviewGuide {
+  headline: string;
+  summary?: string;
+  chapters: ReviewChapter[];
+  scope?: "uncommitted" | "branch" | string;
+  baseBranch?: string;
+  diffHash: string;
+  generatedAt: number;
+  source?: "ai" | "fallback" | string;
+  note?: string;
+  codeFiles: number;
+  testFiles: number;
+  generatedFiles: number;
+  codeAdded: number;
+  codeRemoved: number;
+  testAdded: number;
+  testRemoved: number;
+  genAdded: number;
+  genRemoved: number;
 }
 /**
  * The file an image preview was made from. A preview too large for a phone or
@@ -923,6 +971,8 @@ export interface DaemonEvent {
   note?: Note;
   /** The keys Agentman hands out, names only, on "keys". */
   keys?: Key[];
+  /** Guided Review walkthrough, on "review_guide". */
+  reviewGuide?: ReviewGuide;
 }
 
 /** A key Agentman can hand an agent: the environment variable it becomes,
@@ -991,12 +1041,25 @@ export interface ManagerSettings {
   trust?: { folder: string; level: string }[];
   style: string;
   instructions: string;
-  /** Whether the chat model's engine has its key on the Mac. Read only. */
+  /** Whether a subscription or API key is ready on the Mac. Read only. */
   keySet: boolean;
   /** The chat model's engine, and each engine's key. Read only. */
   provider?: string;
   anthropicKeySet?: boolean;
   geminiKeySet?: boolean;
+  /** Selected local CLI harness ("", "claude", "codex", "agy", "opencode", "kiro", "cursor-cli", "gemini", or "api_key"). */
+  subscription?: string;
+  /** Harness currently powering Agentman, or "" when using an API key. Read only. */
+  activeSubscription?: string;
+  /** Supported local CLI harnesses and whether each is installed on the Mac. Read only. */
+  subscriptions?: SubscriptionOption[];
+}
+
+/** One local CLI subscription harness that can power Agentman without an API key. */
+export interface SubscriptionOption {
+  id: string;
+  name: string;
+  available: boolean;
 }
 
 /** One of the user's notes, as Agentman keeps them. */
@@ -1071,6 +1134,8 @@ export interface ManagerStatus {
   state: string;
   error?: string;
   keySet: boolean;
+  /** Harness currently powering Agentman, when running on a local CLI subscription. */
+  activeSubscription?: string;
 }
 
 /** A task's branch: how it stands against its upstream, and after a git
@@ -1349,7 +1414,7 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
     "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
-    "limits", "search", "git", "change_undone", "change_titles", "prefs", "project_picture", "picture",
+    "limits", "search", "git", "change_undone", "change_titles", "review_guide", "prefs", "project_picture", "picture",
   ] as const)) return null;
 
   switch (value.type) {
@@ -1379,6 +1444,9 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     case "change_titles":
       if (!Array.isArray(value.titles) || value.titles.length > 1000) return null;
       value.titles = value.titles.map((title) => (typeof title === "string" ? title.slice(0, 400) : ""));
+      break;
+    case "review_guide":
+      if (!isReviewGuide(value.reviewGuide)) return null;
       break;
     case "sessions":
       // An older Mac leaves an empty list out entirely. That is an empty
@@ -1433,6 +1501,7 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     case "manager_status":
       if (!isRecord(value.managerStatus) || !boundedString(value.managerStatus.state, 64, true)) return null;
       if (!optionalBoundedString(value.managerStatus.error, 64 * 1024)) delete value.managerStatus.error;
+      if (!optionalBoundedString(value.managerStatus.activeSubscription, 64)) delete value.managerStatus.activeSubscription;
       value.managerStatus.keySet = value.managerStatus.keySet === true;
       break;
     case "manager_brief":
@@ -1465,6 +1534,11 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     case "manager_settings":
       if (!isRecord(value.managerSettings)) return null;
       value.managerSettings.keySet = value.managerSettings.keySet === true;
+      if (!optionalBoundedString(value.managerSettings.subscription, 64)) delete value.managerSettings.subscription;
+      if (!optionalBoundedString(value.managerSettings.activeSubscription, 64)) delete value.managerSettings.activeSubscription;
+      if (value.managerSettings.subscriptions !== undefined && !boundedArray(value.managerSettings.subscriptions, 32, isSubscriptionOption)) {
+        delete value.managerSettings.subscriptions;
+      }
       if (value.managerStatus !== undefined &&
           (!isRecord(value.managerStatus) || !boundedString(value.managerStatus.state, 64, true))) {
         delete value.managerStatus;
@@ -1757,6 +1831,7 @@ function isWorkspaceResult(value: unknown): value is WorkspaceResult {
       typeof entry.directory === "boolean" && optionalFiniteNumber(entry.size))) return false;
   if (value.changes !== undefined && !boundedArray(value.changes, 500, (change): change is WorkspaceChange =>
       isRecord(change) && boundedString(change.path, 4096, true) && boundedString(change.status, 2, true) &&
+      (change.category === undefined || isOneOf(change.category, ["code", "tests", "generated"] as const)) &&
       optionalFiniteNumber(change.added) && optionalFiniteNumber(change.removed))) return false;
   if (value.image !== undefined && (
       typeof value.image !== "string" ||
@@ -2061,6 +2136,61 @@ function isPage(value: unknown): value is Page {
   return isRecord(value) && boundedString(value.sessionId, 512, true) &&
     boundedArray(value.messages, 100, isMessage) &&
     optionalBoundedString(value.nextCursor, 4096) && typeof value.hasMore === "boolean";
+}
+
+function isSubscriptionOption(value: unknown): value is SubscriptionOption {
+  return isRecord(value) &&
+    boundedString(value.id, 64, true) &&
+    boundedString(value.name, 128, true) &&
+    typeof value.available === "boolean";
+}
+
+function isReviewLink(value: unknown): value is ReviewLink {
+  return isRecord(value) &&
+    boundedString(value.text, 512, true) &&
+    boundedString(value.path, 4096, true) &&
+    optionalFiniteNumber(value.startLine) &&
+    optionalFiniteNumber(value.endLine) &&
+    optionalBoundedString(value.highlight, 512);
+}
+
+function isReviewChapter(value: unknown): value is ReviewChapter {
+  if (!isRecord(value) ||
+      !boundedString(value.id, 128, true) ||
+      !finiteNumber(value.index) ||
+      !boundedString(value.title, 1024, true) ||
+      !boundedString(value.summary, 16 * 1024) ||
+      !boundedArray(value.files, 200, (file): file is string => boundedString(file, 4096, true))) {
+    return false;
+  }
+  if (value.links !== undefined && !boundedArray(value.links, 64, isReviewLink)) {
+    delete value.links;
+  }
+  return true;
+}
+
+function isReviewGuide(value: unknown): value is ReviewGuide {
+  if (!isRecord(value) ||
+      !boundedString(value.headline, 2048) ||
+      !optionalBoundedString(value.summary, 16 * 1024) ||
+      !optionalBoundedString(value.scope, 32) ||
+      !optionalBoundedString(value.baseBranch, 512) ||
+      !boundedString(value.diffHash, 256) ||
+      !finiteNumber(value.generatedAt) ||
+      !optionalBoundedString(value.source, 32) ||
+      !optionalBoundedString(value.note, 2048)) {
+    return false;
+  }
+  value.chapters ??= [];
+  if (!Array.isArray(value.chapters) || value.chapters.length > 64) return false;
+  value.chapters = value.chapters.filter(isReviewChapter);
+  for (const key of [
+    "codeFiles", "testFiles", "generatedFiles",
+    "codeAdded", "codeRemoved", "testAdded", "testRemoved", "genAdded", "genRemoved",
+  ] as const) {
+    if (!finiteNumber(value[key])) value[key] = 0;
+  }
+  return true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

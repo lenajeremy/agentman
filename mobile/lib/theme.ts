@@ -132,6 +132,16 @@ const light = {
   /** A change's added and removed counts. */
   added: "#12A66A",
   removed: "#E5484D",
+  /** Syntax tokens matching desktop/Agentman/Design/Theme.swift. */
+  codeKeyword: "#8E3BB8",
+  codeString: "#1C7F4B",
+  codeNumber: "#B25A12",
+  codeComment: "#8A8D94",
+  codeType: "#1F5FB8",
+  codeFunction: "#8A6100",
+  codeProperty: "#0E6F8A",
+  diffAddWord: "#C2ECD2",
+  diffRemoveWord: "#F8C9CB",
 };
 
 export type Palette = { [K in keyof typeof light]: string };
@@ -207,6 +217,15 @@ const dark: Palette = {
   glassSelected: "rgba(255, 255, 255, 0.10)",
   added: "#2BC784",
   removed: "#FF6B6B",
+  codeKeyword: "#D19AF5",
+  codeString: "#7FD3A0",
+  codeNumber: "#F2A867",
+  codeComment: "#6E727B",
+  codeType: "#8DB8F5",
+  codeFunction: "#E8D08A",
+  codeProperty: "#86D1E3",
+  diffAddWord: "#1F5134",
+  diffRemoveWord: "#5C2427",
   look: "site",
 };
 
