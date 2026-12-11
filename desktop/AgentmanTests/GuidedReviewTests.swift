@@ -599,7 +599,7 @@ final class GuidedReviewTests: XCTestCase {
             try renderView(rawDiff, size: CGSize(width: 1168, height: 830), dark: dark,
                            to: out.appendingPathComponent("raw-diff-\(suffix).png"))
 
-            // 7. Harness selector in Agentman Chat + Settings General
+            // 7. Harness selector in Agentman Chat + Settings General + Scrolled Sticky Guide
             if !dark {
                 let managerChat = ManagerChatView()
                     .environment(store)
@@ -609,11 +609,46 @@ final class GuidedReviewTests: XCTestCase {
                     .environment(store)
                 try renderView(settingsView, size: CGSize(width: 780, height: 680), dark: false,
                                to: out.appendingPathComponent("settings-harness.png"))
+
+                // Scrolled Guide & Raw Diff to verify sticky chapter sidebar + pinned file headers.
+                let workScroll = TaskWork()
+                workScroll.show(git: git, changes: changes, guide: guide, notes: [], reviewed: [])
+                let tallGuide = TaskPanel(
+                    session: session,
+                    work: workScroll,
+                    tab: .constant(.diff),
+                    maximised: .constant(true),
+                    route: .constant(nil),
+                    commit: { _ in },
+                    askForChanges: {},
+                    initialReviewMode: .guide,
+                    seededCache: cache,
+                    close: {}
+                )
+                .environment(store)
+                try renderView(tallGuide, size: CGSize(width: 1168, height: 830), dark: false, scrollY: 320,
+                               to: out.appendingPathComponent("scrolled-sticky-guide.png"))
+
+                let tallRaw = TaskPanel(
+                    session: session,
+                    work: workScroll,
+                    tab: .constant(.diff),
+                    maximised: .constant(true),
+                    route: .constant(nil),
+                    commit: { _ in },
+                    askForChanges: {},
+                    initialReviewMode: .diff,
+                    seededCache: cache,
+                    close: {}
+                )
+                .environment(store)
+                try renderView(tallRaw, size: CGSize(width: 1168, height: 830), dark: false, scrollY: 280,
+                               to: out.appendingPathComponent("scrolled-sticky-raw.png"))
             }
         }
     }
 
-    private func renderView<V: View>(_ view: V, size: CGSize, dark: Bool, to url: URL) throws {
+    private func renderView<V: View>(_ view: V, size: CGSize, dark: Bool, scrollY: CGFloat = 0, to url: URL) throws {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         host.frame = NSRect(origin: .zero, size: size)
@@ -626,6 +661,21 @@ final class GuidedReviewTests: XCTestCase {
         defer { window.orderOut(nil) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
         host.layoutSubtreeIfNeeded()
+        if scrollY > 0 {
+            func findTallScrollView(in v: NSView) -> NSScrollView? {
+                if let sv = v as? NSScrollView, (sv.documentView?.frame.height ?? 0) > size.height { return sv }
+                for sub in v.subviews {
+                    if let found = findTallScrollView(in: sub) { return found }
+                }
+                return nil
+            }
+            if let sv = findTallScrollView(in: host) {
+                sv.contentView.scroll(to: NSPoint(x: 0, y: scrollY))
+                sv.reflectScrolledClipView(sv.contentView)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                host.layoutSubtreeIfNeeded()
+            }
+        }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
             XCTFail("Failed to create bitmap rep for \(url.lastPathComponent)")
             return

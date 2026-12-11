@@ -712,6 +712,7 @@ struct GuidedReviewExpandedView: View {
     @State private var rawUndoErrors: [String: String] = [:]
     @State private var rawConfirmUndoPath: String?
     @State private var rawLocalSplit: Set<String> = []
+    @State private var guideScroll = GuideScrollTracker()
     @Environment(\.openWindow) private var openWindow
 
     private var agentLabel: String {
@@ -793,6 +794,12 @@ struct GuidedReviewExpandedView: View {
                 .padding(.top, 28)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 40)
+                .coordinateSpace(name: "guide-content")
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, y in
+                guideScroll.offsetY = max(0, y)
             }
             .onAppear {
                 if let path = initialScrollPath,
@@ -874,7 +881,7 @@ struct GuidedReviewExpandedView: View {
         changeByPath: [String: WorkspaceChange]
     ) -> some View {
         let firstUnreviewed = chapter.files.first { !work.reviewedFiles.contains($0) }
-        return HStack(alignment: .top, spacing: 44) {
+        return StickyChapterRow(scroll: guideScroll) {
             // Left 296pt column: 01 / 03, Rubik 15.5 semibold title, underlined summary, quiet 30pt file rows.
             VStack(alignment: .leading, spacing: 8) {
                 Text(String(format: "%02d / %02d", chapter.index, max(totalChapters, chapter.index)))
@@ -920,8 +927,7 @@ struct GuidedReviewExpandedView: View {
                 }
                 .padding(.top, 10)
             }
-            .frame(width: 296, alignment: .leading)
-
+        } right: {
             // Right flexible column: live diff cards paired with this chapter.
             LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(chapter.files, id: \.self) { path in
@@ -938,6 +944,7 @@ struct GuidedReviewExpandedView: View {
                         fileNotes: work.notes(for: path),
                         reread: work.reread,
                         cache: cache,
+                        scroll: guideScroll,
                         agentName: agentFullName,
                         spotlight: spotlight,
                         forceSplit: false,
@@ -1118,10 +1125,10 @@ struct GuidedReviewExpandedView: View {
             Rectangle().fill(GuideInk.hairline).frame(width: 1)
 
             // Right diff stream on pure #FFFFFF canvas — ONE flat virtualized LazyVStack
-            // across all files so SwiftUI only instantiates visible ~35 diff lines at 120fps.
+            // across all files with pinned file headers so the active file stays visible while scrolling.
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                         ForEach(orderedFiles) { change in
                             rawDiffFileSection(change)
                         }
@@ -1437,6 +1444,77 @@ struct GuidedReviewExpandedView: View {
     }
 }
 
+// MARK: - Sticky Paired Chapter Sidebar (CSS `position: sticky`, Zero Diff Redraws)
+
+@MainActor
+@Observable
+final class GuideScrollTracker {
+    var offsetY: CGFloat = 0
+}
+
+private struct StickyChapterRow<Left: View, Right: View>: View {
+    let scroll: GuideScrollTracker
+    @ViewBuilder let left: () -> Left
+    @ViewBuilder let right: () -> Right
+
+    @State private var rowRect: CGRect = .zero
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 44) {
+            StickyChapterSidebar(scroll: scroll, rowRect: rowRect, content: left)
+                .frame(width: 296, alignment: .leading)
+                .zIndex(2)
+            right()
+        }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("guide-content"))
+        } action: { rect in
+            if abs(rect.minY - rowRect.minY) > 0.5 || abs(rect.height - rowRect.height) > 0.5 {
+                rowRect = rect
+            }
+        }
+    }
+}
+
+/// Only this small leaf reads `scroll.offsetY`, so scrolling never invalidates
+/// any diff card or CoreText chunk on the right side.
+private struct StickyChapterSidebar<Content: View>: View {
+    let scroll: GuideScrollTracker
+    let rowRect: CGRect
+    @ViewBuilder let content: () -> Content
+
+    @State private var sidebarHeight: CGFloat = 0
+
+    private var stickyTopInset: CGFloat { 24 }
+
+    var body: some View {
+        let maxShift = max(0, rowRect.height - sidebarHeight)
+        let rawShift = scroll.offsetY + stickyTopInset - rowRect.minY
+        let shift = rowRect.height > 0 ? min(max(0, rawShift), maxShift) : 0
+        content()
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
+                if abs(h - sidebarHeight) > 0.5 { sidebarHeight = h }
+            }
+            .offset(y: shift)
+    }
+}
+
+private struct StickyFileCardHeader<Content: View>: View {
+    let scroll: GuideScrollTracker?
+    let cardRect: CGRect
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let shift: CGFloat = {
+            guard let scroll, cardRect.height > 46 else { return 0 }
+            let maxShift = max(0, cardRect.height - 38 - 8)
+            return min(max(0, scroll.offsetY - cardRect.minY), maxShift)
+        }()
+        content()
+            .offset(y: shift)
+    }
+}
+
 // MARK: - Shared Guided Review Diff Helpers & Chrome (Zero clipShape, Flat Virtualized)
 
 enum GuidedDiffHelpers {
@@ -1608,6 +1686,7 @@ struct GuidedCardTopHeader: View {
             .overlay {
                 Self.topShape.strokeBorder(GuideInk.cardEdge, lineWidth: 1)
             }
+            .background(GuideInk.canvas)
         }
     }
 }
@@ -2065,6 +2144,7 @@ struct GuidedFileDiffCard: View, Equatable {
     let fileNotes: [QueuedReviewNote]
     let reread: Int
     let cache: GuidedDiffCache
+    var scroll: GuideScrollTracker? = nil
     let agentName: String
     let spotlight: ReviewLink?
     var forceSplit = false
@@ -2082,6 +2162,7 @@ struct GuidedFileDiffCard: View, Equatable {
     @State private var seededInitialAsk = false
     @State private var localSplit = false
     @State private var visibleLimit = GuidedFileDiffCard.initialPreviewLines
+    @State private var cardRect: CGRect = .zero
 
     private static let initialPreviewLines = 45
     private static let expandStepLines = 120
@@ -2183,18 +2264,21 @@ struct GuidedFileDiffCard: View, Equatable {
 
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
-                GuidedCardTopHeader(
-                    change: change,
-                    scope: scope,
-                    isSplit: isSplit,
-                    askActive: askRange != nil,
-                    onAsk: { toggleAskOnBestHunk(diff: diff) },
-                    onToggleReviewed: onToggleReviewed,
-                    onOpenInEditor: { EditorOpener.open(folder: session.cwd, file: change.path, with: openWindow) },
-                    onToggleSplit: toggleSplit,
-                    onExpandUnchanged: expandAllFolds,
-                    onUndoFile: { confirmUndoFile = true }
-                )
+                StickyFileCardHeader(scroll: scroll, cardRect: cardRect) {
+                    GuidedCardTopHeader(
+                        change: change,
+                        scope: scope,
+                        isSplit: isSplit,
+                        askActive: askRange != nil,
+                        onAsk: { toggleAskOnBestHunk(diff: diff) },
+                        onToggleReviewed: onToggleReviewed,
+                        onOpenInEditor: { EditorOpener.open(folder: session.cwd, file: change.path, with: openWindow) },
+                        onToggleSplit: toggleSplit,
+                        onExpandUnchanged: expandAllFolds,
+                        onUndoFile: { confirmUndoFile = true }
+                    )
+                }
+                .zIndex(10)
 
                 if let undoError {
                     HStack(spacing: 6) {
@@ -2253,6 +2337,13 @@ struct GuidedFileDiffCard: View, Equatable {
                 }
 
                 GuidedCardBottomCap()
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("guide-content"))
+            } action: { rect in
+                if abs(rect.minY - cardRect.minY) > 0.5 || abs(rect.height - cardRect.height) > 0.5 {
+                    cardRect = rect
+                }
             }
 
             if !fileNotes.isEmpty {
