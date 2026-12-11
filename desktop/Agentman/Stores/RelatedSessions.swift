@@ -74,10 +74,11 @@ extension AgentsStore {
         images: [InlineImage] = [],
         references: [MentionRef] = []
     ) async -> String? {
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         var request = DaemonRequest(.switchAgent, sessionId: parentId)
         request.kind = kind
         request.model = model
-        request.text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.text = trimmedPrompt
         request.images = images.isEmpty ? nil : images
         request.references = references.isEmpty ? nil : references
         request.clientId = "mac-handoff-agent-\(UUID().uuidString)"
@@ -92,6 +93,25 @@ extension AgentsStore {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             await prefetchFirstPage(of: id)
+            // Show the user's message immediately beneath the switch divider
+            // while the newly launched provider boots and writes USER_INPUT.
+            if !trimmedPrompt.isEmpty || !images.isEmpty {
+                let loaded = messages[id] ?? []
+                let afterDivider: ArraySlice<Message> = if let divIdx = loaded.lastIndex(where: { $0.notice == "handoff" }) {
+                    loaded[(divIdx + 1)...]
+                } else {
+                    []
+                }
+                let pending = QueuedMessage(
+                    words: trimmedPrompt,
+                    images: images.count,
+                    after: loaded.last?.id,
+                    note: "Handing off context…"
+                )
+                if !afterDivider.contains(where: { pending.isCopy($0) }) {
+                    enqueueOptimistic(pending, for: id)
+                }
+            }
             selection = .agent(id)
             return nil
         } catch {

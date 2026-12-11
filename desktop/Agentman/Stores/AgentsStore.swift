@@ -439,6 +439,12 @@ final class AgentsStore {
         }
     }
 
+    /// Shows a pending handoff turn immediately beneath the switch divider
+    /// until the newly launched provider writes its USER_INPUT to disk.
+    func enqueueOptimistic(_ message: QueuedMessage, for sessionId: String) {
+        queued[sessionId, default: []].append(message)
+    }
+
     /// Attachments pushed into a session's composer from outside the thread
     /// (e.g., built-in preview browser screenshots or restored prompt stashes).
     var pendingAttachments: [String: [Attachment]] = [:]
@@ -1779,6 +1785,8 @@ struct QueuedMessage: Hashable, Sendable {
     /// The last message the thread had when it was sent: its copy comes
     /// after. Nil until the thread has loaded, when nothing counts as one.
     var after: String?
+    /// Optional status line beneath the queued bubble (e.g. during a provider handoff).
+    var note: String? = nil
     /// When it was sent, in the milliseconds of a message's ts: where the
     /// boundary goes when it was sent before the thread had loaded.
     var sent = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1792,12 +1800,14 @@ struct QueuedMessage: Hashable, Sendable {
     /// Cursor records one.
     func isCopy(_ message: Message) -> Bool {
         guard message.role == .user, message.isSidechain != true else { return false }
-        let text = (message.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawText = (message.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let strippedText = SentMessage(rawText, attached: message.images ?? []).text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         if words.isEmpty {
-            return !(message.images ?? []).isEmpty || text.contains("/.agentman/images/") || text.contains("[image]")
+            return !(message.images ?? []).isEmpty || rawText.contains("/.agentman/images/") || rawText.contains("[image]")
         }
-        return text.contains(words)
+        return rawText.contains(words) || strippedText.contains(words) || strippedText == words
     }
 
     /// As the thread shows it: its words, after how many images go with it.

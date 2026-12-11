@@ -340,6 +340,144 @@ final class T3ParityFeaturesTests: XCTestCase {
         XCTAssertEqual(swReq.kind, "codex")
         XCTAssertEqual(swReq.model, "gpt-5.4")
         XCTAssertEqual(swReq.references, [ref])
+        // Because prefetchFirstPage already contained "Write unit tests" after the divider,
+        // no duplicate optimistic queued bubble should remain.
+        XCTAssertTrue(store.queued["codex:h2"]?.isEmpty ?? true)
+    }
+
+    func testThreadItemsPlacesWorkedLineBeforeHandoffDividerAndResetsLatestTurn() {
+        let messages: [Message] = [
+            Message(id: "c-u1", sessionId: "ag:1", role: .user, ts: 1_000, text: "Inspect auth"),
+            Message(id: "c-t1", sessionId: "ag:1", role: .tool, ts: 5_000, tool: ToolCall(name: "Read", summary: "auth.go", status: "ok")),
+            Message(id: "c-t2", sessionId: "ag:1", role: .tool, ts: 10_000, tool: ToolCall(name: "Bash", summary: "go test", status: "ok")),
+            Message(id: "c-a1", sessionId: "ag:1", role: .assistant, ts: 15_000, text: "Checked auth."),
+            Message(id: "handoff-div:1", sessionId: "ag:1", role: .system, ts: 15_001,
+                    text: "Switched from Claude Code to Antigravity", notice: "handoff",
+                    handoff: HandoffNotice(fromKind: "claude", toKind: "antigravity", toModel: nil, mode: "full")),
+            Message(id: "s000000", sessionId: "ag:1", role: .user, ts: 16_000,
+                    text: "<agentman-handoff from=\"claude\" to=\"antigravity\" mode=\"full\">\nContext\n</agentman-handoff>\n\nhey dude"),
+            Message(id: "s000001", sessionId: "ag:1", role: .assistant, ts: 17_000, text: "Hey. Ready when you are."),
+        ]
+
+        // 1. Before Antigravity writes its first message, latestTurn must NOT bleed Claude's 14s · 2 steps below the divider.
+        let beforeNewUser = Array(messages.prefix(5))
+        let turnAtDivider = ThreadItem.latestTurn(in: beforeNewUser)
+        XCTAssertNil(turnAtDivider.start)
+        XCTAssertNil(turnAtDivider.seconds)
+        XCTAssertEqual(turnAtDivider.steps, 0)
+
+        // 2. Full stitched timeline must place Claude's WorkedLine strictly BEFORE handoff-div, never between handoff-div and hey dude.
+        let items = ThreadItem.items(from: messages)
+        guard let workedIdx = items.firstIndex(where: { if case .worked("c-u1", 14, 2) = $0 { return true }; return false }),
+              let divIdx = items.firstIndex(where: { $0.id == "handoff-div:1" }),
+              let userIdx = items.firstIndex(where: { $0.id == "s000000" }) else {
+            XCTFail("Expected worked, divider, and new user items in \(items.map(\.id))")
+            return
+        }
+        XCTAssertLessThan(workedIdx, divIdx, "Outgoing provider's WorkedLine must sit above the handoff divider")
+        XCTAssertEqual(divIdx + 1, userIdx, "New provider's user message must sit directly below the handoff divider")
+    }
+
+    func testSentMessageAndPromptHistoryCleanSideForkAndTruncatedHandoff() {
+        let side = SentMessage("""
+        <agentman-handoff from="claude" to="antigravity" mode="side">
+        You are an isolated side chat (/btw).
+        </agentman-handoff>
+
+        Quick question about PKCE?
+        """)
+        XCTAssertEqual(side.text, "Quick question about PKCE?")
+        XCTAssertEqual(side.handoff?.mode, "side")
+        XCTAssertEqual(side.handoff?.label, "Context from Claude Code")
+
+        let fork = SentMessage("""
+        <agentman-handoff from="claude" to="codex" mode="fork">
+        You are a forked branch.
+        </agentman-handoff>
+
+        Try an alternative approach
+        """)
+        XCTAssertEqual(fork.text, "Try an alternative approach")
+        XCTAssertEqual(fork.handoff?.mode, "fork")
+        XCTAssertEqual(fork.handoff?.label, "Forked from Claude Code")
+
+        // Truncated/unclosed handoff tag (e.g. clipped pane queue) must never leak raw XML into .text.
+        let clipped = SentMessage("<agentman-handoff from=\"claude\" to=\"antigravity\" mode=\"delta\">\nYou (Antigravity) are resuming…")
+        XCTAssertEqual(clipped.text, "")
+        XCTAssertEqual(clipped.handoff?.fromKind, "claude")
+        XCTAssertEqual(clipped.handoff?.mode, "delta")
+
+        let clippedTag = SentMessage("<agentman-handoff from=\"claude")
+        XCTAssertEqual(clippedTag.text, "")
+        XCTAssertNotNil(clippedTag.handoff)
+
+        // PromptHistory.words must strip both handoff and mention wrappers for Up-arrow recall.
+        let recalled = PromptHistory.words("""
+        <agentman-handoff from="claude" to="antigravity" mode="full">
+        Carried context
+        </agentman-handoff>
+
+        hey dude
+
+        <referenced_context>
+        Attached context from Agentman mentions:
+        <pull_request number="237" title="Handoff" state="OPEN">
+        Details
+        </pull_request>
+        </referenced_context>
+        """)
+        XCTAssertEqual(recalled, "hey dude")
+    }
+
+    func testSwitchAgentShowsOptimisticQueuedMessageAndClearsWhenWrappedTurnArrives() async throws {
+        let client = DaemonClient(socketPath: "/nonexistent/agentman-optimistic.sock")
+        client.answer = { req in
+            if req.type == .switchAgent {
+                var ev = DaemonEvent(type: "session_started")
+                ev.sessionId = "antigravity:tmux-new"
+                return ev
+            }
+            if req.type == .fetchMessages && req.sessionId == "antigravity:tmux-new" {
+                var ev = DaemonEvent(type: "page")
+                ev.page = Page(
+                    sessionId: "antigravity:tmux-new",
+                    messages: [
+                        Message(id: "hseg:0:m1", sessionId: "antigravity:tmux-new", role: .user, ts: 1000, text: "Earlier turn"),
+                        Message(id: "handoff-div:1", sessionId: "antigravity:tmux-new", role: .system, ts: 1001,
+                                text: "Switched from Claude Code to Antigravity", notice: "handoff",
+                                handoff: HandoffNotice(fromKind: "claude", toKind: "antigravity", toModel: nil, mode: "full")),
+                    ],
+                    nextCursor: nil,
+                    hasMore: false
+                )
+                return ev
+            }
+            return nil
+        }
+
+        let store = AgentsStore(client: client)
+        var snap = DaemonEvent(type: "sessions")
+        snap.sessions = [
+            Session(id: "claude:p1", kind: "claude", name: "Demo", cwd: "/tmp/demo", state: .idle, inject: "tmux"),
+            Session(id: "antigravity:tmux-new", kind: "antigravity", name: "Demo", cwd: "/tmp/demo", state: .idle, inject: "tmux"),
+        ]
+        store.apply(snap)
+
+        let err = await store.switchAgent(from: "claude:p1", to: "antigravity", prompt: "hey dude")
+        XCTAssertNil(err)
+        XCTAssertEqual(store.queued["antigravity:tmux-new"]?.count, 1)
+        XCTAssertEqual(store.queued["antigravity:tmux-new"]?.first?.words, "hey dude")
+        XCTAssertEqual(store.queued["antigravity:tmux-new"]?.first?.note, "Handing off context…")
+
+        // When Antigravity writes USER_INPUT wrapped in <agentman-handoff>, the optimistic bubble clears seamlessly.
+        var live = DaemonEvent(type: "messages")
+        live.sessionId = "antigravity:tmux-new"
+        live.messages = [
+            Message(id: "s000000", sessionId: "antigravity:tmux-new", role: .user, ts: 2000,
+                    text: "<agentman-handoff from=\"claude\" to=\"antigravity\" mode=\"full\">\nContext\n</agentman-handoff>\n\nhey dude")
+        ]
+        store.apply(live)
+        XCTAssertTrue(store.queued["antigravity:tmux-new"]?.isEmpty ?? false, "Optimistic handoff bubble must clear when wrapped USER_INPUT arrives")
     }
 
     func testSendAndStartAttachMentionReferencesToDaemonRequest() async throws {

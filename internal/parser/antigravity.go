@@ -42,8 +42,9 @@ type AntigravityParser struct {
 	// a call cancelled at its permission question or interrupted (agy
 	// 1.4.8), so the next prompt settles them as interrupted. lastPrompt is
 	// the newest prompt's step, for a call met after it paging backwards.
-	open       []int
-	lastPrompt int
+	open           []int
+	lastPrompt     int
+	lastPromptText string
 }
 
 type antigravityCall struct {
@@ -109,6 +110,11 @@ func (p *AntigravityParser) NextStepIndex() int { return p.lastStep + 1 }
 // terminal's width — which is how a table came out as a column of rules.
 func (p *AntigravityParser) AwaitingResponse() bool { return p.awaiting }
 
+// LastPromptText returns the raw user request text from the newest USER_INPUT
+// step so pane-scraped streaming can skip multi-paragraph echoed prompts
+// accurately without mistaking prompt paragraphs for assistant output.
+func (p *AntigravityParser) LastPromptText() string { return p.lastPromptText }
+
 // antigravityAwaits reports whether a record is answered by a model response.
 //
 // A prompt is, and so is a system message: agy hands one to the model with the
@@ -142,7 +148,11 @@ func (p *AntigravityParser) Parse(line string, offset int64) []protocol.Message 
 
 	switch step.Type {
 	case "USER_INPUT":
+		isNewest := step.StepIndex >= p.lastPrompt
 		out := p.interrupted(step.StepIndex)
+		if isNewest {
+			p.lastPromptText = AntigravityRequest(step.Content)
+		}
 		text, images := AntigravityPrompt(step.Content)
 		if text == "" && len(images) == 0 {
 			return out

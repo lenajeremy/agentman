@@ -58,6 +58,9 @@ type KiroParser struct {
 	// turnStart is the latest prompt's time as Kiro stamped it, before any
 	// adjustment for ordering — the only real clock time a turn has.
 	turnStart int64
+	// lastPromptText holds the latest prompt's text so pane-scraped streaming
+	// never mistakes a multi-paragraph echoed prompt for assistant output.
+	lastPromptText string
 	// subagents are the most recent subagent calls, oldest first.
 	subagents []KiroSubagentCall
 }
@@ -197,6 +200,7 @@ func (p *KiroParser) Parse(line string, offset int64) []protocol.Message {
 		p.turnID, p.turnTexts = event.Data.MessageID, 0
 		p.awaiting = true
 		text := kiroPromptText(event.Data.Content)
+		p.lastPromptText = text
 		if text == "" {
 			return out
 		}
@@ -353,6 +357,11 @@ func (p *KiroParser) TurnState() (promptID string, texts int, nextTs int64) {
 // exactly when Kiro's screen shows text its transcript does not have yet.
 func (p *KiroParser) AwaitingReply() bool {
 	return p.awaiting
+}
+
+// LastPromptText returns the newest prompt text seen by the parser.
+func (p *KiroParser) LastPromptText() string {
+	return p.lastPromptText
 }
 
 // abandonPending settles every call still waiting for a result as failed.

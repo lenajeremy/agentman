@@ -281,7 +281,7 @@ func museAttention(flags []string) bool {
 // museName is what Muse calls the session: the name it was given, its
 // title, the prompt it opened with, else its folder.
 func museName(session museSession) string {
-	for _, name := range []string{session.Name, session.Title, session.GeneratedName, session.FirstPrompt} {
+	for _, name := range []string{session.Name, session.Title, session.GeneratedName, parser.StripAgentmanWrappers(session.FirstPrompt)} {
 		name = strings.TrimSpace(name)
 		if name != "" && name != "New session" {
 			return name

@@ -463,23 +463,31 @@ const firstPromptWait = 30 * time.Minute
 func deliverFirstPrompt(name, prompt string, ready func(pane string) bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), firstPromptWait)
 	defer cancel()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
+	// Poll rapidly during the first few seconds so handoff / launch prompts
+	// land as soon as the CLI's input box appears, then back off to 500ms if
+	// waiting on a folder trust prompt.
+	started := time.Now()
+	interval := 150 * time.Millisecond
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 		pane, err := tmux.Capture(ctx, name)
 		if err != nil {
 			return
 		}
-		if !ready(pane) {
-			continue
+		if ready(pane) {
+			_ = tmux.Send(ctx, name, prompt)
+			return
 		}
-		_ = tmux.Send(ctx, name, prompt)
-		return
+		if interval < 500*time.Millisecond && time.Since(started) > 5*time.Second {
+			interval = 500 * time.Millisecond
+		}
+		timer.Reset(interval)
 	}
 }
 

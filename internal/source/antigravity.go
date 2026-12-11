@@ -780,6 +780,7 @@ func firstAntigravityRequest(transcript string) string {
 				continue
 			}
 			request, _ := parser.AntigravityPrompt(step.Content)
+			request = parser.StripAgentmanWrappers(request)
 			if text := strings.Join(strings.Fields(request), " "); text != "" {
 				if runes := []rune(text); len(runes) > 60 {
 					return string(runes[:59]) + "…"
@@ -1181,7 +1182,7 @@ func (s *AntigravitySource) streamingReply(
 	if state, ok := antigravityPaneState(lines); !ok || state != protocol.StateBusy {
 		return "", 0, false
 	}
-	partial := antigravityPartialReply(pane)
+	partial := antigravityPartialReplyWithPrompt(pane, p.LastPromptText())
 	if partial == "" {
 		return "", 0, false
 	}
