@@ -362,7 +362,7 @@ struct JumpToLatest: View {
                 .shadow(color: .black.opacity(0.1), radius: 8, y: 3)
         }
         .buttonStyle(.plain)
-        .help("Jump to the latest")
+        .help("Jump to latest")
         .accessibilityLabel("Jump to the latest message")
         .padding(.bottom, 10)
         .transition(.opacity.combined(with: .scale(scale: 0.9)))

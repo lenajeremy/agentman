@@ -349,7 +349,7 @@ struct QuestionChoices: View {
                 .buttonStyle(ChoiceButtonStyle(primary: true))
                 .disabled(checked.isEmpty)
                 .opacity(checked.isEmpty ? 0.4 : 1)
-                Text(checked.isEmpty ? "Tick one or more" : checked.count == 1 ? "1 chosen" : "\(checked.count) chosen")
+                Text(checked.isEmpty ? "Select one or more" : checked.count == 1 ? "1 selected" : "\(checked.count) selected")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
@@ -521,7 +521,7 @@ private struct OptionRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(option.withText == true ? "Choose, and add a note for the agent" : option.label)
+        .help(option.withText == true ? "Select and add a note" : option.label)
     }
 }
 
@@ -580,7 +580,7 @@ private struct CheckRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(checked ? .isSelected : [])
-        .help(checked ? "Untick \(option.label)" : "Tick \(option.label)")
+        .help(checked ? "Deselect \(option.label)" : "Select \(option.label)")
     }
 }
 

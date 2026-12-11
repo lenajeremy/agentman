@@ -47,7 +47,7 @@ final class VoiceRecorder {
             let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
             recorder.isMeteringEnabled = true
             // Ten minutes at most: Celery takes about twelve.
-            guard recorder.record(forDuration: 600) else { return "The microphone didn't start. Try again." }
+            guard recorder.record(forDuration: 600) else { return "Couldn't start the microphone. Try again." }
             self.recorder = recorder
             file = url
             state = .recording(since: Date())
@@ -62,7 +62,7 @@ final class VoiceRecorder {
             }
             return nil
         } catch {
-            return "The microphone didn't start: \(error.localizedDescription)"
+            return "Couldn't start the microphone: \(error.localizedDescription)"
         }
     }
 
@@ -173,9 +173,9 @@ struct VoiceButton: View {
 
     private var help: String {
         switch recorder.state {
-        case .idle: "Speak your message (Celery writes it out)"
-        case .recording: "Stop and write it out (Escape throws it away)"
-        case .writing: "Writing it out…"
+        case .idle: "Dictate message"
+        case .recording: "Stop and transcribe (Esc to cancel)"
+        case .writing: "Transcribing…"
         }
     }
 
@@ -187,7 +187,7 @@ struct VoiceButton: View {
             }
         case .recording:
             guard let wav = recorder.finish() else {
-                onProblem("Nothing was recorded.")
+                onProblem("No audio was recorded.")
                 return
             }
             Task {

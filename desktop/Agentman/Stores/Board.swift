@@ -51,14 +51,14 @@ nonisolated struct BoardSections: Equatable, Sendable {
 
     /// The line across the top of the Board.
     func headline(connected: Bool) -> String {
-        if !connected { return "Waiting to reach your agents." }
+        if !connected { return "Connecting to daemon…" }
         let others = working.count + idle.count
         // An agent out of usage isn't fine, and can't be left to get on.
         let out = outOfUsage.count
         if !needsYou.isEmpty {
             let waiting = needsYou.count == 1 ? "1 agent is waiting on you." : "\(needsYou.count) agents are waiting on you."
             if out > 0 { return waiting + (out == 1 ? " 1 is out of usage." : " \(out) are out of usage.") }
-            return others > 0 ? waiting + " The rest are fine." : waiting
+            return others > 0 ? waiting + " All others are running normally." : waiting
         }
         if !working.isEmpty {
             return "Nothing needs you. " + (working.count == 1 ? "1 agent is working." : "\(working.count) agents are working.")

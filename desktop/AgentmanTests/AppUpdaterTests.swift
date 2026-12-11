@@ -58,7 +58,7 @@ final class AppUpdaterTests: XCTestCase {
         }
         XCTAssertEqual(detail(.idle, now.addingTimeInterval(-2 * 3600)), "Last checked for updates 2 hours ago.")
         XCTAssertEqual(detail(.idle), "Checks for updates every day.")
-        XCTAssertEqual(detail(.idle, automatic: false), "Doesn't check for updates by itself.")
+        XCTAssertEqual(detail(.idle, automatic: false), "Automatic update checks are off.")
         XCTAssertEqual(detail(.checking), "Checking for updates…")
         XCTAssertEqual(detail(.upToDate), "Up to date.")
         XCTAssertEqual(detail(.available("0.39.0")), "Agentman 0.39.0 is available.")

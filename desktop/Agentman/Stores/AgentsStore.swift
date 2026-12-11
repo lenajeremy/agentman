@@ -735,7 +735,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(request)
             guard reply.type != "error", let id = reply.sessionId else {
-                return (reply.error ?? "It didn't start.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
+                return (reply.error ?? "Couldn't start the agent.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
             }
             await open(started: id)
             return nil
@@ -762,7 +762,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(request)
             guard reply.type != "error", let id = reply.sessionId else {
-                return (reply.error ?? "It couldn't be resumed.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
+                return (reply.error ?? "Couldn't resume the session.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
             }
             await open(started: id)
             return nil
@@ -792,7 +792,7 @@ final class AgentsStore {
                 // The last part waits for Celery.
                 let reply = try await client.request(request, timeout: part == parts - 1 ? 150 : 20)
                 if reply.type == "error" {
-                    return .failure(VoiceProblem(message: Self.daemonMessage(reply.error ?? "That couldn't be written out.")))
+                    return .failure(VoiceProblem(message: Self.daemonMessage(reply.error ?? "Couldn't transcribe audio.")))
                 }
                 if let transcript = reply.transcript, transcript.done {
                     return .success(transcript.text ?? "")
@@ -801,7 +801,7 @@ final class AgentsStore {
                 return .failure(VoiceProblem(message: error.localizedDescription))
             }
         }
-        return .failure(VoiceProblem(message: "The recording didn't come back written out. Try again."))
+        return .failure(VoiceProblem(message: "Transcription failed. Try again."))
     }
 
     /// Agentman's Celery account, or nil when the daemon can't say.
@@ -811,7 +811,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(request, timeout: 40)
             if let account = reply.voiceAccount { return .success(account) }
-            return .failure(VoiceProblem(message: Self.daemonMessage(reply.error ?? "Celery didn't answer.")))
+            return .failure(VoiceProblem(message: Self.daemonMessage(reply.error ?? "Couldn't reach Celery.")))
         } catch {
             return .failure(VoiceProblem(message: error.localizedDescription))
         }
@@ -826,7 +826,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(DaemonRequest(.sessionTerminal, sessionId: sessionId))
             if let terminal = reply.terminal { return .success(terminal) }
-            let problem = reply.error ?? "Its terminal can't be shown."
+            let problem = reply.error ?? "Couldn't open the agent's terminal."
             return .failure(TerminalProblem(message: problem.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)))
         } catch {
             return .failure(TerminalProblem(message: error.localizedDescription))
@@ -838,7 +838,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(DaemonRequest(.listCommands, sessionId: sessionId))
             if let commands = reply.commands { return .success(commands) }
-            return .failure(TerminalProblem(message: Self.plainProblem(reply.error, or: "The commands couldn't be listed.")))
+            return .failure(TerminalProblem(message: Self.plainProblem(reply.error, or: "Couldn't load commands.")))
         } catch {
             return .failure(TerminalProblem(message: error.localizedDescription))
         }
@@ -853,7 +853,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(request, timeout: 40)
             if let panel = reply.panel { return .success(panel) }
-            return .failure(TerminalProblem(message: Self.plainProblem(reply.error, or: "The panel couldn't be read.")))
+            return .failure(TerminalProblem(message: Self.plainProblem(reply.error, or: "Couldn't read command output.")))
         } catch {
             return .failure(TerminalProblem(message: error.localizedDescription))
         }
@@ -864,7 +864,7 @@ final class AgentsStore {
     /// follow an "@" as one word.
     func keepFile(_ url: URL, for sessionId: String) async -> Result<String, TerminalProblem> {
         guard let data = try? Data(contentsOf: url) else {
-            return .failure(TerminalProblem(message: "\(url.lastPathComponent) couldn't be read."))
+            return .failure(TerminalProblem(message: "Couldn't read \(url.lastPathComponent)."))
         }
         let base64 = data.base64EncodedString()
         let size = 96_000
@@ -881,13 +881,13 @@ final class AgentsStore {
                 if let attached = reply.attached {
                     if attached.done, let path = attached.path { return .success(path) }
                 } else {
-                    return .failure(TerminalProblem(message: Self.plainProblem(reply.error, or: "\(url.lastPathComponent) couldn't be sent.")))
+                    return .failure(TerminalProblem(message: Self.plainProblem(reply.error, or: "Couldn't send \(url.lastPathComponent).")))
                 }
             } catch {
                 return .failure(TerminalProblem(message: error.localizedDescription))
             }
         }
-        return .failure(TerminalProblem(message: "\(url.lastPathComponent) didn't reach the daemon."))
+        return .failure(TerminalProblem(message: "Couldn't send \(url.lastPathComponent) to the daemon."))
     }
 
     /// The daemon's words without the package that raised them.
@@ -916,7 +916,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(DaemonRequest(.endSession, sessionId: sessionId))
             if reply.type == "error" {
-                return (reply.error ?? "It couldn't be ended.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
+                return (reply.error ?? "Couldn't end the session.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
             }
             // Its page stays, read-only, to be resumed from there.
             if selection == .agent(sessionId), let session = session(sessionId) {
@@ -938,7 +938,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(DaemonRequest(.handoffSession, sessionId: sessionId))
             if reply.type == "error" {
-                return Self.plainProblem(reply.error, or: "It couldn't be moved.")
+                return Self.plainProblem(reply.error, or: "Couldn't move the session.")
             }
             return nil
         } catch {
@@ -982,7 +982,7 @@ final class AgentsStore {
         request.alerts = on
         do {
             let reply = try await client.request(request)
-            if reply.type == "error" { return reply.error ?? "Couldn't change that." }
+            if reply.type == "error" { return reply.error ?? "Couldn't update setting." }
             apply(reply)
             return nil
         } catch {
@@ -995,7 +995,7 @@ final class AgentsStore {
         request.text = name.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let reply = try await client.request(request)
-            if reply.type == "error" { return reply.error ?? "Couldn't rename it." }
+            if reply.type == "error" { return reply.error ?? "Couldn't rename session." }
             apply(reply)
             return nil
         } catch {
@@ -1111,7 +1111,7 @@ final class AgentsStore {
             guard let id = event.sessionId, !looking(at: id), speaks(id),
                   NotificationPolicy.allows(.finished, folder: self.session(id)?.cwd) else { return }
             let name = self.session(id)?.name ?? event.sessionName ?? "An agent"
-            notifier.agent(title: "\(name) finished", body: event.preview ?? "Its turn is done.",
+            notifier.agent(title: "\(name) finished", body: event.preview ?? "Finished its turn.",
                            sessionId: id, id: "finished-\(id)-\(Date().timeIntervalSince1970)")
         case "session_update":
             guard let session = event.session else { return }
@@ -1125,7 +1125,7 @@ final class AgentsStore {
                 if session.question != nil, before.question?.id != session.question?.id,
                    speaks(session.id, as: session), !looking(at: session.id),
                    NotificationPolicy.allows(.needsYou, folder: session.cwd) {
-                    notifier.agent(title: "\(session.name) needs you", body: session.question?.title ?? "It's waiting on you.",
+                    notifier.agent(title: "\(session.name) needs you", body: session.question?.title ?? "Waiting for your input.",
                                    sessionId: session.id, id: "needs-\(session.id)-\(session.question?.id ?? "")")
                 }
                 sessions[index] = session
@@ -1177,7 +1177,7 @@ final class AgentsStore {
         do {
             let reply = try await client.request(request)
             if reply.type == "error" || reply.status == .failed {
-                actionError[sessionId] = reply.error ?? "The agent didn't take that."
+                actionError[sessionId] = reply.error ?? "The agent rejected that answer."
                 return .failed
             }
             return reply.status ?? .delivered
@@ -1629,14 +1629,14 @@ enum DaemonRestart {
     static func confirm(setUp: (() -> Void)? = nil) {
         let alert = NSAlert()
         alert.messageText = "Restart the daemon?"
-        alert.informativeText = "Agentman's daemon starts again in a few seconds. Your agents keep running; a message still being sent may need sending again."
+        alert.informativeText = "The daemon will restart in a few seconds. Your agents will keep running, though any in-flight message may need to be resent."
         alert.addButton(withTitle: "Restart")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
             guard let problem = await restart(canSetUp: setUp != nil) else { return }
             let failed = NSAlert()
-            failed.messageText = "The daemon couldn't be restarted"
+            failed.messageText = "Couldn't restart the daemon"
             failed.informativeText = problem
             if let setUp {
                 failed.addButton(withTitle: "Set Up Again")
@@ -1652,8 +1652,8 @@ enum DaemonRestart {
     /// again, from the app when it can, else am setup in a terminal.
     nonisolated static func notAService(canSetUp: Bool) -> String {
         canSetUp
-            ? "It isn't running as a background service on this Mac. Set it up again to start it at login, with your agents connected."
-            : "It isn't running as a background service on this Mac. Run `am setup` in a terminal to start it at login, or stop am serve where it runs and start it again."
+            ? "am serve isn't running as a background service. Set it up again to start it at login."
+            : "am serve isn't running as a background service. Run `am setup` in Terminal to start it at login, or restart am serve manually."
     }
 
     /// Kicks the service; answers why it couldn't.

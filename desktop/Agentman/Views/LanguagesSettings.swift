@@ -16,7 +16,7 @@ struct LanguagesSettings: View {
                     Text("Languages")
                         .font(TextStyle.display)
                         .foregroundStyle(Palette.text)
-                    Text("Errors, completions and Go to Definition in the editor come from language servers that am serve runs on this Mac. Each starts when a file of its language opens, and stops when no window has used it for ten minutes.")
+                    Text("Diagnostics, completions, and Go to Definition are powered by local language servers managed by am serve. Servers start on demand and stop after 10 minutes of inactivity.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -25,7 +25,7 @@ struct LanguagesSettings: View {
                 if let state {
                     SettingsSection {
                         SettingsRow(title: "Download servers when needed",
-                                    detail: "The first file of a language gets its server, once. Off, only servers already on this Mac run.",
+                                    detail: "Download language servers automatically on first use. When off, only pre-installed servers run.",
                                     divider: false) {
                             Toggle("", isOn: Binding(get: { !state.noDownloads },
                                                      set: { change(LanguageChange(noDownloads: !$0)) }))
@@ -74,9 +74,9 @@ struct LanguagesSettings: View {
                 Button("Remove") { remove(server.id) }
             }
             Menu {
-                Button("Use My Own Program…") { choose(server) }
+                Button("Choose Custom Executable…") { choose(server) }
                 if server.source == "yours" {
-                    Button("Use the Usual One") { change(LanguageChange(server: server.id, path: "")) }
+                    Button("Use Default") { change(LanguageChange(server: server.id, path: "")) }
                 }
                 Divider()
                 if server.source == "off" {
@@ -99,17 +99,17 @@ struct LanguagesSettings: View {
         var parts = server.name == server.language ? [] : [server.name]
         switch server.source {
         case "yours":
-            parts.append("your own: " + ((server.path ?? "") as NSString).abbreviatingWithTildeInPath)
+            parts.append("custom: " + ((server.path ?? "") as NSString).abbreviatingWithTildeInPath)
         case "mac":
-            parts.append("on this Mac")
+            parts.append("installed")
         case "downloaded":
             parts.append("downloaded" + (server.size.map { " · " + size($0) } ?? ""))
         case "download":
-            parts.append("downloads when first needed" + (server.downloadSize.map { ", " + $0 } ?? ""))
+            parts.append("downloads on first use" + (server.downloadSize.map { ", " + $0 } ?? ""))
         case "off":
             parts.append("off")
         default:
-            parts.append(server.missing ?? "not on this Mac")
+            parts.append(server.missing ?? "not installed")
         }
         if let running = server.running, !running.isEmpty {
             let names = running.map { ($0 as NSString).lastPathComponent }
@@ -157,7 +157,7 @@ struct LanguagesSettings: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.directoryURL = URL(fileURLWithPath: server.path.map { ($0 as NSString).deletingLastPathComponent } ?? "/opt/homebrew/bin")
-        panel.message = "Choose the program that runs \(server.name)"
+        panel.message = "Choose the executable for \(server.name)"
         panel.prompt = "Use"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         change(LanguageChange(server: server.id, path: url.path))

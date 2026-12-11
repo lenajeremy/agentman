@@ -73,7 +73,7 @@ nonisolated enum FolderSearch {
         do {
             expression = try self.expression(query, options)
         } catch {
-            results.problem = "Not a regular expression"
+            results.problem = "Invalid regular expression"
             return results
         }
         // By path, as git lists them: a folder walked comes in disk order.
@@ -288,7 +288,7 @@ struct GoToText: View {
         if results.total == 0 { return "No results" }
         let files = results.files.count
         return "\(results.total) result\(results.total == 1 ? "" : "s") in \(files) file\(files == 1 ? "" : "s")"
-            + (results.truncated ? ", the first \(FolderSearch.maxMatches)" : "")
+            + (results.truncated ? " (showing first \(FolderSearch.maxMatches))" : "")
     }
 
     private var options: some View {

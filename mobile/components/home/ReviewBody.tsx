@@ -82,10 +82,10 @@ export function ReviewBody({
           </Text>
           <Text style={styles.rest}>
             {session?.state === "busy"
-              ? "Files it changes show up here as it goes."
+              ? "Modified files will appear here as the agent works."
               : git?.done === "committed" || git?.done === "pushed" || (git?.ahead ?? 0) > 0
-                ? "Nothing is left to review. What it changes next shows up here."
-                : "The folder is as it was. What the agent changes shows up here, to review."}
+                ? "All caught up. New file changes will appear here."
+                : "No uncommitted changes. Files modified by the agent will appear here."}
           </Text>
         </View>
       ) : (
@@ -121,7 +121,7 @@ export function ReviewBody({
                     style={[styles.box, on && styles.boxOn]}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: on }}
-                    accessibilityLabel={`Looked at ${name}`}
+                    accessibilityLabel={`Mark ${name} as reviewed`}
                   >
                     {on ? <Feather name="check" size={13} color={color.onPrimary} /> : null}
                   </MotionPressable>
@@ -142,7 +142,7 @@ export function ReviewBody({
               );
             })}
           </CardList>
-          <Text style={styles.seen}>{seen} of {changes.length} looked at</Text>
+          <Text style={styles.seen}>{seen} of {changes.length} reviewed</Text>
         </>
       )}
     </View>
@@ -189,7 +189,7 @@ export function ReviewActions({
           ? `${ahead === 1 ? "1 commit" : `${ahead} commits`} not pushed`
           : git?.upstream
             ? "Up to date"
-            : "Nothing is pushed";
+            : "Not pushed";
   if (changes === 0 && ahead === 0 && !problem && !git?.done) return null;
   return (
     <View style={styles.actions}>
@@ -198,7 +198,7 @@ export function ReviewActions({
           selectionColor={color.needsYou}
           value={message}
           onChangeText={onMessage}
-          placeholder="Say what changed, in a line"
+          placeholder="Commit message"
           placeholderTextColor={color.hint}
           style={styles.message}
           autoFocus

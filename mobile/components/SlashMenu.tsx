@@ -37,7 +37,7 @@ export function SlashMenu({
       {loading && commands.length === 0 ? (
         <View style={styles.loading}>
           <ActivityIndicator size="small" color={color.faint} />
-          <Text style={styles.note}>Asking your Mac for commands…</Text>
+          <Text style={styles.note}>Loading commands…</Text>
         </View>
       ) : error && commands.length === 0 ? (
         <Text style={styles.note}>{error}</Text>

@@ -320,7 +320,7 @@ struct EditorWindow: View {
                 Button("Cancel", role: .cancel) { store.closing = nil }
             }
         } message: {
-            Text("Your changes are lost if you don't save them.")
+            Text("Your unsaved changes will be lost if you don't save.")
         }
         .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: Binding(get: { naming?.name ?? "" }, set: { naming?.name = $0 }))
@@ -354,20 +354,20 @@ struct EditorWindow: View {
                     .font(Fonts.sans(13))
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
-                    .help("The branch checked out in \(store.name)")
+                    .help("Current Git branch in \(store.name)")
             }
             Spacer(minLength: 8)
             // The Mac's own symbols, all at one weight.
-            EditorBarButton(help: "Search in the folder (⇧⌘F)") { store.showSearch() } label: {
+            EditorBarButton(help: "Search in folder (⇧⌘F)") { store.showSearch() } label: {
                 Image(systemName: "magnifyingglass").font(.system(size: 13))
             }
-            EditorBarButton(help: showFiles ? "Hide the files (⌘B)" : "Show the files (⌘B)", on: showFiles) { showFiles.toggle() } label: {
+            EditorBarButton(help: showFiles ? "Hide files (⌘B)" : "Show files (⌘B)", on: showFiles) { showFiles.toggle() } label: {
                 Image(systemName: "sidebar.left").font(.system(size: 13))
             }
             EditorBarButton(help: "Terminal (⌃`)", on: store.showTerminal) { store.showTerminal.toggle() } label: {
                 Image(systemName: "rectangle.bottomthird.inset.filled").font(.system(size: 13))
             }
-            EditorBarButton(help: "The agent (⌘L)", on: store.showAgentPanel) { store.showAgentPanel.toggle() } label: {
+            EditorBarButton(help: "Agent panel (⌘L)", on: store.showAgentPanel) { store.showAgentPanel.toggle() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 13))
             }
         }
@@ -620,7 +620,7 @@ private struct FileRow: View {
                     .foregroundStyle(mark.tint)
             } else if entry.isDirectory, store.changedFolders.contains(entry.path) {
                 Circle().fill(Palette.gitModified.opacity(0.8)).frame(width: 5, height: 5)
-                    .help("Something inside changed")
+                    .help("Contains modified files")
             }
         }
         .padding(.vertical, 1)
@@ -725,7 +725,7 @@ private struct ChangedFiles: View {
                             .equatable()
                             .id(path)
                     }
-                    Text("\(lookedCount) of \(paths.count) looked at")
+                    Text("\(lookedCount) of \(paths.count) reviewed")
                         .font(Fonts.sans(12))
                         .foregroundStyle(Palette.faint)
                         .padding(.horizontal, 8)
@@ -785,7 +785,7 @@ private struct ChangedFilesHeading: View {
     var body: some View {
         let who = EditorChanger.find(path: firstPath, root: rootPath, sessions: agents.sessions,
                                      briefs: agents.manager.briefs, now: Date()).map { AgentName.of($0.session.kind) }
-        Text("\(who ?? "The agents") changed \(count == 1 ? "1 file" : "\(count) files"). Tick each one once you've looked.")
+        Text("\(who ?? "Agents") changed \(count == 1 ? "1 file" : "\(count) files"). Check off each file as you review it.")
             .font(Fonts.sans(12))
             .foregroundStyle(Palette.muted)
             .fixedSize(horizontal: false, vertical: true)
@@ -829,7 +829,7 @@ private struct ChangedFileRow: View, Equatable {
                     store.setLooked(path, !looked)
                 } label: { LookedBox(on: looked) }
                 .buttonStyle(.plain)
-                .help("Looked at")
+                .help("Mark as reviewed")
                 VStack(alignment: .leading, spacing: 1) {
                     Text(name)
                         .font(Fonts.sans(13))
@@ -962,7 +962,7 @@ private struct TabStrip: View {
         }
             Spacer(minLength: 0)
             if store.active != nil {
-                EditorBarButton(help: "Split the editor (⌘\\)") { store.split() } label: {
+                EditorBarButton(help: "Split editor (⌘\\)") { store.split() } label: {
                     Image(systemName: "square.split.2x1").font(.system(size: 12.5))
                 }
                 .disabled(store.panes.count >= EditorStore.maxPanes)
@@ -1004,7 +1004,7 @@ private struct EditorChanges: View {
                         .id(session.id)
                 }
             } else {
-                Text("This agent's changes are no longer here.")
+                Text("This agent's changes are no longer available.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1133,20 +1133,20 @@ private struct PathBar: View {
                         .foregroundStyle(Palette.muted)
                 }
                 .buttonStyle(.plain)
-                .help(document.previewing ? "Back to the text (⇧⌘V)" : "Read it rendered (⇧⌘V)")
+                .help(document.previewing ? "Show Markdown source (⇧⌘V)" : "Preview Markdown (⇧⌘V)")
             }
             if document.readOnly {
                 Text("Read only")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.faint)
-                    .help("A file from outside the folder, opened to read")
+                    .help("Read-only file outside this folder")
             }
             if document.isDirty {
                 Button("Revert") { document.revert() }
                     .buttonStyle(.plain)
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
-                    .help("Back to the saved file")
+                    .help("Revert to saved version")
                 Button {
                     document.save()
                 } label: {
@@ -1182,7 +1182,7 @@ private struct DiskBanner: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Palette.needsYou)
                 Text(document.deletedOnDisk
-                     ? "This file was deleted on disk. Save to put it back."
+                     ? "This file was deleted on disk. Save to recreate it."
                      : "This file changed on disk while you were editing it.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.text)
@@ -1190,10 +1190,10 @@ private struct DiskBanner: View {
                 if document.deletedOnDisk {
                     Button("Close", action: close)
                 } else {
-                    Button("Keep Mine") { document.keepMine() }
+                    Button("Keep My Changes") { document.keepMine() }
                         .buttonStyle(.brandSecondary)
-                        .help("Keep your edits; saving writes over the version on disk")
-                    Button("Use the Disk Version") { document.reloadFromDisk() }
+                        .help("Keep your unsaved changes; saving will overwrite disk")
+                    Button("Reload from Disk") { document.reloadFromDisk() }
                         .buttonStyle(.brand)
                 }
             }
@@ -1305,7 +1305,7 @@ private struct NonTextView: View {
                         .font(TextStyle.body)
                         .foregroundStyle(Palette.textSecondary)
                     if document.kind != .missing {
-                        Button("Open with Its App") { NSWorkspace.shared.open(document.url) }
+                        Button("Open in Default App") { NSWorkspace.shared.open(document.url) }
                     }
                 }
             }
@@ -1316,9 +1316,9 @@ private struct NonTextView: View {
 
     private var message: String {
         switch document.kind {
-        case .binary: "This file isn't text."
+        case .binary: "Binary file cannot be edited here."
         case .tooLarge: "This file is too large to edit here."
-        case .missing: "This file isn't there any more."
+        case .missing: "This file no longer exists."
         default: ""
         }
     }
@@ -1517,7 +1517,7 @@ private struct EmptyFile: View {
                         .foregroundStyle(Palette.text)
                         .lineLimit(1)
                     let folder = (path as NSString).deletingLastPathComponent
-                    Text(folder.isEmpty ? "Top of the folder" : folder)
+                    Text(folder.isEmpty ? "Project root" : folder)
                         .font(Fonts.sans(11.5))
                         .foregroundStyle(Palette.faint)
                         .lineLimit(1)
@@ -1663,7 +1663,7 @@ private struct UsageItem: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("What your agents spent, and what's left of each plan")
+        .help("View usage and remaining plan limits")
         .popover(isPresented: $store.showUsage, arrowEdge: .top) {
             UsagePopover { store.showUsage = false }
         }
@@ -1730,7 +1730,7 @@ private struct ProblemCount: View {
                 .labelStyle(.titleAndIcon)
             }
             .buttonStyle(.plain)
-            .help("Go to the next problem (F8)")
+            .help("Next problem (F8)")
         }
     }
 }
@@ -1924,10 +1924,10 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(editor == nil)
             // With lines picked, ⌘L asks the agent about them.
-            Button("Ask the Agent / Toggle Agent Panel") { editor?.askOrTogglePanel() }
+            Button("Ask Agent / Toggle Agent Panel") { editor?.askOrTogglePanel() }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(editor == nil)
-            Button("Have the Agent Change the Picked Lines") { editor?.sendSelectionToAgent(edit: true) }
+            Button("Ask Agent to Edit Selection") { editor?.sendSelectionToAgent(edit: true) }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(editor?.active?.selectedLines == nil)
             Button("Toggle Files") {

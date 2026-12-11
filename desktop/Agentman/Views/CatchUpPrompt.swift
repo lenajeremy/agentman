@@ -52,7 +52,7 @@ struct CatchUpPrompt: View {
     }
 
     private func subtitle(app: String) -> String {
-        let now = app.isEmpty ? "" : " This app is \(app), and may not work properly with it until it's updated."
+        let now = app.isEmpty ? "" : " You're running \(app); some features may not work properly until you update."
         return "Update Agentman to match?" + now
     }
 }

@@ -33,15 +33,15 @@ test("a permission prompt reads as what it wants", () => {
   assert.equal(isApproval(asked), false, "an agent's question can be closed");
   assert.equal(askHeadline(permission), "Wants to run a command");
   assert.equal(askHeadline({ ...permission, title: "Edit file" }), "Wants to edit a file");
-  assert.equal(askHeadline({ ...permission, title: "Kiro wants to" }), "Wants your OK: Kiro wants to");
+  assert.equal(askHeadline({ ...permission, title: "Kiro wants to" }), "Needs approval: Kiro wants to");
   assert.equal(askHeadline(asked), "Which format should boards export to by default?");
 });
 
 test("what it asks for, in a few words", () => {
   assert.equal(askShort(permission), "wants to run a command");
   assert.equal(askShort({ ...permission, title: "Write" }), "wants to create a file");
-  assert.equal(askShort({ ...permission, title: "Kiro wants to" }), "wants your OK");
-  assert.equal(askShort(asked), "asks a question");
+  assert.equal(askShort({ ...permission, title: "Kiro wants to" }), "needs approval");
+  assert.equal(askShort(asked), "has a question");
   assert.equal(askShort(undefined), "waiting on you");
 });
 

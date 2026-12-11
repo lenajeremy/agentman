@@ -141,11 +141,11 @@ export default function Search() {
           ? "Your Macs aren't connected, so conversations weren't searched."
           : "Your Mac isn't connected, so conversations weren't searched."
       : found?.indexing
-        ? "Your Mac is still reading older conversations, so more may turn up."
+        ? "Your Mac is still indexing older conversations; more results may appear."
         : tasks.length + said.length === 0 && searchable(trimmed)
-          ? "Nothing matches."
+          ? "No results."
           : !searchable(trimmed)
-            ? "Type a little more to search conversations."
+            ? "Type at least 3 characters to search."
             : "");
 
   return (

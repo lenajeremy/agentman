@@ -303,7 +303,7 @@ function Status({ status, error, offline }: { status?: "sending" | SendStatus; e
     : status === "sending"
       ? "Sending…"
       : status === "delivered"
-        ? "Sent. Waiting for the agent to go on…"
+        ? "Sent. Waiting for the agent to continue…"
         : offline
           ? "Reconnect to your Mac to answer."
           : "";

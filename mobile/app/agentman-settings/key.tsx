@@ -75,13 +75,13 @@ export default function KeyEditor() {
       action={<TopAction label={existing ? "Save" : "Add"} onPress={() => void save()}
         disabled={!name.trim() || (rule === "projects" && folders.length === 0)} busy={saving} />}
     >
-      <Section label="Name" footer="The environment variable an agent gets: capitals, digits and _, like ELEVENLABS_API_KEY.">
+      <Section label="Name" footer="Environment variable name passed to agents. Use uppercase letters, digits, and underscores (e.g., ELEVENLABS_API_KEY).">
         <Field value={name} onChangeText={setName} placeholder="ELEVENLABS_API_KEY" mono autoCapitalize="characters"
           autoCorrect={false} editable={!existing} />
         <Divider />
-        <Field value={description} onChangeText={setDescription} placeholder="What it's for (optional)" />
+        <Field value={description} onChangeText={setDescription} placeholder="Description (optional)" />
       </Section>
-      <Section label="Who gets it">
+      <Section label="Access">
         <Segmented options={RULES} value={rule} onChange={setRule} />
         {rule === "projects" ? (
           <>
@@ -93,8 +93,8 @@ export default function KeyEditor() {
       </Section>
       <Text style={styles.valueNote}>
         {existing?.set
-          ? "A value is saved in your Mac's Keychain."
-          : "Set its value in Agentman on your Mac: typed here, it would pass through the relay."}
+          ? "Saved in your Mac's Keychain."
+          : "Set the value in Agentman on your Mac so it never travels through the relay."}
       </Text>
       <Problem text={problem} />
       {existing ? (

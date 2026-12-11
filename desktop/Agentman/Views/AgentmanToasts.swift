@@ -62,7 +62,7 @@ private struct ToastView: View {
         let entry = store.manager.entry(toast.id)
         Group {
             if let entry, let card = entry.card, card.isOpen {
-                CompactCard(card: card, closeHelp: "Hide; it stays in Agentman's chat") {
+                CompactCard(card: card, closeHelp: "Dismiss (stays in Agentman chat)") {
                     store.dismissToast(toast.id)
                     return nil
                 }
@@ -113,7 +113,7 @@ private struct NewsToast: View {
                             .foregroundStyle(Palette.text)
                     }
                     if entry.role == "agent" {
-                        Text("says")
+                        Text("update")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                     }

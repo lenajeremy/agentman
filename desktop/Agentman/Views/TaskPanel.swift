@@ -116,7 +116,7 @@ struct TaskPanel: View {
     private var pushMessage: String {
         guard let state = work.state, let branch = state.branch else { return "" }
         let commits = "\(state.ahead) commit\(state.ahead == 1 ? "" : "s")"
-        return "\(commits) go to \(state.upstream ?? "\(state.remote ?? "origin")/\(branch)")."
+        return "Push \(commits) to \(state.upstream ?? "\(state.remote ?? "origin")/\(branch)")."
     }
 
     // MARK: - Tabs
@@ -129,7 +129,7 @@ struct TaskPanel: View {
             tabButton("Terminal", .terminal)
             Spacer(minLength: 8)
             ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                         help: maximised ? "Restore the panel" : "Fill the window", active: maximised) {
+                         help: maximised ? "Restore panel" : "Maximize panel", active: maximised) {
                 maximised.toggle()
             }
             .padding(.bottom, 6)
@@ -261,7 +261,7 @@ struct TaskPanel: View {
                 Spacer()
             }
             if changes.isEmpty {
-                Text("Files it changes show up here as it goes.")
+                Text("Modified files will appear here.")
                     .font(Fonts.sans(13.5))
                     .foregroundStyle(Palette.muted)
             }
@@ -272,8 +272,8 @@ struct TaskPanel: View {
             Text(work.git == nil ? "Not in a git repository" : "Nothing changed")
                 .font(Fonts.sans(14.5, .semibold))
                 .foregroundStyle(Palette.text)
-            Text(work.git == nil ? "Changes show up here for folders git keeps."
-                 : "\(ProjectGroups.project(of: session.cwd).name) is as it was. What the agent changes shows up here, to review.")
+            Text(work.git == nil ? "Git changes will appear here for Git repositories."
+                 : "No uncommitted changes in \(ProjectGroups.project(of: session.cwd).name).")
                 .font(Fonts.sans(13.5))
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -499,7 +499,7 @@ private struct CommitDecisionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Commit message").font(Fonts.sans(11.5)).foregroundStyle(Palette.faint)
-                TextField("", text: $message, prompt: Text("Leave it empty and Agentman writes one").foregroundStyle(Palette.faint), axis: .vertical)
+                TextField("", text: $message, prompt: Text("Leave blank to auto-generate").foregroundStyle(Palette.faint), axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(Fonts.sans(13.5))
                     .lineLimit(1...4)
@@ -561,7 +561,7 @@ struct FoldedDiff: View, Equatable {
         Group {
             if let rows {
                 if rows.isEmpty {
-                    Text(truncated ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
+                    Text(truncated ? "This diff is too large to show." : "No diff available (binary file or permissions change only).")
                         .font(Fonts.sans(13))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -617,7 +617,7 @@ private struct NextFileBar: View {
                     Text("Next").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
                     Text(next).font(Fonts.mono(12.5, .medium)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.head)
                 } else {
-                    Text(count == 1 ? "The only file" : "The last of \(count) files").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
+                    Text(count == 1 ? "Only changed file" : "Last of \(count) files").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
                     if !beside {
                         Text("Back to Review").font(Fonts.sans(12.5, .medium)).foregroundStyle(Palette.text)
                     }
@@ -860,7 +860,7 @@ private struct ChangedFiles: View {
                 Text("+\(added)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
                 Text("−\(removed)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
                 if hidden > 0 {
-                    Text("· \(hidden) holding secrets left out").font(Fonts.sans(12)).foregroundStyle(Palette.faint)
+                    Text("· \(hidden) secret file\(hidden == 1 ? "" : "s") hidden").font(Fonts.sans(12)).foregroundStyle(Palette.faint)
                 }
             }
             LazyVStack(spacing: 0) {
@@ -947,7 +947,7 @@ private struct CheckLine: View {
                 Text("Checking…").foregroundStyle(Palette.muted)
             case "failed", "concerns":
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.needsYou)
-                Text(check.summary ?? (check.state == "failed" ? "Its checks fail" : "Agentman has concerns")).foregroundStyle(Palette.needsYouText)
+                Text(check.summary ?? (check.state == "failed" ? "Checks failing" : "Agentman has concerns")).foregroundStyle(Palette.needsYouText)
             case "none":
                 EmptyView()
             default:
@@ -1037,15 +1037,15 @@ struct BranchButton: View {
                 }
                 DropMenuDivider()
                 if Worktrees.inRepository(session.cwd) {
-                    DropMenuRow("Work on a copy (new worktree)…") {
+                    DropMenuRow("New Worktree…") {
                         store.newAgentPreset = NewAgentPreset(folder: session.cwd, newWorktree: true)
                         store.selection = .newAgent
                     }
                     if Worktrees.parts(of: session.cwd) != nil {
-                        DropMenuRow("Remove this copy…", action: removeCopy)
+                        DropMenuRow("Remove Worktree…", action: removeCopy)
                     }
                 }
-                DropMenuRow("History", trailing: "opens the panel", action: showHistory)
+                DropMenuRow("History", trailing: "Opens panel", action: showHistory)
             }
             .fixedSize()
             .help("Commit, push, or open a pull request")
@@ -1078,7 +1078,7 @@ struct BranchButton: View {
         if state.ahead > 0 { parts.append("\(state.ahead) to push") }
         if state.behind > 0 { parts.append("\(state.behind) behind") }
         if state.ahead == 0, state.behind == 0 {
-            parts.append(state.upstream.map { "up to date with \($0.split(separator: "/").first.map(String.init) ?? $0)" } ?? "not pushed anywhere")
+            parts.append(state.upstream.map { "up to date with \($0.split(separator: "/").first.map(String.init) ?? $0)" } ?? "not published")
         }
         return parts.joined(separator: " · ")
     }

@@ -321,7 +321,7 @@ private struct ChangesList: View {
             let changes = result.changes ?? []
             if changes.isEmpty {
                 EmptyNote(text: (result.hidden ?? 0) > 0
-                    ? "Only files holding secrets have changed; they aren't shown."
+                    ? "Only secret files have changed (hidden for security)."
                     : "Nothing has changed since the last commit.")
             } else {
                 List {
@@ -331,7 +331,7 @@ private struct ChangesList: View {
                             .buttonStyle(.plain)
                     }
                     if let hidden = result.hidden, hidden > 0 {
-                        Text("\(hidden) file\(hidden == 1 ? "" : "s") holding secrets not shown")
+                        Text("\(hidden) secret file\(hidden == 1 ? "" : "s") hidden")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.faint)
                     }
@@ -423,7 +423,7 @@ struct DiffLoader: View {
                         copy: result.diff, local: commit == nil)
                 Divider().overlay(Palette.line)
                 if rows.isEmpty {
-                    EmptyNote(text: result.truncated == true ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
+                    EmptyNote(text: result.truncated == true ? "This diff is too large to show." : "No diff available (binary file or permissions change only).")
                 } else {
                     DiffView(rows: rows, truncated: result.truncated == true)
                 }
@@ -670,7 +670,7 @@ struct FileLoader: View {
                     .padding(16)
                     .contentShape(Rectangle())
                     .onTapGesture { store.lightbox = Lightbox(image: picture, title: (path as NSString).lastPathComponent) }
-                    .help("Open full window")
+                    .help("View full size")
                     .contextMenu {
                         Button("Copy Image") { ImageClipboard.copy(picture) }
                     }
@@ -680,7 +680,7 @@ struct FileLoader: View {
                     Divider().overlay(Palette.line)
                     CodeTextView(text: text, path: path)
                     if result.truncated == true {
-                        Text("Showing the start of a long file.")
+                        Text("File truncated — showing first portion.")
                             .font(TextStyle.caption)
                             .foregroundStyle(Palette.muted)
                             .padding(8)
@@ -778,7 +778,7 @@ private struct FileBar: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.muted)
-                .help("Edit in the editor")
+                .help("Open in Editor")
                 Button {
                     let url = URL(fileURLWithPath: session.cwd).appendingPathComponent(path)
                     NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -912,7 +912,7 @@ struct ArtifactView: View {
                 Text("\(AgentName.of(session.kind)) asked for your review")
                     .font(TextStyle.captionMedium)
                     .foregroundStyle(Palette.textSecondary)
-                TextField("What should change? (for Ask for changes)", text: $comment, axis: .vertical)
+                TextField("Describe requested changes…", text: $comment, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)
                     .font(TextStyle.caption)

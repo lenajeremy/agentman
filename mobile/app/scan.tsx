@@ -126,9 +126,9 @@ export default function Scan() {
             ) : (
               <PairIllustration style={styles.art} />
             )}
-            <Text style={styles.title}>Allow the camera</Text>
+            <Text style={styles.title}>Allow camera access</Text>
             <Text style={styles.body}>
-              Agentman uses it to read the code your Mac shows. Frames are
+              Agentman uses your camera to scan the QR code on your Mac. Frames are
               never recorded or saved.
             </Text>
             <MotionPressable

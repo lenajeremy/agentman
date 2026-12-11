@@ -67,7 +67,7 @@ private struct WelcomePage: View {
                 .tracking(OnboardingHeadline.tracking)
                 .foregroundStyle(Look.site ? Palette.flood : Palette.faint)
                 .padding(.bottom, 20)
-            OnboardingBody(text: "Agentman keeps an eye on Claude Code, Codex and the rest while they work. It tells you the moment one needs you, and you answer from your Mac or your phone.")
+            OnboardingBody(text: "Agentman monitors Claude Code, Codex, and your other agents while they work, alerts you when one needs input, and lets you reply from your Mac or phone.")
                 .padding(.bottom, 32)
             HStack(spacing: 18) {
                 OnboardingButton(title: "Get started", symbol: "arrow.right") { store.onboarding.next() }
@@ -78,21 +78,21 @@ private struct WelcomePage: View {
             }
             Spacer(minLength: 24)
             if store.setup.welcomed || !store.sessions.isEmpty {
-                Label("Already use Agentman? Your agents and settings carry over as they are.", systemImage: "checkmark")
+                Label("Already using Agentman? Your existing agents and settings carry over automatically.", systemImage: "checkmark")
                     .font(Fonts.sans(13))
                     .foregroundStyle(Palette.muted)
                     .padding(.bottom, 16)
             }
             HStack(spacing: 12) {
-                Text("Look").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
-                Picker("Look", selection: $theme.theme) {
+                Text("Theme").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
+                Picker("Theme", selection: $theme.theme) {
                     Text("Classic").tag(AppTheme.classic)
                     Text("New").tag(AppTheme.site)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                Text("Change it any time in Settings")
+                Text("You can change this anytime in Settings")
                     .font(Fonts.sans(12.5))
                     .foregroundStyle(Palette.faint)
             }
@@ -112,10 +112,10 @@ private struct AgentsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             OnboardingSteps(current: 1).padding(.bottom, 40)
             if !onboarding.looked {
-                OnboardingHeadline(text: "Looking for your agents…")
+                OnboardingHeadline(text: "Scanning for installed agents…")
             } else if found.isEmpty {
                 OnboardingHeadline(text: "No agents found yet.").padding(.bottom, 14)
-                OnboardingBody(text: "Agentman works with Claude Code, Codex, Cursor, OpenCode, Kiro, Antigravity and Muse. Set up now, and each shows up here once it's installed.")
+                OnboardingBody(text: "Works with Claude Code, Codex, Cursor, OpenCode, Kiro, Antigravity, and Muse. New agents appear automatically once installed.")
             } else {
                 OnboardingHeadline(text: found.count == 1 ? "We found 1 agent on this Mac." : "We found \(found.count) agents on this Mac.")
                     .padding(.bottom, 14)
@@ -203,13 +203,13 @@ private struct SetupPage: View {
             Spacer(minLength: 24)
             HStack {
                 Button { details = true } label: {
-                    (Text("Details for the curious: ").foregroundStyle(Palette.muted) + Text("what this changes").underline().foregroundStyle(Palette.textSecondary))
+                    (Text("Want details? ").foregroundStyle(Palette.muted) + Text("See what setup changes").underline().foregroundStyle(Palette.textSecondary))
                         .font(Fonts.sans(13))
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $details, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("What setting up does").font(TextStyle.bodyMedium).foregroundStyle(Palette.text)
+                        Text("What setup changes").font(TextStyle.bodyMedium).foregroundStyle(Palette.text)
                         SetupSteps(setup: setup)
                     }
                     .padding(16)
@@ -270,7 +270,7 @@ struct SetupProgress {
 
     var subtitle: String {
         if done { return "Agentman keeps watching in the background, even with this window closed." }
-        if failed { return "What it did before that is kept. Try again, or see what went wrong below." }
+        if failed { return "Completed steps were saved. Review the error below and try again." }
         return "A few seconds. Anything already running keeps running."
     }
 
@@ -302,14 +302,14 @@ struct SetupProgress {
             agentDetail = "They'll show up the moment they start working."
         }
         if let first = notConnected.first {
-            agentDetail = "Couldn't connect \(AgentName.of(first.agent)): \(DaemonSetup.plain(first.error ?? "it didn't say why"))"
+            agentDetail = "Couldn't connect \(AgentName.of(first.agent)): \(DaemonSetup.plain(first.error ?? "unknown error"))"
         }
         return [
-            Row(id: "background", title: "Agentman runs quietly in the background",
-                detail: "So it keeps watching when this window is closed.", state: state(["config", "binary"])),
+            Row(id: "background", title: "Runs quietly in the background",
+                detail: "Continues monitoring agents when this window is closed.", state: state(["config", "binary"])),
             Row(id: "agents", title: agentTitle, detail: agentDetail, state: agents),
-            Row(id: "login", title: "Starts when your Mac does",
-                detail: "So your agents are watched from the moment you log in.", state: state(["service", "daemon"])),
+            Row(id: "login", title: "Starts at login",
+                detail: "Monitors your agents automatically when you log in.", state: state(["service", "daemon"])),
         ]
     }
 }
@@ -331,7 +331,7 @@ private struct FirstTaskPage: View {
         VStack(alignment: .leading, spacing: 0) {
             OnboardingSteps(current: 3).padding(.bottom, 40)
             OnboardingHeadline(text: "What should an agent work on first?").padding(.bottom, 14)
-            OnboardingBody(text: "Pick a project and say what you want. You'll hear from Agentman when it needs you.")
+            OnboardingBody(text: "Choose a project and describe a task. Agentman will notify you when the agent needs input.")
                 .padding(.bottom, 24)
             projects.padding(.bottom, 12)
             VStack(alignment: .leading, spacing: 10) {
@@ -478,7 +478,7 @@ private struct LoopPage: View {
             }
             .padding(.bottom, 40)
             OnboardingHeadline(text: "Know the moment an agent needs you.").padding(.bottom, 14)
-            OnboardingBody(text: "Agents wait while you're away. Agentman tells you, so they don't wait long.")
+            OnboardingBody(text: "Get notified when an agent is waiting for input while you're away.")
                 .padding(.bottom, 24)
             OnboardingCard {
                 HStack(spacing: 14) {
@@ -507,7 +507,7 @@ private struct LoopPage: View {
                         if let devices = store.devices, !devices.isEmpty {
                             AllowedChip(text: devices.count == 1 ? "1 connected" : "\(devices.count) connected")
                         } else if !pairing {
-                            Button("Show the code") { pairing = true }.buttonStyle(.brandSecondary)
+                            Button("Show code") { pairing = true }.buttonStyle(.brandSecondary)
                         }
                     }
                     if pairing, store.devices?.isEmpty ?? true {
@@ -542,7 +542,7 @@ private struct LoopPage: View {
             }
             .buttonStyle(.brandSecondary)
         case nil:
-            Button(asking ? "Asking…" : "Allow") {
+            Button(asking ? "Requesting…" : "Allow") {
                 asking = true
                 Task {
                     _ = await store.notifier.askPermission()
@@ -1027,8 +1027,8 @@ private struct PeekArt: View {
                     HStack(spacing: 12) {
                         AgentmanBadge(size: 34)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("You'll hear from me").font(Fonts.sans(14, .semibold)).foregroundStyle(Palette.text)
-                            Text("when it needs you, and when it's done.").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
+                            Text("You'll get notified").font(Fonts.sans(14, .semibold)).foregroundStyle(Palette.text)
+                            Text("when it needs input or finishes.").font(Fonts.sans(12.5)).foregroundStyle(Palette.muted)
                         }
                     }
                 }
@@ -1085,7 +1085,7 @@ struct AllSetNote: View {
             AgentmanBadge(size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text("You're all set").font(Fonts.sans(14.5, .semibold)).foregroundStyle(Palette.text)
-                Text("\(agent) is on it. You can close this window: I'll tell you when it has a question or it's done.")
+                Text("\(agent) is working on it. You can close this window—Agentman will notify you when it finishes or needs input.")
                     .font(Fonts.sans(13.5))
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

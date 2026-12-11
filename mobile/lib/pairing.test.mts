@@ -86,11 +86,11 @@ test("stored sealing keys survive, and malformed ones are dropped", () => {
 });
 
 test("a code the relay turns down is said in the app's words", () => {
-  assert.match(pairingProblem(403, "pairing code is not valid — generate a fresh one with `am pair`"), /^That code didn't work/);
-  assert.equal(pairingProblem(429), "Too many tries. Wait a minute, then try a new code.");
+  assert.match(pairingProblem(403, "pairing code is not valid — generate a fresh one with `am pair`"), /^Invalid or expired code/);
+  assert.equal(pairingProblem(429), "Too many attempts. Wait a minute, then try a new code.");
   assert.equal(
     pairingProblem(503, "the computer that made this code isn't connected right now — try again in a moment"),
     "The computer that made this code isn't connected right now — try again in a moment.",
   );
-  assert.match(pairingProblem(500), /Show a new one on your Mac/);
+  assert.match(pairingProblem(500), /Generate a new code on your Mac/);
 });

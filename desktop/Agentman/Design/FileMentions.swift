@@ -215,7 +215,7 @@ struct MentionList: View {
                     if mentions.loading {
                         ProgressView().controlSize(.mini)
                     }
-                    Text(mentions.loading ? "Looking for files…" : "No files match \u{201C}\(mentions.query ?? "")\u{201D}")
+                    Text(mentions.loading ? "Loading files…" : "No files match \u{201C}\(mentions.query ?? "")\u{201D}")
                         .font(Fonts.sans(13))
                         .foregroundStyle(Palette.muted)
                         .lineLimit(1)

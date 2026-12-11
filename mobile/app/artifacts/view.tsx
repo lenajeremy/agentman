@@ -178,7 +178,7 @@ export default function ArtifactViewScreen() {
             {result.truncated ? (
               <ContentColumn style={styles.message}>
                 <Text style={styles.note}>
-                  Preview truncated. The whole artifact stays on your Mac.
+                  Preview truncated. View the full artifact on your Mac.
                 </Text>
               </ContentColumn>
             ) : null}
@@ -210,7 +210,7 @@ export default function ArtifactViewScreen() {
 /** The Mac's refusal, in words about the artifact rather than about files. */
 function readError(error: string, kind: string): string {
   if (/binary|cannot be resized|too large/i.test(error)) {
-    return `This ${kind.toLowerCase()} can't be shown on a phone. It stays on your Mac.`;
+    return `This ${kind.toLowerCase()} can't be previewed on mobile. Open it on your Mac.`;
   }
   return error;
 }
@@ -266,7 +266,7 @@ function ReviewPanel({
       <Text style={styles.prompt}>
         {composing
           ? `Tell ${agent} what to change. A note is optional.`
-          : `${agent} is waiting for you to approve this ${kind} before it goes on.`}
+          : `${agent} is waiting for your approval on this ${kind} before continuing.`}
       </Text>
 
       {composing ? (

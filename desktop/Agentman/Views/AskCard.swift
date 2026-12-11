@@ -168,7 +168,7 @@ struct AskCard: View {
                         .lineLimit(1)
                 }
             } else if asked {
-                Text("\(agent) asks")
+                Text("\(agent) is asking")
                     .font(Fonts.sans(13, .medium))
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
@@ -197,7 +197,7 @@ struct AskCard: View {
                 }
             }
             if question.closable == true {
-                ChromeButton(symbol: "xmark", help: "Close the question unanswered: \(session.name) waits for your message") {
+                ChromeButton(symbol: "xmark", help: "Dismiss question — \(session.name) will wait for a message") {
                     close()
                 }
                 .disabled(closing)
@@ -254,7 +254,7 @@ struct AskCard: View {
     /// Several may be ticked: how many are, and the button that sends them.
     private var submitBar: some View {
         HStack(spacing: 12) {
-            Text(checked.isEmpty ? "Tick one or more" : checked.count == 1 ? "1 chosen" : "\(checked.count) chosen")
+            Text(checked.isEmpty ? "Select one or more" : checked.count == 1 ? "1 selected" : "\(checked.count) selected")
                 .font(Fonts.sans(13))
                 .foregroundStyle(Palette.muted)
             Spacer(minLength: 8)
@@ -277,13 +277,13 @@ struct AskCard: View {
         let count = rows.count
         var parts: [String] = []
         if question.multiple == true {
-            parts = ["↑ ↓ to move", "space to tick", question.isForm ? "⏎ for the next question" : "⏎ to send"]
+            parts = ["↑ ↓ move", "Space select", question.isForm ? "⏎ next question" : "⏎ send"]
         } else if count > 0 {
-            parts = ["↑ ↓ to choose", "⏎ to answer"]
-            if count > 1 { parts.append("1–\(min(count, 9)) to pick at once") }
+            parts = ["↑ ↓ move", "⏎ answer"]
+            if count > 1 { parts.append("1–\(min(count, 9)) choose") }
         }
-        if question.isForm { parts.append("← → between questions") }
-        if question.closable == true { parts.append("esc to answer later") }
+        if question.isForm { parts.append("← → switch questions") }
+        if question.closable == true { parts.append("Esc dismiss") }
         // All of them where there's room; in a narrow panel, the first two.
         return ViewThatFits(in: .horizontal) {
             hintRow(parts)
@@ -571,7 +571,7 @@ struct AskWords: Equatable {
             let lower = title.lowercased()
             if lower.contains("trust"), !prompt.isEmpty { return prompt }
             if title.isEmpty || ["permission", "approval", "confirm", "allow"].contains(lower) {
-                return prompt.hasSuffix("?") && !AskCard.saysOnlyProceed(prompt) ? prompt : "\(agent) needs your OK"
+                return prompt.hasSuffix("?") && !AskCard.saysOnlyProceed(prompt) ? prompt : "\(agent) needs approval"
             }
             return title
         }
@@ -641,10 +641,10 @@ enum AskRow {
         let words = clean(label)
         let lower = words.lowercased()
         if lower.hasPrefix("yes") || lower.hasPrefix("allow") || lower.hasPrefix("approve") {
-            return "\(words), and say what to do next…"
+            return "\(words), with instructions…"
         }
         if lower.hasPrefix("no") || lower.hasPrefix("deny") || lower.hasPrefix("reject") {
-            return "\(words), and say why…"
+            return "\(words), with a reason…"
         }
         return "\(words), with a note…"
     }
@@ -949,7 +949,7 @@ private struct TickRow: View {
         .buttonStyle(.plain)
         .modifier(RowFill(lit: lit, hovered: hovered))
         .accessibilityAddTraits(ticked ? .isSelected : [])
-        .help(ticked ? "Untick \(AskRow.clean(option.label))" : "Tick \(AskRow.clean(option.label))")
+        .help(ticked ? "Deselect \(AskRow.clean(option.label))" : "Select \(AskRow.clean(option.label))")
     }
 }
 
@@ -1001,7 +1001,7 @@ private struct TypingRow: View {
             }
             .buttonStyle(.plain)
             .disabled((empty && !sendsEmpty) || busy)
-            .help(sendsEmpty && empty ? "Choose this without a note" : "Send")
+            .help(sendsEmpty && empty ? "Select without a note" : "Send")
         }
         .padding(.vertical, 8)
         .frame(minHeight: 46)

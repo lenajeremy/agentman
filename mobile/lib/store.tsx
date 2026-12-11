@@ -472,7 +472,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     clientRef.current?.cancelRead(replyTo);
     if (event?.type === "error") request.reject(new Error(event.error || "The Mac could not start this agent."));
     else if (event) request.resolve(event);
-    else request.reject(new Error("The Mac did not answer. Check Agents before trying again."));
+    else request.reject(new Error("Your Mac didn't respond. Check the Today tab before trying again."));
     return true;
   }, []);
 
@@ -1107,7 +1107,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           // Nothing waiting on the Mac can be answered while it is away, so
           // it is told now rather than when its timer runs out.
           if (!online) {
-            const message = "Your Mac went offline. Try again when it is back.";
+            const message = "Your Mac went offline. Try again once it reconnects.";
             const cancel = (id: string) => clientRef.current?.cancelRead(id);
             failPending(launchRequests.current, message, cancel);
             failPending(workspaceRequests.current, message, cancel);
@@ -1738,7 +1738,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           // The first read of a long range takes the Mac a few seconds.
           const timer = setTimeout(() => settleLaunchRequest(id), 60_000);
           launchRequests.current.set(id, {
-            resolve: (event) => event.usage ? resolve(event.usage) : reject(new Error("The Mac didn't say what the agents spent.")),
+            resolve: (event) => event.usage ? resolve(event.usage) : reject(new Error("Couldn't load usage data from your Mac.")),
             reject: (error) => reject(/unsupported request|usage covers/.test(error.message)
               ? new Error("Update agentman on your Mac to see usage here.")
               : error),
@@ -1757,7 +1757,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           // Asking Claude Code takes the Mac a second or two.
           const timer = setTimeout(() => settleLaunchRequest(id), 60_000);
           launchRequests.current.set(id, {
-            resolve: (event) => event.limits ? resolve(event.limits) : reject(new Error("The Mac didn't say what is left of the plans.")),
+            resolve: (event) => event.limits ? resolve(event.limits) : reject(new Error("Couldn't load plan limits from your Mac.")),
             reject: (error) => reject(/unsupported request/.test(error.message)
               ? new Error("Update agentman on your Mac to see plan limits here.")
               : error),
@@ -1775,7 +1775,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           }
           const timer = setTimeout(() => settleAskRequest(id), 20_000);
           askRequests.current.set(id, {
-            resolve: (event) => event.search ? resolve(event.search) : reject(new Error("The Mac didn't answer the search.")),
+            resolve: (event) => event.search ? resolve(event.search) : reject(new Error("Search failed. Your Mac didn't respond.")),
             reject: (error) => reject(/unsupported request/.test(error.message)
               ? new Error("Update agentman on your Mac to search here.")
               : error),
@@ -2032,7 +2032,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           }
           const timer = setTimeout(() => settleAskRequest(id), 30_000);
           askRequests.current.set(id, {
-            resolve: (event) => event.prefs ? resolve(event.prefs) : reject(new Error("The Mac didn't say what changed.")),
+            resolve: (event) => event.prefs ? resolve(event.prefs) : reject(new Error("Couldn't confirm project changes from your Mac.")),
             reject: (error) => {
               if (/unsupported request/i.test(error.message)) {
                 setPrefsOutdated(true);
@@ -2055,7 +2055,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           }
           const timer = setTimeout(() => settleAskRequest(id), 30_000);
           askRequests.current.set(id, {
-            resolve: (event) => event.projectPicture ? resolve(event.projectPicture) : reject(new Error("The Mac sent no picture.")),
+            resolve: (event) => event.projectPicture ? resolve(event.projectPicture) : reject(new Error("Couldn't load the image from your Mac.")),
             reject,
             timer,
           });

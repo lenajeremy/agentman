@@ -88,7 +88,7 @@ struct UsageView: View {
                 Segments(options: [UsageMetric.cost, .tokens], selection: $metric) { $0.title }
             }
             let busy = metric == .limits ? readingLimits : loading
-            ChromeButton(symbol: "arrow.clockwise", help: metric == .limits ? "Read limits again" : "Read again") {
+            ChromeButton(symbol: "arrow.clockwise", help: metric == .limits ? "Refresh limits" : "Refresh") {
                 Task { metric == .limits ? await loadLimits(force: true) : await load() }
             }
             .disabled(busy || !reads)
@@ -137,7 +137,7 @@ struct UsageView: View {
         } else {
             VStack(spacing: 12) {
                 Loader(size: 16)
-                Text("Reading what the agents spent…")
+                Text("Loading usage…")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
@@ -173,7 +173,7 @@ struct UsageView: View {
         } else {
             VStack(spacing: 12) {
                 Loader(size: 16)
-                Text("Reading what is left of each plan…")
+                Text("Loading plan limits…")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
@@ -242,10 +242,10 @@ private struct NothingUsed: View {
             Image(systemName: "chart.xyaxis.line")
                 .font(.system(size: 26))
                 .foregroundStyle(Palette.faint)
-            Text(days == 0 ? "Nothing used yet" : days == 1 ? "Nothing used in the past day" : "Nothing used in the past \(days) days")
+            Text(days == 0 ? "No usage recorded yet" : days == 1 ? "No usage in the last 24 hours" : "No usage in the last \(days) days")
                 .font(TextStyle.title)
                 .foregroundStyle(Palette.text)
-            Text("Usage is read from Claude Code, Codex, OpenCode, Antigravity, Muse and Kiro's own records on this Mac.")
+            Text("Usage is read from local logs for Claude Code, Codex, OpenCode, Antigravity, Muse, and Kiro.")
                 .font(TextStyle.caption)
                 .foregroundStyle(Palette.muted)
         }
@@ -269,8 +269,8 @@ struct UsagePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 34) {
             if let skipped = usage.skipped, skipped > 0 {
-                Text(skipped == 1 ? "1 record couldn't be read; usage may be short."
-                                  : "\(skipped.formatted()) records couldn't be read; usage may be short.")
+                Text(skipped == 1 ? "1 log record couldn't be read; totals may be incomplete."
+                                  : "\(skipped.formatted()) log records couldn't be read; totals may be incomplete.")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             }
@@ -308,7 +308,7 @@ struct UsagePage: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 HStack(spacing: 4) {
-                    Text(UsageFormat.sessions(usage.sessions) + (cost ? " · what the API would charge" : ""))
+                    Text(UsageFormat.sessions(usage.sessions) + (cost ? " · est. API cost" : ""))
                     if cost {
                         Image(systemName: "info.circle")
                             .font(.system(size: 11))
@@ -981,7 +981,7 @@ enum UsageFormat {
         return credits
     }
 
-    static let creditsNote = "Billed in credits, not in the totals"
+    static let creditsNote = "Billed in credits (excluded from totals)"
 
     /// The line under a model in the breakdown: how much of it Claude ran in
     /// fast mode, at a higher price, how much went to advising another model,

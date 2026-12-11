@@ -185,9 +185,9 @@ final class LimitsTests: XCTestCase {
         let claude = Limits.Agent(kind: "claude", checkedAt: Int64((now.timeIntervalSince1970 - 180) * 1000))
         XCTAssertEqual(LimitsFormat.checked(claude, now: now), "Checked 3m ago")
         var codex = Limits.Agent(kind: "codex", checkedAt: Int64(now.timeIntervalSince1970 * 1000), lastTurn: true)
-        XCTAssertEqual(LimitsFormat.checked(codex, now: now), "As of its last reply, just now")
+        XCTAssertEqual(LimitsFormat.checked(codex, now: now), "From last reply, just now")
         codex.checkedAt -= 2 * 3_600_000
-        XCTAssertEqual(LimitsFormat.checked(codex, now: now), "As of its last reply, 2h 0m ago")
+        XCTAssertEqual(LimitsFormat.checked(codex, now: now), "From last reply, 2h 0m ago")
     }
 
     // MARK: Pictures

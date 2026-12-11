@@ -56,8 +56,8 @@ struct ConnectionBanner: View {
     /// restart it itself (am serve started from a terminal).
     nonisolated static func explanation(canRestart: Bool) -> String {
         canRestart
-            ? "Your agents keep running, but you can't see or message them from here until it's back."
-            : "Your agents keep running, but you can't see or message them from here. Start it again with am serve in a terminal."
+            ? "Your agents are still running, but you can't view or message them until the daemon reconnects."
+            : "Your agents are still running, but you can't view or message them. Run am serve in Terminal to reconnect."
     }
 
     private func restart() {

@@ -39,7 +39,7 @@ final class TaskPanelTests: XCTestCase {
         }
         XCTAssertEqual(BranchButton.summary(state(changes: 2)), "On main · 2 files changed · up to date with origin")
         XCTAssertEqual(BranchButton.summary(state(changes: 1, ahead: 1)), "On main · 1 file changed · 1 to push")
-        XCTAssertEqual(BranchButton.summary(state(upstream: nil)), "On main · not pushed anywhere")
+        XCTAssertEqual(BranchButton.summary(state(upstream: nil)), "On main · not published")
         XCTAssertEqual(BranchButton.summary(state(behind: 3)), "On main · 3 behind")
     }
 

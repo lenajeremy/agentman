@@ -61,7 +61,7 @@ export async function obtainPushToken(): Promise<string | null> {
     return null;
   }
   if (simulatorRoute()) {
-    lastFailure = "Not asked in a simulator started on a route.";
+    lastFailure = "Push notifications are disabled in simulator deep-link mode.";
     return null;
   }
 
@@ -90,7 +90,7 @@ export async function obtainPushToken(): Promise<string | null> {
 
     const id = projectId();
     if (!id) {
-      lastFailure = "This build carries no EAS project id.";
+      lastFailure = "This build is missing an EAS project ID.";
       return null;
     }
 

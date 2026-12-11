@@ -19,7 +19,7 @@ struct KnowledgeSettings: View {
                     Text("Knowledge")
                         .font(TextStyle.display)
                         .foregroundStyle(Palette.text)
-                    Text("Notes for your agents: how you like things done, facts about your projects. Shared notes any agent can read through Agentman; private ones only Agentman reads.")
+                    Text("Preferences and project context for your agents. Shared notes are available to all agents; private notes are used only by Agentman.")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -54,7 +54,7 @@ struct KnowledgeSettings: View {
                             Text("No notes yet")
                                 .font(TextStyle.captionMedium)
                                 .foregroundStyle(Palette.textSecondary)
-                            Text("Notes you write, or save from Agentman's suggestions, show here.")
+                            Text("Notes you create or save from suggestions appear here.")
                                 .font(TextStyle.caption)
                                 .foregroundStyle(Palette.muted)
                                 .multilineTextAlignment(.center)
@@ -98,7 +98,7 @@ struct KnowledgeSettings: View {
                 .padding(.bottom, 10)
             HStack(spacing: 10) {
                 Menu {
-                    Picker("Who reads it", selection: $draft.tier) {
+                    Picker("Visibility", selection: $draft.tier) {
                         Label("Shared with agents", systemImage: "person.2").tag("shared")
                         Label("Private to Agentman", systemImage: "lock").tag("private")
                     }
@@ -123,13 +123,13 @@ struct KnowledgeSettings: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(draft.tier == "shared"
-                    ? "Any agent can read it through Agentman" : "Only Agentman reads it; agents get what it tells them")
+                    ? "Readable by all agents via Agentman" : "Visible only to Agentman")
                 if draft.tier == "shared" {
-                    Toggle("Every agent follows this", isOn: $draft.always)
+                    Toggle("Include in all agent instructions", isOn: $draft.always)
                         .toggleStyle(.checkbox)
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.textSecondary)
-                        .help("Agentman puts it in each agent's own instructions, including agents already running.")
+                        .help("Automatically synced into every agent's instructions file, including active sessions.")
                 }
                 Spacer(minLength: 0)
             }
@@ -142,7 +142,7 @@ struct KnowledgeSettings: View {
                 .padding(.top, 10)
                 .overlay(alignment: .topLeading) {
                     if draft.body.isEmpty {
-                        Text("Write the note: how you like things done, or what agents should know.")
+                        Text("Add preferences, conventions, or project details…")
                             .font(TextStyle.body)
                             .foregroundStyle(Palette.faint)
                             .padding(.top, 10)

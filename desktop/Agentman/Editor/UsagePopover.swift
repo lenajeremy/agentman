@@ -33,7 +33,7 @@ struct UsagePopover: View {
                 } else if reading {
                     HStack(spacing: 8) {
                         Loader(size: 12)
-                        Text("Reading what is left of each plan…")
+                        Text("Loading plan limits…")
                     }
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)

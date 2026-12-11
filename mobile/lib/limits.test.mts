@@ -39,8 +39,8 @@ test("what is left and when it resets are written as the Mac writes them", () =>
   assert.equal(span(59_000), "0m");
 
   assert.equal(checkedLabel({ checkedAt: now - 180_000 }, now), "Checked 3m ago");
-  assert.equal(checkedLabel({ checkedAt: now, lastTurn: true }, now), "As of its last reply, just now");
-  assert.equal(checkedLabel({ checkedAt: now - 2 * hour, lastTurn: true }, now), "As of its last reply, 2h 0m ago");
+  assert.equal(checkedLabel({ checkedAt: now, lastTurn: true }, now), "From last reply, just now");
+  assert.equal(checkedLabel({ checkedAt: now - 2 * hour, lastTurn: true }, now), "From last reply, 2h 0m ago");
 });
 
 test("the five hours come first, then the weeks, then the months", () => {

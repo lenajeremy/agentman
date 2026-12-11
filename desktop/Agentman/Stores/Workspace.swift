@@ -30,11 +30,11 @@ extension AgentsStore {
         request.withFile = withFile ? true : nil
         let reply = try await client.request(request)
         if reply.type == "error" {
-            let message = (reply.error ?? "That couldn't be read.")
+            let message = (reply.error ?? "Couldn't load workspace data.")
                 .replacingOccurrences(of: "^(daemon|source|workspace): ", with: "", options: .regularExpression)
             throw WorkspaceError(message: message.prefix(1).uppercased() + message.dropFirst())
         }
-        guard let result = reply.workspace else { throw WorkspaceError(message: "That couldn't be read.") }
+        guard let result = reply.workspace else { throw WorkspaceError(message: "Couldn't load workspace data.") }
         return result
     }
 
@@ -46,7 +46,7 @@ extension AgentsStore {
         request.paths = paths
         let reply = try await client.request(request, timeout: type == .gitStatus ? 20 : 150)
         if reply.type == "error" {
-            let message = (reply.error ?? "Git couldn't do that.")
+            let message = (reply.error ?? "Git command failed.")
                 .replacingOccurrences(of: "^(daemon|workspace): ", with: "", options: .regularExpression)
             throw WorkspaceError(message: message.prefix(1).uppercased() + message.dropFirst())
         }
@@ -60,7 +60,7 @@ extension AgentsStore {
         request.port = port
         let reply = try await client.request(request, timeout: 45)
         guard reply.type != "error", let link = reply.link else {
-            throw WorkspaceError(message: (reply.error ?? "It couldn't be shared.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
+            throw WorkspaceError(message: (reply.error ?? "Couldn't create share link.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
         return link
     }
@@ -77,13 +77,13 @@ extension AgentsStore {
         var request = DaemonRequest(.stopServer, sessionId: session)
         request.port = port
         guard let reply = try? await client.request(request) else { return "Couldn't reach am serve." }
-        return reply.type == "error" ? (reply.error ?? "It couldn't be stopped.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression) : nil
+        return reply.type == "error" ? (reply.error ?? "Couldn't stop server.").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression) : nil
     }
 
     /// The documents a session's agent wrote, newest first.
     func artifacts(_ session: String) async throws -> [Artifact] {
         let reply = try await client.request(DaemonRequest(.listArtifacts, sessionId: session))
-        if reply.type == "error" { throw WorkspaceError(message: reply.error ?? "They couldn't be listed.") }
+        if reply.type == "error" { throw WorkspaceError(message: reply.error ?? "Couldn't list artifacts.") }
         return (reply.artifacts ?? []).sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -98,7 +98,7 @@ extension AgentsStore {
         do {
             let reply = try await client.request(request)
             if reply.type == "error" || reply.status == .failed {
-                return (reply.error ?? "It couldn't be sent.").replacingOccurrences(of: "^(daemon|source): ", with: "", options: .regularExpression)
+                return (reply.error ?? "Couldn't send review.").replacingOccurrences(of: "^(daemon|source): ", with: "", options: .regularExpression)
             }
             return nil
         } catch {

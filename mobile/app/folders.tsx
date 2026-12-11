@@ -99,7 +99,7 @@ export default function Folders() {
         <View style={styles.head}>
           <Text style={styles.title} accessibilityRole="header">Choose a folder</Text>
           <Text style={styles.subtitle}>
-            {forTask ? "Where the agent works." : "See what agents did in it, even when none is there now."}
+            {forTask ? "Choose a project folder for the agent." : "View past agent sessions in this folder, even if none are active."}
           </Text>
         </View>
 
@@ -129,8 +129,8 @@ export default function Folders() {
         <View style={styles.feed}>
           {!daemonOnline ? (
             <Text style={styles.note}>
-              {fleet.hosts.length > 1 ? `${hostName(targetHost, targetIndex)} is offline.` : "Your Mac is offline."} Its
-              folders show here when it's back.
+              {fleet.hosts.length > 1 ? `${hostName(targetHost, targetIndex)} is offline.` : "Your Mac is offline."} Folders
+              will appear once it reconnects.
             </Text>
           ) : (
             <>
@@ -197,14 +197,14 @@ export default function Folders() {
                 {browser.loading && browser.folders.length === 0 ? (
                   <View style={styles.loading}>
                     <Loader size={11} />
-                    <Text style={styles.loadingText}>Reading the folder…</Text>
+                    <Text style={styles.loadingText}>Loading folders…</Text>
                   </View>
                 ) : null}
                 {!browser.loading && browser.folders.length === 0 && !browser.error ? (
-                  <Text style={styles.empty}>No folders in here.</Text>
+                  <Text style={styles.empty}>No subfolders.</Text>
                 ) : null}
               </CardList>
-              {atHome ? <Text style={styles.hint}>{forTask ? "Go into a folder to work in it." : "Go into a folder to open it."}</Text> : null}
+              {atHome ? <Text style={styles.hint}>{forTask ? "Select a folder to start in." : "Select a folder to open."}</Text> : null}
             </>
           )}
         </View>

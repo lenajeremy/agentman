@@ -29,7 +29,7 @@ export function agentmanAlert(entry: ManagerEntry): AgentmanAlert | null {
     };
   }
   if (entry.role === "brief" || entry.role === "agent") {
-    return { kind: "agentman", title: "Agentman", body: entry.text || "Agentman has news." };
+    return { kind: "agentman", title: "Agentman", body: entry.text || "New update from Agentman." };
   }
   return null;
 }

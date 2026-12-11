@@ -6,11 +6,11 @@ import type { AgentLimits, Limits, LimitWindow } from "./protocol";
  */
 
 export const LIMITS_FOOTNOTE =
-  "Read from Claude Code, Codex and Antigravity on your Mac, as their own /usage and /status show. Other agents don't report plan limits.";
+  "Reads plan limits from Claude Code, Codex, and Antigravity on your Mac (matching /usage and /status). Other agents don't report plan limits.";
 
 export function limitsFootnote(multiDevice = false): string {
   return multiDevice
-    ? "Read from Claude Code, Codex and Antigravity on each paired computer, as their own /usage and /status show. Other agents don't report plan limits."
+    ? "Reads plan limits from Claude Code, Codex, and Antigravity on each paired computer (matching /usage and /status). Other agents don't report plan limits."
     : LIMITS_FOOTNOTE;
 }
 
@@ -93,5 +93,5 @@ export function resetsLabel(window: LimitWindow, now: number): string | null {
 export function checkedLabel(agent: Pick<AgentLimits, "checkedAt" | "lastTurn">, now: number): string {
   const ago = now - agent.checkedAt;
   const when = ago < 60_000 ? "just now" : `${span(ago)} ago`;
-  return agent.lastTurn ? `As of its last reply, ${when}` : `Checked ${when}`;
+  return agent.lastTurn ? `From last reply, ${when}` : `Checked ${when}`;
 }

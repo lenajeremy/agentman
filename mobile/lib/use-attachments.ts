@@ -105,7 +105,7 @@ export function useAttachments(credentials: Credentials | null, sealed = false) 
         if (result.canceled) return [];
         const chosen = result.assets.slice(0, remaining);
         const large = chosen.find((asset) => (asset.size ?? 0) > MAX_FILE_BYTES);
-        if (large) throw new Error(`${large.name} is larger than 10 MB, the most your Mac takes.`);
+        if (large) throw new Error(`${large.name} exceeds the 10 MB file limit.`);
         return chosen.map((asset) => ({
           key: `a${++sequence}`,
           uri: asset.uri,

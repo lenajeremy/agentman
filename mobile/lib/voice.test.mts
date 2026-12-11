@@ -32,7 +32,7 @@ test("the Mac's reason comes through when it can't write it out", async () => {
     throw new Error("Voice prompts are written out by Celery: sign in to Celery in Agentman's settings on your Mac (Keys).");
   };
   await assert.rejects(transcribe(ask, "CCCC", "rec-2"), /sign in to Celery/);
-  await assert.rejects(transcribe(ask, "", "rec-3"), /Nothing was recorded/);
+  await assert.rejects(transcribe(ask, "", "rec-3"), /No audio was recorded/);
 });
 
 test("spoken words join what is already typed", () => {

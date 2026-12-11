@@ -46,7 +46,7 @@ struct NewAgentView: View {
             VStack(alignment: .leading, spacing: 10) {
                 MessageField(
                     text: $message,
-                    placeholder: "Describe the task, or start with nothing and talk to it",
+                    placeholder: "Describe the task, or leave blank to start an empty session…",
                     fontSize: 15,
                     enabled: !starting,
                     focused: $focused,
@@ -162,11 +162,11 @@ struct NewAgentView: View {
     private var whereItStarts: String {
         switch place {
         case .folder:
-            return onACopy && !worktrees.isEmpty ? "on a copy of \(repo)" : "in \(shortened(folder))"
+            return onACopy && !worktrees.isEmpty ? "in a new worktree of \(repo)" : "in \(shortened(folder))"
         case .worktree(let worktree):
-            return "in the \(worktree.name) copy, on \(worktree.branch ?? "a detached HEAD")"
+            return "in worktree \(worktree.name) (\(worktree.branch ?? "detached HEAD"))"
         case .newWorktree(let name):
-            return "on a new copy of \(repo), \(name)"
+            return "in new worktree \(name) of \(repo)"
         }
     }
 
@@ -264,7 +264,7 @@ struct NewAgentView: View {
             }
             let copies = worktrees.filter { $0.path != folder && $0.main != true }
             if !copies.isEmpty {
-                Section("Copies of \(repo)") {
+                Section("Worktrees of \(repo)") {
                     ForEach(copies) { worktree in
                         Button { place = .worktree(worktree) } label: {
                             if place == .worktree(worktree) { Label(worktree.name, systemImage: "checkmark") } else { Text(worktree.name) }
@@ -293,7 +293,7 @@ struct NewAgentView: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(folder.isEmpty ? "Where it works" : folder)
+        .help(folder.isEmpty ? "Project folder" : folder)
     }
 
     /// A worktree's name from the task: its first few words.
@@ -379,7 +379,7 @@ private struct CopyChip: View {
             HStack(spacing: 6) {
                 Image(systemName: on ? "checkmark" : "square.on.square")
                     .font(.system(size: 10.5, weight: .semibold))
-                Text("On a copy")
+                Text("Use worktree")
             }
             .font(TextStyle.caption)
             .foregroundStyle(on ? Palette.text : Palette.textSecondary)
@@ -397,9 +397,9 @@ private struct CopyChip: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(on ? "The agent works on its own copy of \(repo). Your files don't change until you commit its work."
-                 : "Works in \(repo) itself. Turn on to give the agent its own copy.")
-        .accessibilityLabel("On a copy")
+        .help(on ? "Isolates the agent in a separate worktree of \(repo) so your working tree stays clean."
+                 : "Works directly in \(repo). Turn on to isolate changes in a new worktree.")
+        .accessibilityLabel("Use worktree")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -443,7 +443,7 @@ struct WorktreeNamer: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onSubmit(use)
-            Text("A folder and a branch of its own\(from.map { ", from \($0)" } ?? ""), so this agent works beside the others without getting in their way.")
+            Text("Creates a separate folder and branch\(from.map { " from \($0)" } ?? "") so this agent can work in parallel without conflicts.")
                 .font(TextStyle.caption)
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)

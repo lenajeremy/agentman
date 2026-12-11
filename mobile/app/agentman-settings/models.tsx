@@ -29,24 +29,24 @@ export default function ModelsSettings() {
     void manager.saveSettings({ ...settings, ...change }).then(setProblem);
   };
   return (
-    <SettingsPage title="Models" intro="What Agentman runs on. Each engine needs its API key, set in Agentman on your Mac.">
+    <SettingsPage title="Models" intro="Choose the models Agentman uses. Configure provider API keys in Agentman on your Mac.">
       {settings ? (
         <>
-          <ModelList label="Conversation" footer="Answers you and acts on your agents." value={settings.chatModel}
+          <ModelList label="Conversation" footer="Used for chatting with Agentman and managing your agents." value={settings.chatModel}
             onChange={(chatModel) => save({ chatModel })} />
-          <ModelList label="Briefs" footer="Summarises each agent after its turns." value={settings.briefModel}
+          <ModelList label="Briefs" footer="Summarizes each agent's progress after a turn." value={settings.briefModel}
             onChange={(briefModel) => save({ briefModel })} />
-          <Section label="Effort" footer="How hard the conversation model thinks.">
+          <Section label="Effort" footer="Controls reasoning depth for the conversation model.">
             <Segmented options={EFFORTS} value={settings.effort} onChange={(effort) => save({ effort })} />
           </Section>
           <Section label="Briefs">
-            <SwitchRow label="Brief me on each agent" detail="A short summary after an agent's turns."
+            <SwitchRow label="Agent summaries" detail="Show a short summary after each turn."
               value={settings.briefs} onChange={(briefs) => save({ briefs })} />
           </Section>
           <Problem text={problem} />
         </>
       ) : (
-        <Problem text="Agentman's settings haven't arrived from your Mac yet." />
+        <Problem text="Waiting for Agentman settings from your Mac." />
       )}
     </SettingsPage>
   );

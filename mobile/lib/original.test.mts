@@ -117,7 +117,7 @@ test("a piece that starts somewhere else, or is no piece at all, stops the downl
       read: async () => ({ kind: "file", sessionId: "claude:one", mime: "image/png", image: "aGVsbG8=" }),
       write: () => {},
     }),
-    /not part of the image/,
+    /invalid image chunk/,
   );
   // An empty piece would otherwise ask for the same offset forever.
   await assert.rejects(
@@ -125,7 +125,7 @@ test("a piece that starts somewhere else, or is no piece at all, stops the downl
       read: async (offset) => ({ ...(await from.read(offset)), data: "" }),
       write: () => {},
     }),
-    /not part of the image/,
+    /invalid image chunk/,
   );
   // More bytes than the file was said to hold.
   await assert.rejects(

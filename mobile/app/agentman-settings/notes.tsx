@@ -24,14 +24,14 @@ export default function NotesSettings() {
   return (
     <SettingsPage
       title="Notes"
-      intro="How you like things done, facts about your projects. Shared notes any agent can read through Agentman; private ones only Agentman reads."
+      intro="Your preferences and project context. Shared notes are readable by all agents; private notes are only for Agentman."
       action={<TopAction label="New note" onPress={() => router.push("/agentman-settings/note")} />}
     >
       <Section>
         {manager.notes.length === 0 ? (
           <View style={styles.empty}>
             <Feather name="book-open" size={18} color={color.faint} />
-            <Text style={styles.emptyText}>No notes yet. Notes you write, or save from Agentman's suggestions, show here.</Text>
+            <Text style={styles.emptyText}>No notes yet. Notes you write or save from Agentman suggestions appear here.</Text>
           </View>
         ) : null}
         {manager.notes.map((note, index) => (

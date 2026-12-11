@@ -138,7 +138,7 @@ struct PaletteView: View {
                     }
                 } else if !query.isEmpty {
                     Divider()
-                    Text(status ?? "Nothing matches")
+                    Text(status ?? "No results")
                         .font(TextStyle.caption)
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity)

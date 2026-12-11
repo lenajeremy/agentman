@@ -29,7 +29,7 @@ import { useUpdates } from "../lib/updates-context";
 const APPEARANCES: { value: AppearancePreference; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
-  { value: "system", label: "Like my phone" },
+  { value: "system", label: "System" },
 ];
 
 /** Today's look, or the website's while it is being refined. */
@@ -104,12 +104,12 @@ export default function Settings() {
   const pushActiveCount = fleet.hosts.filter((host) => host.store.pushActive).length;
   const pushSummary = multiDevice
     ? pushActiveCount === fleet.hosts.length
-      ? "On: your Macs reach you while the app is closed"
+      ? "On: push notifications work when the app is closed"
       : pushActiveCount > 0
         ? `On for ${pushActiveCount} of ${fleet.hosts.length} Macs`
         : pushFailureReason() || "Unavailable in this build"
     : store.pushActive
-      ? "On: your Mac reaches you while the app is closed"
+      ? "On: push notifications work when the app is closed"
       : pushFailureReason() || "Unavailable in this build";
 
   const settings = manager.settings;
@@ -164,7 +164,7 @@ export default function Settings() {
           <Card>
             <Toggle label="An agent needs me" value={alertOn("needsYou")} onChange={(value) => setAlert("needsYou", value)} />
             <Toggle label="An agent finishes" value={alertOn("finished")} onChange={(value) => setAlert("finished", value)} />
-            <Toggle label="Agentman has news" value={alertOn("agentman")} onChange={(value) => setAlert("agentman", value)} />
+            <Toggle label="Agentman updates" value={alertOn("agentman")} onChange={(value) => setAlert("agentman", value)} />
             <Line
               label="More alerts"
               value={allowed === false ? "Off in iOS Settings" : undefined}
@@ -196,7 +196,7 @@ export default function Settings() {
                     if (settings) void manager.saveSettings({ ...settings, autoApprove });
                   }}
                 />
-                <Line label="What it may approve" onPress={() => openAgentmanSetting("/agentman-settings/permissions")} />
+                <Line label="Approval rules" onPress={() => openAgentmanSetting("/agentman-settings/permissions")} />
                 <Line label="Personality" onPress={() => openAgentmanSetting("/agentman-settings/personality")} />
                 <Line
                   label="Notes"
@@ -224,7 +224,7 @@ export default function Settings() {
           <Segmented options={APPEARANCES} value={preference} onChange={setPreference} />
           <Label>Theme</Label>
           <Segmented options={LOOKS} value={look} onChange={setLook} />
-          <Text style={styles.note}>New is the website's look, still being designed.</Text>
+          <Text style={styles.note}>New uses the redesigned look.</Text>
 
           <Label>Privacy</Label>
           <Card>
@@ -233,8 +233,8 @@ export default function Settings() {
           </Card>
           <Text style={styles.note}>
             {store.sealed
-              ? "Your Mac keeps your history. What crosses the relay is sealed between this phone and your Mac, so the relay can't read it."
-              : "Your Mac keeps your history. The relay can read live traffic, but doesn't store transcripts."}
+              ? "Your history stays on your Mac. Traffic through the relay is end-to-end encrypted, so the relay can't read it."
+              : "Your history stays on your Mac. The relay can read live traffic, but doesn't store transcripts."}
           </Text>
 
           <Label>About</Label>
@@ -381,7 +381,7 @@ function LockToggle() {
   return (
     <Toggle
       label={`Require ${lock.method}`}
-      detail={problem ?? `When Agentman opens, and after a while away.`}
+      detail={problem ?? "Require unlock when opening Agentman or returning after being away."}
       value={lock.enabled}
       disabled={busy}
       onChange={(next) => {

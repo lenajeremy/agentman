@@ -31,7 +31,7 @@ enum GitMark: Sendable, Equatable {
         switch self {
         case .modified: "Modified"
         case .added: "Added"
-        case .untracked: "New, not tracked"
+        case .untracked: "Untracked"
         case .deleted: "Deleted"
         case .renamed: "Renamed"
         case .conflicted: "Conflicted"
@@ -276,10 +276,10 @@ final class EditorStore {
     /// are no longer the change's.
     func undo(_ change: ReviewChange, in path: String) -> String? {
         if documents.first(where: { $0.path == path })?.isDirty == true {
-            return "Save or revert \((path as NSString).lastPathComponent) first: it has edits of yours."
+            return "Save or revert your edits to \((path as NSString).lastPathComponent) first."
         }
         let url = root.appendingPathComponent(path)
-        guard let data = try? Data(contentsOf: url) else { return "That file couldn't be read." }
+        guard let data = try? Data(contentsOf: url) else { return "Couldn't read file." }
         let text = String(decoding: data, as: UTF8.self)
         let ending = text.hasSuffix("\n")
         var lines = text.components(separatedBy: "\n")
@@ -287,14 +287,14 @@ final class EditorStore {
         let start = max(change.newStart - 1, 0)
         let now = change.newLines
         guard start + now.count <= lines.count, Array(lines[start..<(start + now.count)]) == now else {
-            return "That part of the file has changed since: open it to undo by hand."
+            return "This section has changed since; open the file to revert manually."
         }
         lines.replaceSubrange(start..<(start + now.count), with: change.oldLines)
         let written = lines.joined(separator: "\n") + (ending && !lines.isEmpty ? "\n" : "")
         do {
             try Data(written.utf8).write(to: url, options: .atomic)
         } catch {
-            return "That file couldn't be written."
+            return "Couldn't save file."
         }
         return nil
     }
@@ -624,7 +624,7 @@ final class EditorStore {
             if FileManager.default.fileExists(atPath: url.path) {
                 open(fileAt: url)
             } else {
-                problem = "There's no file at \(path)."
+                problem = "File not found: \(path)."
             }
         case "goToFile":
             quickOpen = true
@@ -822,9 +822,9 @@ final class EditorStore {
 
     /// A new empty file, opened in a tab. Returns the problem, if any.
     func newFile(in folder: String, named name: String) -> String? {
-        guard let path = childPath(folder, name) else { return "That isn't a file name." }
+        guard let path = childPath(folder, name) else { return "Invalid file name." }
         let url = root.appendingPathComponent(path)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return "\(name) is already there." }
+        guard !FileManager.default.fileExists(atPath: url.path) else { return "\(name) already exists." }
         guard FileManager.default.createFile(atPath: url.path, contents: Data()) else { return "Couldn't create \(name)." }
         record(TreeChange(steps: [.made(url)], label: "new \(name)"))
         relist(folder)
@@ -833,7 +833,7 @@ final class EditorStore {
     }
 
     func newFolder(in folder: String, named name: String) -> String? {
-        guard let path = childPath(folder, name) else { return "That isn't a folder name." }
+        guard let path = childPath(folder, name) else { return "Invalid folder name." }
         do {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: false)
         } catch {
@@ -848,7 +848,7 @@ final class EditorStore {
 
     func rename(_ entry: FileEntry, to name: String) -> String? {
         let folder = (entry.path as NSString).deletingLastPathComponent
-        guard let path = childPath(folder, name) else { return "That isn't a name." }
+        guard let path = childPath(folder, name) else { return "Invalid name." }
         guard path != entry.path else { return nil }
         do {
             try FileManager.default.moveItem(at: root.appendingPathComponent(entry.path), to: root.appendingPathComponent(path))

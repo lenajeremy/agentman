@@ -10,11 +10,11 @@ extension AgentsStore {
         if reply.type == "error" {
             let message = reply.error ?? ""
             if message.contains("unsupported request") {
-                throw WorkspaceError(message: "Update agentman on your Mac to see usage.")
+                throw WorkspaceError(message: "Update Agentman to see usage.")
             }
             throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
-        guard let usage = reply.usage else { throw WorkspaceError(message: "The daemon didn't say what the agents spent.") }
+        guard let usage = reply.usage else { throw WorkspaceError(message: "Couldn't load usage data from the daemon.") }
         return usage
     }
 }

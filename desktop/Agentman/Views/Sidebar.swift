@@ -99,7 +99,7 @@ struct Sidebar: View {
                 HStack(spacing: 2) {
                     Spacer(minLength: 0)
                     ChromeButton(symbol: "magnifyingglass", help: "Search agents and messages (⌘K)") { store.showPalette = true }
-                    ChromeButton(symbol: "sidebar.left", help: "Fold the sidebar (⌃⌘S)") { hidden = true }
+                    ChromeButton(symbol: "sidebar.left", help: "Hide sidebar (⌃⌘S)") { hidden = true }
                 }
                 .padding(.leading, headerLeading)
                 .padding(.trailing, 10)
@@ -203,7 +203,7 @@ struct Sidebar: View {
             .contextMenu {
                 Button("Rename…") { store.renaming = session.id }
                 if let own = session.originalName {
-                    Button("Use the agent's own name, “\(own)”") {
+                    Button("Reset name to “\(own)”") {
                         Task { await store.rename(session.id, to: "") }
                     }
                 }
@@ -320,7 +320,7 @@ private struct TodayRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Today: what needs you (⌥⌘0)")
+        .help("Today (⌥⌘0)")
         .accessibilityLabel(waiting > 0 ? "Today, \(waiting) need you" : "Today")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -381,7 +381,7 @@ private struct ProjectsHeading: View {
                     .background(open ? AskInk.chip : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .contentShape(Rectangle())
             } content: {
-                DropMenuHeading(text: "Show the agents in")
+                DropMenuHeading(text: "Filter by project")
                 FilterRow(title: "All projects", chosen: store.projectFilter == nil) {
                     Image(systemName: "square.grid.2x2").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
                 } action: { store.projectFilter = nil }
@@ -406,7 +406,7 @@ private struct ProjectsHeading: View {
                     Image(systemName: "folder")
                 } action: { chooseFolder() }
             }
-            .help("Show one project's agents, with those from before")
+            .help("Filter to one project, including past sessions")
             .accessibilityLabel("Filter by project")
             Button(action: add) {
                 Image(systemName: "plus")
@@ -465,8 +465,8 @@ private struct FilterChip: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Show every project")
-        .accessibilityLabel("Showing \(name). Show every project")
+        .help("Show all projects")
+        .accessibilityLabel("Filtered to \(name). Click to show all projects")
     }
 }
 
@@ -655,7 +655,7 @@ private struct NothingHere: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("No agent has worked here yet.")
+            Text("No sessions in this project yet.")
                 .font(Fonts.sans(12.5))
                 .foregroundStyle(Palette.muted)
             Button("New task here") { store.newAgent(in: folder) }
@@ -1224,7 +1224,7 @@ private struct UsageButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Usage: what the agents spent")
+        .help("Usage & limits")
         .accessibilityLabel("Usage")
     }
 }

@@ -761,7 +761,7 @@ function SessionScreen() {
     if (session.originalName && session.originalName !== session.name) {
       sessionMenuItems.push({
         key: "own-name",
-        label: `Use its own name, “${session.originalName}”`,
+        label: `Reset to “${session.originalName}”`,
         icon: "rotate-ccw",
         disabled: !store.daemonOnline,
         onPress: () => void store.renameSession(session.id, ""),
@@ -790,7 +790,7 @@ function SessionScreen() {
       const alerts = session.alerts === true;
       sessionMenuItems.push({
         key: "alerts",
-        label: alerts ? "Stop notifying me about it" : "Notify me about this agent",
+        label: alerts ? "Mute notifications for this agent" : "Notify me about this agent",
         icon: alerts ? "bell-off" : "bell",
         onPress: () => void store.setAgentAlerts(session.id, !alerts),
       });
@@ -2111,7 +2111,7 @@ function InterruptNote({
   const text = failed
     ? `Couldn’t stop the turn${error ? `: ${error}` : "."} Use Stop to try again.`
     : status === "delivered"
-      ? "Stop signal sent. Waiting for the agent to settle…"
+      ? "Stop signal sent. Waiting for the agent to stop…"
       : "Stopping the current turn…";
   return (
     <View
@@ -2173,7 +2173,7 @@ function DeliveryNote({
     text =
       state === "busy"
         ? "Messages wait until this turn ends — it can't be interrupted."
-        : "Messages are handed over when this agent next finishes a turn.";
+        : "Messages are delivered after the current turn finishes.";
   } else if (kind === "cursor") {
     text =
       "Cursor IDE chats are read-only here. Continue in the IDE on your Mac.";
@@ -2187,7 +2187,7 @@ function DeliveryNote({
     text = `Start this session with am ${kind} to send it messages.`;
   } else {
     text =
-      "This session is read-only here. Continue in its agent app on your Mac.";
+      "This session is read-only on mobile. Continue it on your Mac.";
   }
 
   return (
@@ -2243,7 +2243,7 @@ function MessageRow({
     if (message.notice === "limit" && !liveLimit) {
       return (
         <Appear enabled={fresh}>
-          <NoticeRow text="Hit its usage limit" />
+          <NoticeRow text="Usage limit reached" />
         </Appear>
       );
     }

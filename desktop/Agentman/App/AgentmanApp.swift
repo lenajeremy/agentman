@@ -103,7 +103,7 @@ struct AgentmanApp: App {
                         store.selection = .usage
                     }
                 }
-                Button("What Happened While I Was Away") {
+                Button("Catch-Up Summary") {
                     openWindow(id: "main")
                     store.showAway(since: store.away.last?.since ?? Date().addingTimeInterval(-3600))
                 }
@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.messageText = unsaved.count == 1
                 ? "Save the changes to \(unsaved[0].name) before quitting?"
                 : "Save the changes to \(unsaved.count) files before quitting?"
-            alert.informativeText = unsaved.count == 1 ? "Your changes are lost if you don't save them." : unsaved.map(\.path).joined(separator: "\n")
+            alert.informativeText = unsaved.count == 1 ? "Your unsaved changes will be lost if you don't save." : unsaved.map(\.path).joined(separator: "\n")
             alert.addButton(withTitle: unsaved.count == 1 ? "Save" : "Save All")
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Don't Save")

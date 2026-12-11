@@ -144,6 +144,6 @@ export async function listCommands(ask: Ask, sessionId: string): Promise<SlashCo
  *  panel can take a few seconds to settle (/usage scans first). */
 export async function runPanel(ask: Ask, sessionId: string, name: string): Promise<CommandPanel> {
   const reply = await ask({ type: "command_panel", sessionId, text: `/${name}` }, 30_000);
-  if (!reply.panel) throw new Error("The Mac did not say what the panel showed.");
+  if (!reply.panel) throw new Error("Couldn't read command output from your Mac.");
   return reply.panel;
 }

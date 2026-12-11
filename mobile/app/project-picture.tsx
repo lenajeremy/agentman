@@ -128,7 +128,7 @@ export default function ProjectPicture() {
     setProblem("");
     try {
       const event = await store.ask({ type: "read_picture", path: full, size: 256 }, 30_000);
-      if (!event.picture) throw new Error("The Mac sent no picture.");
+      if (!event.picture) throw new Error("Couldn't load the image from your Mac.");
       const fitted = await fitProjectPicture(event.picture);
       const next = await store.changePrefs({ project, picture: { data: fitted.data, type: fitted.type } });
       const kept = next.projects?.[project]?.picture;
@@ -161,8 +161,8 @@ export default function ProjectPicture() {
         <View style={styles.feed}>
           {!online ? (
             <Text style={styles.note}>
-              {fleet.hosts.length > 1 ? `${hostName(host, index)} is offline.` : "Your Mac is offline."} Its files show here
-              when it's back.
+              {fleet.hosts.length > 1 ? `${hostName(host, index)} is offline.` : "Your Mac is offline."} Files will appear
+              once it reconnects.
             </Text>
           ) : outdated ? (
             <Text style={styles.note}>Update Agentman on your Mac to choose a picture from its files.</Text>
@@ -257,18 +257,18 @@ export default function ProjectPicture() {
                 {loading && !current ? (
                   <View style={styles.loading}>
                     <Loader size={11} />
-                    <Text style={styles.loadingText}>Reading the folder…</Text>
+                    <Text style={styles.loadingText}>Loading files…</Text>
                   </View>
                 ) : null}
                 {current && current.folders.length === 0 && current.pictures.length === 0 ? (
-                  <Text style={styles.empty}>No folders in here.</Text>
+                  <Text style={styles.empty}>No subfolders.</Text>
                 ) : null}
               </CardList>
               {current && current.pictures.length === 0 ? (
                 <Text style={styles.hint}>
                   {path
-                    ? `No pictures in ${here}. A project's logo is often in its public, assets or images folder.`
-                    : "Go into a project's folder to find its logo."}
+                    ? `No images in ${here}. Project logos are often in public, assets, or images folders.`
+                    : "Open a project folder to pick an image."}
                 </Text>
               ) : null}
             </>

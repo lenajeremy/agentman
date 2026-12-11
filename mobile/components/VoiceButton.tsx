@@ -65,7 +65,7 @@ export function VoiceButton({
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        onProblem("Allow the microphone for Agentman in Settings to speak your messages.");
+        onProblem("Enable microphone access for Agentman in Settings to use voice input.");
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -73,7 +73,7 @@ export function VoiceButton({
       recorder.record();
       setPhase("recording");
     } catch (error) {
-      onProblem(error instanceof Error ? error.message : "The microphone didn't start.");
+      onProblem(error instanceof Error ? error.message : "Couldn't start recording.");
     }
   }
 
@@ -83,7 +83,7 @@ export function VoiceButton({
       await recorder.stop();
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       const uri = recorder.uri;
-      if (!uri) throw new Error("Nothing was recorded.");
+      if (!uri) throw new Error("No audio was recorded.");
       const file = new File(uri);
       const base64 = await file.base64();
       try {
@@ -93,7 +93,7 @@ export function VoiceButton({
       }
       onText(await transcribe(store.ask, base64, newFrameId()));
     } catch (error) {
-      onProblem(error instanceof Error ? error.message : "That couldn't be written out.");
+      onProblem(error instanceof Error ? error.message : "Couldn't transcribe audio.");
     } finally {
       setPhase("idle");
     }

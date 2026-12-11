@@ -79,20 +79,20 @@ export default function NoteEditor() {
       <Section>
         <Field value={title} onChangeText={setTitle} placeholder="Title" style={styles.title} />
       </Section>
-      <Section label="Who reads it">
+      <Section label="Visibility">
         <Segmented options={[{ value: "shared", label: "Shared with agents" }, { value: "private", label: "Only Agentman" }]}
           value={tier} onChange={setTier} />
         {tier === "shared" ? (
           <>
             <Divider />
-            <SwitchRow label="Every agent follows this"
-              detail="Agentman puts it in each agent's own instructions, including agents already running."
+            <SwitchRow label="Include in all agent instructions"
+              detail="Automatically synced into every agent's instructions file, including active sessions."
               value={always} onChange={setAlways} />
           </>
         ) : null}
       </Section>
-      <Section label="The note">
-        <Field value={body} onChangeText={setBody} multiline placeholder="How you like things done, or what agents should know." />
+      <Section label="Note">
+        <Field value={body} onChangeText={setBody} multiline placeholder="Add preferences, conventions, or project details…" />
       </Section>
       <Problem text={problem} />
       {original ? (

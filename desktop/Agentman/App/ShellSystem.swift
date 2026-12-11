@@ -57,7 +57,7 @@ struct MacShell: ShellSystem {
         let script = """
         do shell script "/bin/mkdir -p " & quoted form of \(Self.quote(folder)) & " && /bin/ln -sfn " & \
         quoted form of \(Self.quote(target)) & " " & quoted form of \(Self.quote(link)) \
-        with prompt \(Self.quote("Agentman wants to put the am command in \(folder), so it works in Terminal.")) \
+        with prompt \(Self.quote("Agentman needs permission to install the am command in \(folder) for Terminal.")) \
         with administrator privileges
         """
         return await MainActor.run {
@@ -65,7 +65,7 @@ struct MacShell: ShellSystem {
             NSAppleScript(source: script)?.executeAndReturnError(&error)
             guard let error else { return .linked }
             if (error[NSAppleScript.errorNumber] as? Int) == -128 { return .cancelled }
-            return .failed(error[NSAppleScript.errorMessage] as? String ?? "The link couldn't be made.")
+            return .failed(error[NSAppleScript.errorMessage] as? String ?? "Couldn't create the symlink.")
         }
     }
 

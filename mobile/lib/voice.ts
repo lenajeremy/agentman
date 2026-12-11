@@ -26,7 +26,7 @@ type Ask = (request: Request, timeoutMs?: number) => Promise<DaemonEvent>;
  */
 export async function transcribe(ask: Ask, base64: string, id: string): Promise<string> {
   const parts = voiceParts(base64);
-  if (parts.length === 0) throw new Error("Nothing was recorded.");
+  if (parts.length === 0) throw new Error("No audio was recorded.");
   for (let part = 0; part < parts.length; part++) {
     const last = part === parts.length - 1;
     // The last part waits for Celery to write it out.
@@ -36,7 +36,7 @@ export async function transcribe(ask: Ask, base64: string, id: string): Promise<
     );
     if (reply.transcript?.done) return reply.transcript.text ?? "";
   }
-  throw new Error("The recording didn't come back written out. Try again.");
+  throw new Error("Transcription failed. Try again.");
 }
 
 /** What was said, added to what is already in the box. */

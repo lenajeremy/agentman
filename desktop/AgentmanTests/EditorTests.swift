@@ -218,9 +218,9 @@ final class EditorTests: XCTestCase {
         let event = try JSONDecoder().decode(DaemonEvent.self, from: Data(json.utf8))
         let servers = try XCTUnwrap(event.languages?.servers)
         XCTAssertEqual(event.languages?.nodeSize, 196896101)
-        XCTAssertEqual(LanguagesSettings.detail(servers[0]), "gopls · on this Mac · running for agentman")
+        XCTAssertEqual(LanguagesSettings.detail(servers[0]), "gopls · installed · running for agentman")
         XCTAssertTrue(LanguagesSettings.detail(servers[1]).hasPrefix("downloaded · 28"))
-        XCTAssertEqual(LanguagesSettings.detail(servers[2]), "Pyright · downloads when first needed, about 20 MB")
+        XCTAssertEqual(LanguagesSettings.detail(servers[2]), "Pyright · downloads on first use, about 20 MB")
         XCTAssertEqual(LanguagesSettings.detail(servers[3]), "SourceKit-LSP · Swift support needs Xcode")
         XCTAssertEqual(LanguagesSettings.detail(servers[4]), "clangd · off")
     }

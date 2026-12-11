@@ -89,7 +89,7 @@ export default function PairCode() {
               />
             </View>
             {/* A typed code carries no relay: it works on Agentman's. */}
-            <Text style={styles.note}>Works with Agentman's relay. A Mac on a relay of its own: scan its code instead.</Text>
+            <Text style={styles.note}>Works with Agentman's relay. If your Mac uses a custom relay, scan its QR code instead.</Text>
           </View>
           <NameField value={name} onChange={setName} />
         </View>
@@ -108,7 +108,7 @@ export default function PairCode() {
           {busy ? <ActivityIndicator color={color.onPrimary} /> : <Text style={styles.primaryText}>Pair</Text>}
         </MotionPressable>
         <Text style={styles.caption}>
-          {whole ? "The code is used once, within 60 seconds." : `Type all ${PAIRING_CODE_LENGTH} digits to pair.`}
+          {whole ? "Codes are single-use and expire after 60 seconds." : `Type all ${PAIRING_CODE_LENGTH} digits to pair.`}
         </Text>
       </View>
     </View>

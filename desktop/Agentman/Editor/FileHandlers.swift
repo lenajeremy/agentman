@@ -20,8 +20,8 @@ enum FileHandlers {
 
         var detail: String {
             switch self {
-            case .markdown: "Double-clicking a .md file opens it in the editor, in its project."
-            case .text: "The same for .txt files."
+            case .markdown: "Open .md files in Agentman Editor by default."
+            case .text: "Open .txt files in Agentman Editor by default."
             }
         }
 

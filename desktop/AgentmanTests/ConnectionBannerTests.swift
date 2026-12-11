@@ -16,7 +16,7 @@ extension SiteShotsTests {
         XCTAssertFalse(boxes.isEmpty, "no message box")
         XCTAssertTrue(boxes.allSatisfy { !$0.isEditable }, "the message box takes messages while disconnected")
         window.orderOut(nil)
-        XCTAssertTrue(ConnectionBanner.explanation(canRestart: true).contains("until it's back"))
+        XCTAssertTrue(ConnectionBanner.explanation(canRestart: true).contains("until the daemon reconnects"))
         XCTAssertTrue(ConnectionBanner.explanation(canRestart: false).contains("am serve"))
     }
 

@@ -202,7 +202,7 @@ export default function NewTask() {
           target = made.current.launchPath;
         } else {
           const [tree] = await store.worktrees(path, copyName(text, new Set(trees.map((each) => each.name))));
-          if (!tree?.launchPath) throw new Error("Update Agentman on your Mac to start on a copy.");
+          if (!tree?.launchPath) throw new Error("Update Agentman on your Mac to start in a new worktree.");
           made.current = { from: path, launchPath: tree.launchPath };
           target = tree.launchPath;
         }
@@ -211,7 +211,7 @@ export default function NewTask() {
       const id = await store.startSession(kind, target, text.trim());
       router.replace({ pathname: "/session/[id]", params: { id, device: host?.id } });
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "The agent didn't start.";
+      const message = reason instanceof Error ? reason.message : "Couldn't start the agent.";
       setProblem(message.charAt(0).toUpperCase() + message.slice(1));
       setStarting(false);
     }
@@ -296,7 +296,7 @@ export default function NewTask() {
           onSelectionChange={(event) => setCaret(event.nativeEvent.selection.end)}
           autoFocus
           multiline
-          placeholder={path ? "What should it do? Type @ to name a file." : "What should it do?"}
+          placeholder={path ? "What should it do? Type @ to mention a file." : "What should it do?"}
           placeholderTextColor={color.hint}
           style={styles.input}
           editable={!starting}
@@ -333,8 +333,8 @@ export default function NewTask() {
         {problem ? <Text style={styles.problem}>{problem}</Text> : null}
         {!store.daemonOnline ? (
           <Text style={styles.note}>
-            {fleet.hosts.length > 1 ? `${hostName(host, hostIndex)} is offline.` : "Your Mac is offline."} A task
-            can start once it's back.
+            {fleet.hosts.length > 1 ? `${hostName(host, hostIndex)} is offline.` : "Your Mac is offline."} You can
+            start a task once it reconnects.
           </Text>
         ) : null}
       </ScrollView>
@@ -348,7 +348,7 @@ export default function NewTask() {
           pressedScale={0.96}
           style={styles.chip}
           accessibilityRole="button"
-          accessibilityLabel={name ? `Project: ${name}. Change` : "Choose where it works"}
+          accessibilityLabel={name ? `Project: ${name}. Change` : "Choose a project folder"}
         >
           {name ? (
             <ProjectMark name={name} colour={colourIndex(path)} size={22} store={store} project={chosen?.folder} />
@@ -379,7 +379,7 @@ export default function NewTask() {
             style={[styles.chip, onACopy && styles.chipOn]}
             accessibilityRole="switch"
             accessibilityState={{ checked: onACopy }}
-            accessibilityLabel="New worktree: work on a copy of the project"
+            accessibilityLabel="New worktree: isolate changes on a new branch"
           >
             <Feather name="git-branch" size={14} color={onACopy ? color.onPrimary : color.text} />
             <Text style={[styles.chipText, onACopy && styles.chipTextOn]} numberOfLines={1}>New worktree</Text>
@@ -393,7 +393,7 @@ export default function NewTask() {
         onDismiss={() => setMenu(null)}
         bottom={chipsHeight + insets.bottom + 8}
         align="left"
-        title={menu === "project" ? "Where it works" : "Which agent"}
+        title={menu === "project" ? "Project" : "Agent"}
         items={menu === "project" ? projectItems : agentItems}
       />
     </View>

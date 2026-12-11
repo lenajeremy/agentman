@@ -40,7 +40,7 @@ final class BoardTests: XCTestCase {
         let sections = sort([session("a", .busy), session("b", .idle)], waiting: ["a", "b"])
         XCTAssertEqual(sections.working.map(\.id), ["a"])
         XCTAssertEqual(sections.needsYou.map(\.id), ["b"])
-        XCTAssertEqual(sections.headline(connected: true), "1 agent is waiting on you. The rest are fine.")
+        XCTAssertEqual(sections.headline(connected: true), "1 agent is waiting on you. All others are running normally.")
         XCTAssertEqual(sections.detail, "Agent a is working.")
     }
 
@@ -88,13 +88,13 @@ final class BoardTests: XCTestCase {
 
     func testTheBriefSaysWhatTheColumnsShow() {
         let waiting = sort([session("a", .waitingInput), session("b", .waitingInput), session("c", .busy)])
-        XCTAssertEqual(waiting.headline(connected: true), "2 agents are waiting on you. The rest are fine.")
+        XCTAssertEqual(waiting.headline(connected: true), "2 agents are waiting on you. All others are running normally.")
         XCTAssertEqual(sort([session("a", .waitingInput)]).headline(connected: true), "1 agent is waiting on you.")
         XCTAssertEqual(sort([session("a", .busy)]).headline(connected: true), "Nothing needs you. 1 agent is working.")
         XCTAssertEqual(sort([session("a", .idle)]).headline(connected: true), "All quiet. Nothing needs you.")
         XCTAssertEqual(sort([]).headline(connected: true), "No agents running.")
         // Quiet is only known while connected.
-        XCTAssertEqual(sort([]).headline(connected: false), "Waiting to reach your agents.")
+        XCTAssertEqual(sort([]).headline(connected: false), "Connecting to daemon…")
         XCTAssertEqual(sort([session("a", .busy), session("b", .idle)]).detail, "Agent a is working, 1 is idle.")
     }
 
@@ -166,20 +166,20 @@ final class BoardTests: XCTestCase {
         var git = GitState(sessionId: "a", branch: "feat/x", defaultBranch: "main", ahead: 0, behind: 0, aheadOfDefault: 1, remote: "origin", changes: 2)
         XCTAssertNil(ShipCheck.reason(session: idle, git: git, check: nil))
         XCTAssertEqual(ShipCheck.summary(git), "feat/x · 2 changed files")
-        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: Verification(sessionId: "a", state: "failed", updatedAt: 1)), "Its tests fail")
+        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: Verification(sessionId: "a", state: "failed", updatedAt: 1)), "Tests failing")
         var busy = idle
         busy.state = .busy
         XCTAssertEqual(ShipCheck.reason(session: busy, git: git, check: nil), "Still working")
         XCTAssertEqual(ShipCheck.reason(session: idle, git: nil, check: nil), "Not in a git repository")
         git.branch = "main"
-        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "On main, which is yours to push")
+        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "On protected branch main")
         git.branch = "feat/x"
         git.upstream = "origin/main"
-        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "Tracks origin/main, which is yours to push")
+        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "Tracks protected branch origin/main")
         git.upstream = nil
         XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: Verification(sessionId: "a", state: "checking", updatedAt: 1)), "Still being checked")
         git.behind = 1
-        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "Behind its upstream")
+        XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "Behind upstream")
         git.behind = 0
         git.remote = nil
         XCTAssertEqual(ShipCheck.reason(session: idle, git: git, check: nil), "No remote to push to")

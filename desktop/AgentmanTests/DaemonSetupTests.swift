@@ -248,7 +248,7 @@ final class DaemonSetupTests: XCTestCase {
         XCTAssertEqual(DaemonSetup.outcome(summary: nil, steps: [], exit: crashed, log: "/l"),
                        .failed(DaemonSetup.Failure(message: "Unexpected argument \"-app-version\"", step: nil, log: "/l")))
         XCTAssertEqual(DaemonSetup.outcome(summary: nil, steps: [], exit: ProgramExit(status: 9, error: ""), log: "/l"),
-                       .failed(DaemonSetup.Failure(message: "am setup stopped without saying why.", step: nil, log: "/l")))
+                       .failed(DaemonSetup.Failure(message: "am setup exited without reporting an error.", step: nil, log: "/l")))
     }
 
     // MARK: Settings
@@ -263,29 +263,29 @@ final class DaemonSetupTests: XCTestCase {
         XCTAssertEqual(status(nil, allowed: false), DaemonSetup.ServeStatus(version: "Not connected"))
 
         let current = status(DaemonInfo(version: "0.39.0", apiLevel: 1, install: "managed", latest: "0.39.0", behind: 0, upgrade: "am upgrade"))
-        XCTAssertEqual(current.detail, "Run by Agentman for Mac from ~/.agentman/bin/am. Up to date.")
+        XCTAssertEqual(current.detail, "Managed by Agentman at ~/.agentman/bin/am. Up to date.")
         XCTAssertNil(current.action)
 
         // Behind the newest release: am upgrade, from here.
         let behind = status(DaemonInfo(version: "0.39.0", apiLevel: 1, install: "managed", latest: "0.40.0", behind: 1, upgrade: "am upgrade"))
-        XCTAssertEqual(behind.detail, "Run by Agentman for Mac from ~/.agentman/bin/am. 0.40.0 is out.")
+        XCTAssertEqual(behind.detail, "Managed by Agentman at ~/.agentman/bin/am. Version 0.40.0 is available.")
         XCTAssertEqual(behind.action, .upgrade)
 
         // Behind the app: am setup brings it to the app's.
         let older = status(DaemonInfo(version: "0.38.0", apiLevel: 1, install: "managed"), managed: AmVersion(version: "0.38.0"))
-        XCTAssertEqual(older.detail, "Run by Agentman for Mac from ~/.agentman/bin/am. This app carries 0.39.0.")
+        XCTAssertEqual(older.detail, "Managed by Agentman at ~/.agentman/bin/am. App includes 0.39.0.")
         XCTAssertEqual(older.action, .setUp("Upgrade"))
 
         // Too old for the app, from Homebrew: the app's copy takes over.
         let tooOld = status(DaemonInfo(version: "0.37.0", install: "homebrew"), managed: nil)
-        XCTAssertEqual(tooOld.detail, "Installed with Homebrew. Too old for this version of the app; the app's own copy takes its place.")
+        XCTAssertEqual(tooOld.detail, "Installed with Homebrew. Too old for this app version; upgrading switches to the bundled copy.")
         XCTAssertEqual(tooOld.action, .setUp("Upgrade"))
 
         // Homebrew's, current for the app but behind its release: Homebrew
         // upgrades it, from a terminal, as before.
         let brew = status(DaemonInfo(version: "0.39.0", apiLevel: 1, install: "homebrew", latest: "0.40.0", behind: 1,
                                      upgrade: "brew upgrade --cask lenajeremy/agentman/agentman"), managed: nil)
-        XCTAssertEqual(brew.detail, "0.40.0 is out. Run brew upgrade --cask lenajeremy/agentman/agentman in a terminal.")
+        XCTAssertEqual(brew.detail, "Version 0.40.0 is available. Run brew upgrade --cask lenajeremy/agentman/agentman in Terminal.")
         XCTAssertEqual(brew.action, .copy("brew upgrade --cask lenajeremy/agentman/agentman"))
 
         // A newer daemon than the app is left be.
@@ -347,7 +347,7 @@ final class DaemonSetupTests: XCTestCase {
         XCTAssertEqual(DaemonSetup.find("am", in: [first, second])?.path, am, "a folder called am is no program")
         XCTAssertNil(DaemonSetup.find("tmux", in: [first, second]))
         XCTAssertEqual(DaemonSetup.origin("/opt/homebrew/Caskroom/agentman/0.39.0/am"), "from Homebrew")
-        XCTAssertEqual(DaemonSetup.origin("/Applications/Agentman.app/Contents/Helpers/am"), "inside an app")
+        XCTAssertEqual(DaemonSetup.origin("/Applications/Agentman.app/Contents/Helpers/am"), "bundled in app")
         XCTAssertEqual(DaemonSetup.origin("/usr/local/lib/node_modules/agentman/bin/am"), "from npm")
     }
 
@@ -357,7 +357,7 @@ final class DaemonSetupTests: XCTestCase {
         let brew = try folder("brew"), local = try folder("local")
         let shell = FakeShell(path: [brew, local, "/usr/bin"])
         let setup = setup(am: am, shell: shell, brew: brew, local: local)
-        XCTAssertEqual(setup.commandStatus().detail, "Looking…")
+        XCTAssertEqual(setup.commandStatus().detail, "Checking…")
         await setup.lookAtShell()
         let before = setup.commandStatus()
         XCTAssertEqual(before.installTo, brew)
@@ -378,7 +378,7 @@ final class DaemonSetupTests: XCTestCase {
         let shell = FakeShell(path: [local, "/usr/bin"])
         let setup = setup(am: am, shell: shell, brew: home.appendingPathComponent("no-brew").path, local: local)
         await setup.lookAtShell()
-        XCTAssertTrue(setup.commandStatus().detail.hasSuffix("and asks for your password once."), setup.commandStatus().detail)
+        XCTAssertTrue(setup.commandStatus().detail.hasSuffix("(requires administrator password)."), setup.commandStatus().detail)
         await setup.installCommand()
         XCTAssertEqual(shell.links.map(\.admin), [true])
         XCTAssertTrue(setup.commandStatus().installed)
@@ -415,7 +415,7 @@ final class DaemonSetupTests: XCTestCase {
         let setup = setup(am: am, shell: FakeShell(path: [brew, local]), brew: brew, local: local)
         await setup.lookAtShell()
         let status = setup.commandStatus()
-        XCTAssertEqual(status.detail, "\(theirs), installed with the install script or by hand. It works with the app's am serve.")
+        XCTAssertEqual(status.detail, "\(theirs) (installed manually). Compatible with the app's daemon.")
         XCTAssertNil(status.installTo)
 
         // An am the PATH doesn't reach is left as it is.
@@ -426,7 +426,7 @@ final class DaemonSetupTests: XCTestCase {
         await other.lookAtShell()
         await other.installCommand()
         XCTAssertEqual(shell.links, [])
-        XCTAssertEqual(other.commandStatus().problem, "There is already an am at \(hidden)/am, which your PATH doesn't reach.")
+        XCTAssertEqual(other.commandStatus().problem, "An am binary already exists at \(hidden)/am, which isn't in your PATH.")
     }
 
     func testTmuxIsLookedForOnPathAndWhereItUsuallyIs() async throws {

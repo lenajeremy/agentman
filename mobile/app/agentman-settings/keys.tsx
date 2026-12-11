@@ -32,10 +32,10 @@ export default function KeysSettings() {
   return (
     <SettingsPage
       title="Keys"
-      intro="API keys Agentman gives to agents that ask for them, as the environment variable each is named for."
+      intro="API keys Agentman provides to agents as environment variables when requested."
       action={<TopAction label="New key" onPress={() => router.push("/agentman-settings/key")} />}
     >
-      <Section footer="A key's value is set in Agentman on your Mac, and never leaves it: typed here, it would pass through the relay.">
+      <Section footer="Set key values in Agentman on your Mac. Values stay on your Mac and never pass through the relay.">
         {manager.keys.length === 0 ? <Text style={styles.empty}>No keys yet.</Text> : null}
         {manager.keys.map((key, index) => (
           <View key={key.name}>

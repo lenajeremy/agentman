@@ -45,12 +45,12 @@ struct TerminalPanel: View {
                             .controlSize(.small)
                     }
                     if store.splitPartner(of: store.activeTerminalID) == nil {
-                        EditorBarButton(help: "Split the terminal: a new shell beside this one") { store.splitTerminal() } label: {
+                        EditorBarButton(help: "Split terminal right") { store.splitTerminal() } label: {
                             Image(systemName: "square.split.2x1").font(.system(size: 12))
                         }
                         .disabled(store.activeTerminal == nil)
                     } else {
-                        EditorBarButton(help: "Close the shell on the right", on: true) { store.unsplitTerminal() } label: {
+                        EditorBarButton(help: "Close right split", on: true) { store.unsplitTerminal() } label: {
                             Image(systemName: "square.split.2x1.fill").font(.system(size: 12))
                         }
                     }
@@ -60,7 +60,7 @@ struct TerminalPanel: View {
                         }
                     }
                     if let hide {
-                        EditorBarButton(help: "Hide the terminal (⌃`)", action: hide) {
+                        EditorBarButton(help: "Hide terminal (⌃`)", action: hide) {
                             Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
                         }
                     }
@@ -119,10 +119,10 @@ struct TerminalMove {
     let help: String
     let action: () -> Void
 
-    @MainActor static let toBottom = TerminalMove(symbol: "rectangle.bottomhalf.inset.filled", help: "Move the terminal under the conversation") {
+    @MainActor static let toBottom = TerminalMove(symbol: "rectangle.bottomhalf.inset.filled", help: "Dock terminal at bottom") {
         RightPanel.dockTerminal(.bottom)
     }
-    @MainActor static let toSide = TerminalMove(symbol: "rectangle.righthalf.inset.filled", help: "Move the terminal into the side panel") {
+    @MainActor static let toSide = TerminalMove(symbol: "rectangle.righthalf.inset.filled", help: "Dock terminal on side") {
         RightPanel.dockTerminal(.side)
     }
 }
@@ -159,7 +159,7 @@ private struct TerminalTab: View {
             .buttonStyle(.plain)
             .onHover { hoveringClose = $0 }
             .opacity(hovering || active ? 1 : 0)
-            .help("Stop this shell and close it")
+            .help("Close terminal")
         }
         .padding(.leading, 11)
         .padding(.trailing, 7)
@@ -247,7 +247,7 @@ final class TerminalContainer: NSView {
     var wantsKeyboard = false
 
     private lazy var elsewhere: NSTextField = {
-        let label = NSTextField(labelWithString: "Open in another window. Click to show it here.")
+        let label = NSTextField(labelWithString: "Open in another window. Click to move here.")
         label.font = .systemFont(ofSize: 12)
         label.textColor = .secondaryLabelColor
         label.alignment = .center

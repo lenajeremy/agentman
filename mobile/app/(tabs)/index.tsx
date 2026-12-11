@@ -384,8 +384,8 @@ function Calm({ agents, onProjects, onStart }: { agents: number; onProjects(): v
       <Text style={styles.calmTitle}>Nothing needs you</Text>
       <Text style={styles.calmDetail}>
         {agents === 0
-          ? "No agents are running. Start a task and it shows here while it works."
-          : "No agent is working or waiting on you. I'll tell you when one is."}
+          ? "No agents are running. Start a task to track its progress here."
+          : "No agents are running or waiting for input."}
       </Text>
       <View style={styles.calmActions}>
         <MotionPressable onPress={onStart} pressedScale={0.95} style={styles.calmPrimary} accessibilityRole="button">
