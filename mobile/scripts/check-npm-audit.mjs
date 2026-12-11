@@ -32,6 +32,12 @@ const allowedAdvisories = new Set([
   // match the project's own patterns at build time; both require ^10.2.2 in
   // their latest releases, and the fix is in 11.0.1.
   "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+  // minimatch >=7.4.0 <=11.0.7: minimatch.escape() output can match more or
+  // less than the literal input. Reached only through @expo/fingerprint, which
+  // matches the project's own ignore paths at build time and never calls
+  // escape(). Its latest release (0.22.0) requires ^10.2.6, and the fix is in
+  // 11.0.8.
+  "https://github.com/advisories/GHSA-c859-jr93-m5j4",
 ]);
 
 const audit = spawnSync("npm", ["audit", "--omit=dev", "--json"], {
