@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lenajeremy/agentman/internal/daemon"
+	"github.com/lenajeremy/agentman/internal/hook"
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
@@ -42,6 +44,15 @@ func TestCheckingARelay(t *testing.T) {
 		_, _ = w.Write([]byte(`<html>hello</html>`))
 	}))
 	defer notRelay.Close()
+	genericHealth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Same /health body as Agentman's own local hook server and generic APIs.
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer genericHealth.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, relay.URL+"/health", http.StatusFound)
+	}))
+	defer redirect.Close()
 
 	ok := checkRelay(context.Background(), relay.Client(), relay.URL)
 	if !ok.OK || ok.Version != "0.51.1" || ok.Error != "" {
@@ -50,10 +61,16 @@ func TestCheckingARelay(t *testing.T) {
 	if other := checkRelay(context.Background(), notRelay.Client(), notRelay.URL); other.OK || !strings.Contains(other.Error, "not as an Agentman relay") {
 		t.Fatalf("not a relay: %+v", other)
 	}
-	if gone := checkRelay(context.Background(), http.DefaultClient, "http://127.0.0.1:1"); gone.OK || gone.Error != "It doesn't answer." {
+	if generic := checkRelay(context.Background(), genericHealth.Client(), genericHealth.URL); generic.OK || !strings.Contains(generic.Error, "not as an Agentman relay") {
+		t.Fatalf("generic /health must not pass as a relay: %+v", generic)
+	}
+	if bounced := checkRelay(context.Background(), nil, redirect.URL); bounced.OK || !strings.Contains(bounced.Error, "not as an Agentman relay") {
+		t.Fatalf("a redirect must not pass as a relay: %+v", bounced)
+	}
+	if gone := checkRelay(context.Background(), nil, "http://127.0.0.1:1"); gone.OK || gone.Error != "It doesn't answer." {
 		t.Fatalf("nothing there: %+v", gone)
 	}
-	if bad := checkRelay(context.Background(), http.DefaultClient, "ftp://relay.example.com"); bad.OK || bad.Error == "" {
+	if bad := checkRelay(context.Background(), nil, "ftp://relay.example.com"); bad.OK || bad.Error == "" {
 		t.Fatalf("not an address: %+v", bad)
 	}
 }
@@ -97,6 +114,18 @@ func TestSwitchingTheRelayLetsThePairedDevicesGoAndSavesIt(t *testing.T) {
 		t.Fatalf("paired devices let go: identities %d, devices %v", newIdentities, devices.List())
 	}
 
+	// Switching back to the live relay before the daemon restarts reverts
+	// the pending choice saved in config.json.
+	if revert := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: ""}); revert.Type != protocol.EvtRelay || len(saved) != 2 || saved[1] != "" {
+		t.Fatalf("reverting before restart: %+v %v", revert, saved)
+	}
+
+	// Switching with no paired devices still rotates the relay identity.
+	beforeEmpty := newIdentities
+	if switchedAgain := ask(protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay2.mycompany.dev"}); switchedAgain.Type != protocol.EvtRelay || newIdentities != beforeEmpty+1 {
+		t.Fatalf("empty devices still rotate identity: %+v identities %d -> %d", switchedAgain, beforeEmpty, newIdentities)
+	}
+
 	// Back to Agentman's, from a custom relay: saved as nothing.
 	back := deviceRequests(nil, nil, devices, "https://relay.mycompany.dev", hooks)
 	if done := back(context.Background(), "local:1", protocol.Request{Type: protocol.ReqSetRelay}); done.Type != protocol.EvtRelay || saved[len(saved)-1] != "" {
@@ -114,13 +143,63 @@ func TestSwitchingTheRelayLetsThePairedDevicesGoAndSavesIt(t *testing.T) {
 	}
 }
 
+func TestRelaySwitchFailureLeavesStateConsistent(t *testing.T) {
+	okCheck := func(url string) protocol.RelayInfo {
+		normal, _ := normalizeRelayURL(url)
+		return protocol.RelayInfo{URL: normal, OK: true, Default: sameRelay(normal, DefaultRelay)}
+	}
+
+	// A save failure must not wipe paired devices or rotate identity.
+	devices := daemon.NewDevices(filepath.Join(t.TempDir(), "devices.json"))
+	devices.Named("phone", protocol.DeviceInfo{Name: "iPhone"})
+	identities := 0
+	failSave := deviceRequests(nil, nil, devices, DefaultRelay, &deviceHooks{
+		newIdentity: func() (string, error) { identities++; return "new", nil },
+		saveRelay:   func(string) error { return errors.New("disk full") },
+		checkRelay:  okCheck,
+	})
+	if res := failSave(context.Background(), "local:1", protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay.mycompany.dev"}); res.Type != protocol.EvtError || identities != 0 || len(devices.List()) != 1 {
+		t.Fatalf("save failure touched pairings: %+v identities=%d devices=%v", res, identities, devices.List())
+	}
+
+	// An identity failure rolls back config.json to the previous relay.
+	var saved []string
+	failIdentity := deviceRequests(nil, nil, devices, "https://old.mycompany.dev", &deviceHooks{
+		newIdentity: func() (string, error) { return "", errors.New("keychain locked") },
+		saveRelay:   func(url string) error { saved = append(saved, url); return nil },
+		checkRelay:  okCheck,
+	})
+	if res := failIdentity(context.Background(), "local:1", protocol.Request{Type: protocol.ReqSetRelay, RelayURL: "relay.mycompany.dev"}); res.Type != protocol.EvtError {
+		t.Fatalf("expected error: %+v", res)
+	}
+	if len(saved) != 2 || saved[0] != "https://relay.mycompany.dev" || saved[1] != "https://old.mycompany.dev" {
+		t.Fatalf("expected rollback to previous relay, got %v", saved)
+	}
+}
+
 func TestSavingTheRelayKeepsTheRestOfTheConfig(t *testing.T) {
 	home := t.TempDir()
+	cfg, err := hook.LoadConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.HookAddr = "127.0.0.1:8799"
+	cfg.NoAgentTools = true
+	if err := hook.SaveConfig(home, cfg); err != nil {
+		t.Fatal(err)
+	}
 	if err := saveRelay(home, "https://relay.mycompany.dev"); err != nil {
 		t.Fatal(err)
 	}
 	if got := savedRelay(home); got != "https://relay.mycompany.dev" {
 		t.Fatalf("saved %q", got)
+	}
+	after, err := hook.LoadConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Token != cfg.Token || after.HookAddr != cfg.HookAddr || !after.NoAgentTools {
+		t.Fatalf("saveRelay lost config fields: before=%+v after=%+v", cfg, after)
 	}
 	if err := saveRelay(home, ""); err != nil || savedRelay(home) != "" {
 		t.Fatalf("cleared: %v %q", err, savedRelay(home))

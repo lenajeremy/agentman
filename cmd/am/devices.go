@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"net/http"
+	"sync"
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/daemon"
@@ -41,6 +41,8 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 	if hooks == nil {
 		hooks = &deviceHooks{}
 	}
+	var mu sync.Mutex
+	var pendingRelay string
 	return func(ctx context.Context, from string, req protocol.Request) protocol.Event {
 		switch req.Type {
 		case protocol.ReqPairCode:
@@ -67,8 +69,12 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 		case protocol.ReqDevices:
 			return protocol.Event{Type: protocol.EvtDevices, Devices: devices.List()}
 		case protocol.ReqRemoveDevice:
+			mu.Lock()
+			defer mu.Unlock()
 			return removeDevice(req.DeviceID, client, devices, hooks)
 		case protocol.ReqResetPairings:
+			mu.Lock()
+			defer mu.Unlock()
 			return resetPairings(client, devices, hooks)
 		case protocol.ReqRelay:
 			return relayInfo(relayURL, hooks.relayFixedBy)
@@ -79,7 +85,10 @@ func deviceRequests(next handler, client *daemon.Client, devices *daemon.Devices
 			if hooks.saveRelay == nil {
 				return protocol.Event{Type: protocol.EvtError, Error: "Switching the relay needs am serve to be this Mac's own."}
 			}
-			return setRelay(ctx, req, relayURL, hooks.relayFixedBy, func(url string) protocol.RelayInfo { return check(ctx, hooks, url) },
+			mu.Lock()
+			defer mu.Unlock()
+			return setRelay(ctx, req, relayURL, hooks.relayFixedBy, &pendingRelay,
+				func(url string) protocol.RelayInfo { return check(ctx, hooks, url) },
 				hooks.saveRelay, client, devices, hooks)
 		}
 		return next(ctx, from, req)
@@ -168,5 +177,5 @@ func check(ctx context.Context, hooks *deviceHooks, url string) protocol.RelayIn
 	if hooks.checkRelay != nil {
 		return hooks.checkRelay(url)
 	}
-	return checkRelay(ctx, http.DefaultClient, url)
+	return checkRelay(ctx, relayCheckClient, url)
 }

@@ -18,10 +18,22 @@ import (
 // Mac app's form waiting.
 const relayCheckTimeout = 6 * time.Second
 
-// relayHealth is what a relay's /health says.
+// relayCheckClient probes /health without following redirects: a redirecting
+// host can't accept the daemon's WebSocket upgrade and shouldn't be mistaken
+// for a relay (or used to bounce a probe to another address).
+var relayCheckClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+// relayHealth is what a relay's /health says. Checking storage == "none"
+// distinguishes an Agentman relay from unrelated services (including the
+// daemon's own local hook server) that also answer /health with status "ok".
 type relayHealth struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
+	Storage string `json:"storage"`
 }
 
 // relayInfo answers ReqRelay: the relay in use, and what chose it when the
@@ -43,6 +55,9 @@ func checkRelay(ctx context.Context, client *http.Client, raw string) protocol.R
 	if err != nil {
 		return protocol.RelayInfo{URL: strings.TrimSpace(raw), Error: sentence(err.Error())}
 	}
+	if client == nil {
+		client = relayCheckClient
+	}
 	info := protocol.RelayInfo{URL: url, Default: sameRelay(url, DefaultRelay)}
 	ctx, cancel := context.WithTimeout(ctx, relayCheckTimeout)
 	defer cancel()
@@ -59,7 +74,8 @@ func checkRelay(ctx context.Context, client *http.Client, raw string) protocol.R
 	defer response.Body.Close()
 	var health relayHealth
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
-	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &health) != nil || health.Status != "ok" {
+	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &health) != nil ||
+		health.Status != "ok" || health.Storage != "none" {
 		info.Error = "It answers, but not as an Agentman relay."
 		return info
 	}
@@ -68,11 +84,12 @@ func checkRelay(ctx context.Context, client *http.Client, raw string) protocol.R
 	return info
 }
 
-// setRelay answers ReqSetRelay: the relay is checked, the devices paired on
-// the current one are let go (their pairing can't move), and the choice is
-// saved for the next start, which the Mac app makes at once.
-func setRelay(ctx context.Context, req protocol.Request, current, fixedBy string, check func(string) protocol.RelayInfo,
-	save func(string) error, client *daemon.Client, devices *daemon.Devices, hooks *deviceHooks) protocol.Event {
+// setRelay answers ReqSetRelay: the relay is checked, the choice is saved for
+// the next start (which the Mac app makes at once), and the devices paired on
+// the current relay are let go (their pairing can't move).
+func setRelay(ctx context.Context, req protocol.Request, current, fixedBy string, pending *string,
+	check func(string) protocol.RelayInfo, save func(string) error,
+	client *daemon.Client, devices *daemon.Devices, hooks *deviceHooks) protocol.Event {
 	if fixedBy != "" {
 		return protocol.Event{Type: protocol.EvtError, Error: fmt.Sprintf("This Mac's relay is set by %s, so change it there.", fixedBy)}
 	}
@@ -83,27 +100,49 @@ func setRelay(ctx context.Context, req protocol.Request, current, fixedBy string
 	info := check(target)
 	if !info.OK {
 		reason := strings.TrimSuffix(info.Error, ".")
-		if reason != "" {
-			reason = strings.ToLower(reason[:1]) + reason[1:]
+		if reason == "" {
+			return protocol.Event{Type: protocol.EvtError, Error: "That relay can't be used."}
 		}
+		reason = strings.ToLower(reason[:1]) + reason[1:]
 		return protocol.Event{Type: protocol.EvtError, Error: "That relay can't be used: " + reason + "."}
-	}
-	if current != "" && sameRelay(info.URL, current) {
-		return relayInfo(current, "")
-	}
-	// A new identity even with no device listed: one this Mac lost track
-	// of mustn't come back if it returns to the old relay.
-	if devices != nil {
-		if reset := resetPairings(client, devices, hooks); reset.Type == protocol.EvtError {
-			return reset
-		}
 	}
 	saved := info.URL
 	if info.Default {
 		saved = ""
 	}
+	if current != "" && sameRelay(info.URL, current) {
+		// If an earlier switch in this process saved another relay and the
+		// daemon wasn't restarted yet, put config.json back to the live one.
+		if pending != nil && *pending != "" {
+			if err := save(saved); err != nil {
+				return protocol.Event{Type: protocol.EvtError, Error: "Couldn't save the relay: " + err.Error() + "."}
+			}
+			*pending = ""
+		}
+		return relayInfo(current, "")
+	}
+	if devices != nil && (hooks == nil || hooks.newIdentity == nil) {
+		return protocol.Event{Type: protocol.EvtError, Error: "Resetting pairings needs am serve to be this Mac's own."}
+	}
+	// Save before letting pairings go, so a write failure leaves existing
+	// pairings untouched; roll back if resetting pairings fails.
+	previous := current
+	if previous == "" || sameRelay(previous, DefaultRelay) {
+		previous = ""
+	}
 	if err := save(saved); err != nil {
 		return protocol.Event{Type: protocol.EvtError, Error: "Couldn't save the relay: " + err.Error() + "."}
+	}
+	// A new identity even with no device listed: one this Mac lost track
+	// of mustn't come back if it returns to the old relay.
+	if devices != nil {
+		if reset := resetPairings(client, devices, hooks); reset.Type == protocol.EvtError {
+			_ = save(previous)
+			return reset
+		}
+	}
+	if pending != nil {
+		*pending = info.URL
 	}
 	return protocol.Event{Type: protocol.EvtRelay, Relay: &info}
 }

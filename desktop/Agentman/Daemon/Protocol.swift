@@ -560,7 +560,7 @@ struct RelayInfo: Codable, Sendable, Equatable {
 
     /// The address without its scheme, as it is said.
     var host: String {
-        url.replacingOccurrences(of: "^[a-z]+://", with: "", options: .regularExpression)
+        url.replacingOccurrences(of: "^[a-z]+://", with: "", options: [.regularExpression, .caseInsensitive])
     }
 }
 

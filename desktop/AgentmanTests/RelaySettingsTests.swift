@@ -35,7 +35,10 @@ final class RelaySettingsTests: XCTestCase {
         XCTAssertTrue(RelayCard.detail(Self.own).hasPrefix("relay.mycompany.dev, your own."))
         XCTAssertEqual(RelayCard.detail(RelayInfo(url: "https://env.example.com", fixedBy: "AGENTMAN_RELAY")),
                        "env.example.com, set by AGENTMAN_RELAY. Change it there.")
+        XCTAssertEqual(RelayInfo(url: "HTTPS://Relay.MyCompany.Dev").host, "Relay.MyCompany.Dev")
         XCTAssertTrue(RelayCard.detail(RelayInfo(url: "", off: true)).hasPrefix("Off"))
+        XCTAssertEqual(RelayCard.detail(RelayInfo(url: "", fixedBy: "the -relay flag", off: true)),
+                       "Off, set by the -relay flag. This Mac runs without a relay, so your phones can't reach it.")
 
         var answered = Self.own
         answered.ok = true
@@ -54,6 +57,9 @@ final class RelaySettingsTests: XCTestCase {
         XCTAssertEqual(RelayCard.warning(phones: 0), "Typing the code only works with Agentman's relay; with your own, scan it.")
         XCTAssertTrue(RelayCard.warning(phones: 1).hasPrefix("Your phone will lose this Mac until it scans"))
         XCTAssertTrue(RelayCard.warning(phones: 2).hasPrefix("Your 2 phones will lose this Mac until they scan"))
+        XCTAssertTrue(RelayCard.goingBack(phones: 0).contains("Agentman's relay"))
+        XCTAssertTrue(RelayCard.goingBack(phones: 1).hasPrefix("Your phone will lose this Mac until it pairs again"))
+        XCTAssertTrue(RelayCard.goingBack(phones: 2).hasPrefix("Your 2 phones will lose this Mac until they pair again"))
     }
 
     // MARK: Pictures
@@ -65,6 +71,8 @@ final class RelaySettingsTests: XCTestCase {
         answered.ok = true
         answered.version = "0.51.1"
         let refused = RelayInfo(url: "https://example.com", error: "It answers, but not as an Agentman relay.")
+        let longError = RelayInfo(url: "http://relay.mycompany.dev",
+                                  error: "Plaintext relay transport is allowed only on loopback; use HTTPS for relay.mycompany.dev.")
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
             for (name, relay, card) in [
@@ -72,7 +80,9 @@ final class RelaySettingsTests: XCTestCase {
                 ("own", Self.own, RelayCard()),
                 ("fixed", RelayInfo(url: "https://env.example.com", fixedBy: "AGENTMAN_RELAY"), RelayCard()),
                 ("form", Self.agentmans, RelayCard(editing: "https://relay.mycompany.dev", checked: answered)),
+                ("form-change", Self.own, RelayCard(editing: "https://relay.mycompany.dev", checked: answered)),
                 ("form-refused", Self.agentmans, RelayCard(editing: "https://example.com", checked: refused)),
+                ("form-long-error", Self.agentmans, RelayCard(editing: "http://relay.mycompany.dev", checked: longError)),
                 ("form-empty", Self.agentmans, RelayCard(editing: "", problem: nil)),
             ] {
                 let store = try store()

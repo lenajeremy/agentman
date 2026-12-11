@@ -11,12 +11,18 @@ struct RelayCard: View {
     /// The last answer, and the address it was for.
     @State private var checked: RelayInfo?
     @State private var checkedAddress: String
+    @State private var checkAttempt = 0
     @State private var switching = false
     @State private var confirmingBack = false
     @State private var problem: String?
     @FocusState private var focused: Bool
     /// False for pictures, which hold what they show.
     private let asks: Bool
+
+    private struct CheckKey: Equatable {
+        var address: String
+        var attempt: Int
+    }
 
     init(editing address: String? = nil, checked: RelayInfo? = nil, problem: String? = nil) {
         _editing = State(initialValue: address != nil)
@@ -31,6 +37,11 @@ struct RelayCard: View {
         if let relay = store.relay {
             PhoneCard {
                 if editing { form(relay) } else { row(relay) }
+            }
+            .onChange(of: relay) { _, updated in
+                if editing, updated.fixedBy != nil || updated.off == true {
+                    close()
+                }
             }
         }
     }
@@ -78,10 +89,12 @@ struct RelayCard: View {
         HStack(alignment: .top, spacing: 12) {
             glyph
             VStack(alignment: .leading, spacing: 0) {
-                Text("Use your own relay")
+                Text(relay.isOwn ? "Change relay server" : "Use your own relay")
                     .font(Fonts.sans(13.5, .semibold))
                     .foregroundStyle(Palette.text)
-                Text("Your phones will reach this Mac through it instead of Agentman's.")
+                Text(relay.isOwn
+                    ? "Your phones will reach this Mac through the new address."
+                    : "Your phones will reach this Mac through it instead of Agentman's.")
                     .font(Fonts.sans(12))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -90,7 +103,8 @@ struct RelayCard: View {
                     .font(Fonts.sans(12, .medium))
                     .foregroundStyle(Palette.text)
                     .padding(.top, 14)
-                TextField("", text: $address, prompt: Text("https://relay.example.com").foregroundStyle(Palette.faint))
+                // Verbatim: as a localized key, the example URL renders as a blue underlined link.
+                TextField("", text: $address, prompt: Text(verbatim: "https://relay.example.com").foregroundStyle(Palette.faint))
                     .textFieldStyle(.plain)
                     .font(Fonts.mono(13))
                     .foregroundStyle(Palette.text)
@@ -112,7 +126,7 @@ struct RelayCard: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.muted)
                         .padding(.top, 1)
-                    Text(Self.warning(phones: phones))
+                    Text(checked?.isDefault == true ? Self.goingBack(phones: phones) : Self.warning(phones: phones))
                         .font(Fonts.sans(12))
                         .foregroundStyle(Palette.textSecondary)
                         .lineSpacing(2)
@@ -146,24 +160,52 @@ struct RelayCard: View {
         }
         .padding(14)
         .onAppear { if asks { focused = true } }
-        .task(id: address) { await check() }
+        .onChange(of: address) { _, next in
+            problem = nil
+            checkAttempt = 0
+            if next.trimmingCharacters(in: .whitespaces).isEmpty {
+                checked = nil
+                checkedAddress = ""
+            }
+        }
+        .task(id: CheckKey(address: address.trimmingCharacters(in: .whitespaces), attempt: checkAttempt)) {
+            await check()
+        }
     }
 
     /// What asking the address said: nothing until there is one, then
     /// checking, then whether it answers.
     @ViewBuilder private func checkLine(_ relay: RelayInfo) -> some View {
         let typed = address.trimmingCharacters(in: .whitespaces)
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             if typed.isEmpty {
                 Text("Where your relay runs, as your phones would reach it.")
                     .foregroundStyle(Palette.faint)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let checked, checkedAddress == typed {
                 if checked.ok == true {
                     Image(systemName: "checkmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.ok)
-                    Text(Self.answer(checked, current: relay)).foregroundStyle(Palette.textSecondary)
+                    Text(Self.answer(checked, current: relay))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Image(systemName: "xmark").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Palette.errorText)
-                    Text(checked.error ?? "It doesn't answer.").foregroundStyle(Palette.errorText)
+                    Text(checked.error ?? "It doesn't answer.")
+                        .foregroundStyle(Palette.errorText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if !switching {
+                        Button("Try again") {
+                            self.checked = nil
+                            checkedAddress = ""
+                            checkAttempt += 1
+                        }
+                        .buttonStyle(.plain)
+                        .font(Fonts.sans(12, .medium))
+                        .foregroundStyle(Palette.textSecondary)
+                        .underline()
+                        .fixedSize()
+                    }
                 }
             } else {
                 Loader(size: 9)
@@ -171,7 +213,7 @@ struct RelayCard: View {
             }
         }
         .font(Fonts.sans(12))
-        .frame(height: 16, alignment: .leading)
+        .frame(minHeight: 16, alignment: .leading)
     }
 
     private var glyph: some View {
@@ -196,6 +238,7 @@ struct RelayCard: View {
         address = prefill
         checked = nil
         checkedAddress = ""
+        checkAttempt = 0
         problem = nil
         editing = true
     }
@@ -204,16 +247,20 @@ struct RelayCard: View {
         editing = false
         address = ""
         checked = nil
+        checkedAddress = ""
+        checkAttempt = 0
         problem = nil
     }
 
-    /// Asks the address once typing pauses.
+    /// Asks the address once typing pauses (or immediately on an explicit retry).
     private func check() async {
         guard asks else { return }
         let typed = address.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else { return }
-        try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled else { return }
+        if checkAttempt == 0 {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+        }
         let answer = await store.checkRelay(typed)
         guard !Task.isCancelled else { return }
         checked = answer
@@ -236,6 +283,9 @@ struct RelayCard: View {
 
     static func detail(_ relay: RelayInfo) -> String {
         if relay.off == true {
+            if let fixedBy = relay.fixedBy {
+                return "Off, set by \(fixedBy). This Mac runs without a relay, so your phones can't reach it."
+            }
             return "Off: this Mac runs without one, so your phones can't reach it."
         }
         if let fixedBy = relay.fixedBy {

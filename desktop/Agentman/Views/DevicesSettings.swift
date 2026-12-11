@@ -79,10 +79,15 @@ struct DevicesSettings: View {
                 ResetPairingsRow()
             }
         }
-        .task {
-            guard shown == nil, relay == nil else { return }
+        .task(id: store.status) {
+            guard shown == nil, relay == nil, store.status == .connected else { return }
             await store.loadDevices()
             await store.loadRelay()
+        }
+        .onChange(of: store.relay?.url) { old, new in
+            // A QR code minted before a relay switch points at the old relay
+            // and identity; close it so the next scan uses a fresh code.
+            if shown == nil, old != nil, old != new { pairing = false }
         }
         .onAppear { takeRequest(store.pairingRequested) }
         .onChange(of: store.pairingRequested) { _, requested in takeRequest(requested) }

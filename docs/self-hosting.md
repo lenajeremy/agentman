@@ -92,7 +92,7 @@ am serve -relay https://relay.example.com
 am pair -relay https://relay.example.com
 ```
 
-You can persist the selection with `AGENTMAN_RELAY`.
+You can persist the selection with `AGENTMAN_RELAY`. In Agentman for Mac, you can also switch relays in **Settings › Your phone › Relay server**.
 
 ## Railway
 

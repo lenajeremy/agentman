@@ -749,7 +749,7 @@ func allDigits(value string) bool {
 // public relay would be a far worse outcome than a slightly taller square.
 func PairingURL(relayURL, token string) string {
 	relay := strings.TrimRight(relayURL, "/")
-	if relay == DefaultRelay {
+	if sameRelay(relay, DefaultRelay) {
 		return "agentman://pair?token=" + url.QueryEscape(token)
 	}
 	return fmt.Sprintf("agentman://pair?relay=%s&token=%s",
@@ -802,6 +802,13 @@ func printPairCode(link, code string, expiresAt time.Time) {
 			WhiteBlackChar: qrterminal.WHITE_BLACK,
 			QuietZone:      1,
 		})
+	}
+
+	if parsed, err := url.Parse(link); err == nil && parsed.Query().Get("relay") != "" {
+		fmt.Printf("\n  %s\n\n", dim(link))
+		fmt.Printf("  %s\n", dim(fmt.Sprintf(
+			"scan the code above or open the link — typing digits only works on Agentman's relay, for %s", remaining)))
+		return
 	}
 
 	fmt.Printf("\n  %s\n\n", bold(spaced(relay.FormatPairingCode(code))))

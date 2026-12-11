@@ -66,7 +66,7 @@ extension AgentsStore {
             return RelayInfo(url: address, error: "Agentman couldn't ask.")
         }
         if reply.type == "error" {
-            let message = reply.error ?? ""
+            let message = (reply.error ?? "").replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression)
             return RelayInfo(url: address, error: message.contains("unsupported request")
                 ? "Update agentman on your Mac to use your own relay." : message)
         }
