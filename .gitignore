@@ -45,6 +45,7 @@ __pycache__/
 
 # Local dev-server config and UI iteration screenshots, not source.
 .claude/
+.studio/
 review-screenshots/
 design-review/
 DESIGN_REVIEW.md
