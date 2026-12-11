@@ -48,7 +48,7 @@ jobs:
       # GoReleaser attaches to the release, and whose SHA-256 it stamps into
       # every am. am serve fetches it the first time `am web` runs, and uses
       # it only if it matches.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Build the web app
@@ -79,7 +79,7 @@ jobs:
       # npm gets the binaries GoReleaser just built and released, one package
       # per platform plus agentman itself. Skipped until an NPM_TOKEN secret
       # exists, so a release without it still ships everywhere else.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: env.NPM_TOKEN != ''
         with:
           node-version: 24
