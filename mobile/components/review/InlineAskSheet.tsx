@@ -246,6 +246,7 @@ const makeStyles = (c: Palette) =>
       fontSize: scaled(15),
       lineHeight: scaled(21),
       color: c.text,
+      outlineWidth: 0,
     },
     queuedBar: {
       flexDirection: "row",

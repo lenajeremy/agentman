@@ -203,7 +203,7 @@ const makeStyles = (c: Palette) =>
       borderColor: c.cardEdge,
       paddingHorizontal: 20,
       paddingTop: 10,
-      maxHeight: "82%",
+      maxHeight: "88%",
       gap: 12,
     },
     handle: {
@@ -247,7 +247,7 @@ const makeStyles = (c: Palette) =>
       alignItems: "center",
       gap: 12,
       paddingHorizontal: 14,
-      paddingVertical: 12,
+      paddingVertical: 10,
     },
     rowDivided: {
       borderTopWidth: StyleSheet.hairlineWidth,

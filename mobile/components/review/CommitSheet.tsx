@@ -240,6 +240,7 @@ const makeStyles = (c: Palette) =>
       fontSize: scaled(14.5),
       lineHeight: scaled(20),
       color: c.text,
+      outlineWidth: 0,
     },
     problem: { ...font.sans, fontSize: scaled(13), color: c.errorText },
     actions: { flexDirection: "row", gap: 10 },

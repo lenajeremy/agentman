@@ -27,6 +27,11 @@ import {
   lineNumber,
   undoOf,
 } from "../lib/changes";
+import {
+  highlightCodeLine,
+  pairHunkChangedWords,
+  tokenColor,
+} from "../lib/code-highlight";
 import { askToCompose } from "../lib/compose";
 import type { DiffRow } from "../lib/diff";
 import { setLooked, useLooked } from "../lib/looked";
@@ -34,9 +39,10 @@ import type { WorkspaceChange } from "../lib/protocol";
 import {
   composeQuotedMessage,
   findHunkIndexForLine,
+  type QueuedReviewNote,
   splitChangePath,
 } from "../lib/review-guide";
-import { addReviewNote, useSessionReview } from "../lib/review-store";
+import { addReviewNote, removeReviewNote, useSessionReview } from "../lib/review-store";
 import { useStore } from "../lib/store";
 import { agentLabel, font, type Palette, scaled } from "../lib/theme";
 
@@ -150,6 +156,50 @@ export default function ChangeScreen() {
     () => (linkStart > 0 ? findHunkIndexForLine(changes, linkStart, linkEnd || linkStart) : -1),
     [changes, linkStart, linkEnd],
   );
+  const fileNotes = useMemo(
+    () => sessionReview.notes.filter((note) => note.path === path),
+    [sessionReview.notes, path],
+  );
+  const hunkWordDiffs = useMemo(
+    () => changes.map((change) => pairHunkChangedWords(change.rows, untab)),
+    [changes],
+  );
+  const notePlacement = useMemo(() => {
+    const byKey = new Map<string, QueuedReviewNote[]>();
+    const overflow: QueuedReviewNote[] = [];
+    for (const note of fileNotes) {
+      if (note.startLine <= 0) {
+        overflow.push(note);
+        continue;
+      }
+      const start = note.startLine;
+      const end = Math.max(start, note.endLine);
+      let matchedKey: string | null = null;
+      for (let hIdx = 0; hIdx < changes.length; hIdx++) {
+        const rows = changes[hIdx].rows;
+        for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+          const num = lineNumber(rows[rIdx]);
+          if (num && num >= start && num <= end) {
+            matchedKey = `${hIdx}:${rIdx}`;
+          }
+        }
+      }
+      if (matchedKey) {
+        const listForLine = byKey.get(matchedKey) ?? [];
+        listForLine.push(note);
+        byKey.set(matchedKey, listForLine);
+      } else {
+        overflow.push(note);
+      }
+    }
+    return { byKey, overflow };
+  }, [changes, fileNotes]);
+  const isLineCommented = (num: number | undefined): boolean => {
+    if (!num || fileNotes.length === 0) return false;
+    return fileNotes.some(
+      (note) => note.startLine > 0 && num >= note.startLine && num <= Math.max(note.startLine, note.endLine),
+    );
+  };
 
   useEffect(() => {
     if (!diff || changes.length === 0) {
@@ -368,10 +418,12 @@ export default function ChangeScreen() {
                 {at > 0 && before[at] > 0 ? (
                   opened.has(at) ? (
                     <Unchanged
+                      path={path}
                       lines={fileLines}
                       from={change.newStart - before[at]}
                       count={before[at]}
                       selected={selectedLines}
+                      isCommented={isLineCommented}
                       onTapLine={handleTapLine}
                     />
                   ) : (
@@ -408,20 +460,47 @@ export default function ChangeScreen() {
                   const isSelected = Boolean(
                     selectedLines && num && num >= selectedLines.start && num <= selectedLines.end,
                   );
+                  const isCommented = isLineCommented(num);
+                  const lineNotes = notePlacement.byKey.get(`${at}:${lineIdx}`);
+                  const changedRange = hunkWordDiffs[at]?.get(lineIdx);
                   return (
-                    <Line
-                      key={lineIdx}
-                      row={row}
-                      selected={isSelected}
-                      highlight={isSpotlight ? highlightToken : undefined}
-                      onPress={() => handleTapLine(num)}
-                    />
+                    <View key={lineIdx}>
+                      <Line
+                        path={path}
+                        row={row}
+                        selected={isSelected}
+                        commented={isCommented}
+                        changedRange={changedRange}
+                        highlight={isSpotlight ? highlightToken : undefined}
+                        onPress={() => handleTapLine(num)}
+                      />
+                      {lineNotes && lineNotes.length > 0 ? (
+                        <InlineNotesCard
+                          notes={lineNotes}
+                          onReply={(note) =>
+                            setAskTarget({ startLine: note.startLine, endLine: Math.max(note.startLine, note.endLine) })
+                          }
+                          onRemove={(id) => removeReviewNote(sessionId, id)}
+                        />
+                      ) : null}
+                    </View>
                   );
                 })}
               </View>
             );
           })
         )}
+        {notePlacement.overflow.length > 0 ? (
+          <View style={styles.overflowNotes}>
+            <InlineNotesCard
+              notes={notePlacement.overflow}
+              onReply={(note) =>
+                setAskTarget({ startLine: note.startLine, endLine: Math.max(note.startLine, note.endLine) })
+              }
+              onRemove={(id) => removeReviewNote(sessionId, id)}
+            />
+          </View>
+        ) : null}
       </ScrollView>
 
       {headerHeight > 0 ? <TopFade top={insets.top + headerHeight} /> : null}
@@ -665,37 +744,35 @@ function ChangeHead({
   );
 }
 
-/** One line of a change: tappable to select for inline Ask, with optional keyword highlight. */
+/** One line of a change: tappable to select for inline Ask, syntax highlighted with optional word diff. */
 function Line({
+  path,
   row,
   selected,
+  commented,
+  changedRange,
   highlight,
   onPress,
 }: {
+  path: string;
   row: DiffRow;
   selected?: boolean;
+  commented?: boolean;
+  changedRange?: { start: number; end: number };
   highlight?: string;
   onPress?(): void;
 }) {
   const styles = useStyles(makeStyles);
+  const { color } = useTheme();
   const add = row.kind === "add";
   const remove = row.kind === "remove";
   const text = untab(row.text);
   const prefix = add ? "+ " : remove ? "− " : "";
-
-  const renderedCode = useMemo(() => {
-    if (!highlight) return `${prefix}${text}`;
-    const idx = text.indexOf(highlight);
-    if (idx < 0) return `${prefix}${text}`;
-    return (
-      <>
-        {prefix}
-        {text.slice(0, idx)}
-        <Text style={styles.highlightChip}>{text.slice(idx, idx + highlight.length)}</Text>
-        {text.slice(idx + highlight.length)}
-      </>
-    );
-  }, [prefix, text, highlight, styles.highlightChip]);
+  const spans = useMemo(
+    () => highlightCodeLine(text, path, { changed: changedRange, spotlight: highlight }),
+    [text, path, changedRange, highlight],
+  );
+  const wordBg = add ? color.diffAddWord : remove ? color.diffRemoveWord : undefined;
 
   return (
     <MotionPressable
@@ -705,6 +782,7 @@ function Line({
         styles.line,
         add && styles.lineAdd,
         remove && styles.lineRemove,
+        commented && !selected && styles.lineCommented,
         selected && styles.lineSelected,
       ]}
     >
@@ -713,6 +791,7 @@ function Line({
           styles.number,
           add && styles.numberAdd,
           remove && styles.numberRemove,
+          commented && !selected && styles.numberCommented,
           selected && styles.numberSelected,
         ]}
       >
@@ -722,24 +801,109 @@ function Line({
         style={[styles.code, add && styles.codeAdd, remove && styles.codeRemove]}
         selectable
       >
-        {renderedCode}
+        {prefix ? (
+          <Text style={add ? styles.signAdd : styles.signRemove}>{prefix}</Text>
+        ) : null}
+        {spans.length === 0
+          ? " "
+          : spans.map((span, idx) => (
+              <Text
+                key={idx}
+                style={[
+                  span.token ? { color: tokenColor(span.token, color) } : undefined,
+                  span.changed && wordBg ? { backgroundColor: wordBg } : undefined,
+                  span.spotlight ? styles.highlightChip : undefined,
+                ]}
+              >
+                {span.text}
+              </Text>
+            ))}
       </Text>
     </MotionPressable>
   );
 }
 
+/** GitHub-style inline review comment thread directly underneath the commented line or block. */
+function InlineNotesCard({
+  notes,
+  onReply,
+  onRemove,
+}: {
+  notes: QueuedReviewNote[];
+  onReply(note: QueuedReviewNote): void;
+  onRemove(noteId: string): void;
+}) {
+  const styles = useStyles(makeStyles);
+  const { color } = useTheme();
+
+  return (
+    <View style={styles.inlineNotesWrap}>
+      <View style={styles.inlineNotesCard}>
+        {notes.map((note, idx) => {
+          const rangeLabel =
+            note.startLine <= 0
+              ? "File"
+              : note.endLine > note.startLine
+                ? `L${note.startLine}–${note.endLine}`
+                : `L${note.startLine}`;
+          return (
+            <View key={note.id} style={[styles.inlineNoteItem, idx > 0 && styles.inlineNoteDivided]}>
+              <View style={styles.inlineNoteHead}>
+                <View style={styles.inlineNoteDot} />
+                <View style={styles.inlineNotePill}>
+                  <Text style={styles.inlineNotePillText}>{rangeLabel}</Text>
+                </View>
+                <Text style={styles.inlineNoteTitle}>Review note</Text>
+                <View style={styles.inlineNoteSpacer} />
+                <Text style={styles.inlineNoteStatus}>Queued</Text>
+                <MotionPressable
+                  onPress={() => onReply(note)}
+                  hitSlop={8}
+                  pressedScale={0.9}
+                  style={styles.inlineNoteIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add another note to these lines"
+                >
+                  <Feather name="plus" size={13} color={color.muted} />
+                </MotionPressable>
+                <MotionPressable
+                  onPress={() => onRemove(note.id)}
+                  hitSlop={8}
+                  pressedScale={0.9}
+                  style={styles.inlineNoteIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove review note"
+                >
+                  <Feather name="x" size={14} color={color.faint} />
+                </MotionPressable>
+              </View>
+              <Text style={styles.inlineNoteBody} selectable>
+                {note.text}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 /** Lines a fold hid, shown once opened. */
 function Unchanged({
+  path,
   lines,
   from,
   count,
   selected,
+  isCommented,
   onTapLine,
 }: {
+  path: string;
   lines: string[] | null;
   from: number;
   count: number;
   selected: { start: number; end: number } | null;
+  isCommented(num: number | undefined): boolean;
   onTapLine(num: number | undefined): void;
 }) {
   const styles = useStyles(makeStyles);
@@ -758,8 +922,10 @@ function Unchanged({
         return (
           <Line
             key={at}
+            path={path}
             row={{ kind: "context", text, newNumber: num, oldNumber: num }}
             selected={isSel}
+            commented={isCommented(num)}
             onPress={() => onTapLine(num)}
           />
         );
@@ -864,6 +1030,11 @@ const makeStyles = (c: Palette) =>
     },
     lineAdd: { backgroundColor: c.okWash },
     lineRemove: { backgroundColor: c.errorWash },
+    lineCommented: {
+      borderLeftWidth: 2.5,
+      borderLeftColor: c.needsYou,
+      paddingLeft: 9.5,
+    },
     lineSelected: {
       backgroundColor: c.needsYouWash,
       borderLeftWidth: 3,
@@ -881,15 +1052,65 @@ const makeStyles = (c: Palette) =>
     },
     numberAdd: { color: c.added, opacity: 0.75 },
     numberRemove: { color: c.removed, opacity: 0.75 },
+    numberCommented: { color: c.needsYouText, opacity: 1 },
     numberSelected: { color: c.needsYouText, opacity: 1 },
     code: { ...font.mono, fontSize: scaled(12.5), lineHeight: scaled(20), color: c.subtle, flex: 1 },
     codeAdd: { color: c.text },
     codeRemove: { color: c.text },
+    signAdd: { color: c.added },
+    signRemove: { color: c.removed },
     highlightChip: {
       backgroundColor: c.needsYouWash,
       color: c.needsYouText,
       ...font.monoMedium,
     },
+    inlineNotesWrap: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      backgroundColor: c.card,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: c.divider,
+    },
+    overflowNotes: {
+      marginTop: 10,
+    },
+    inlineNotesCard: {
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: c.needsYouEdge,
+      backgroundColor: c.needsYouWash,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 8,
+    },
+    inlineNoteItem: { gap: 6 },
+    inlineNoteDivided: {
+      paddingTop: 8,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: c.needsYouEdge,
+    },
+    inlineNoteHead: { flexDirection: "row", alignItems: "center", gap: 7 },
+    inlineNoteDot: { width: 6.5, height: 6.5, borderRadius: 4, backgroundColor: c.needsYou },
+    inlineNotePill: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+      backgroundColor: c.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.needsYouEdge,
+    },
+    inlineNotePillText: { ...font.monoMedium, fontSize: scaled(11), color: c.needsYouText },
+    inlineNoteTitle: { ...font.sansMedium, fontSize: scaled(11.5), color: c.muted },
+    inlineNoteSpacer: { flex: 1 },
+    inlineNoteStatus: { ...font.sans, fontSize: scaled(11), color: c.faint },
+    inlineNoteIconBtn: {
+      width: 24,
+      height: 24,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    inlineNoteBody: { ...font.sans, fontSize: scaled(13), lineHeight: scaled(18.5), color: c.text },
     fold: {
       flexDirection: "row",
       alignItems: "center",

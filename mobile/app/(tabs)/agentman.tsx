@@ -101,7 +101,7 @@ function AgentmanScreen() {
       ? harnessLabel(settings.subscription, settings.activeSubscription, settings.subscriptions)
       : settings.subscription === "api_key" || settings.keySet
         ? modelName(settings.chatModel)
-        : "Choose harness"
+        : "Pick an agent"
     : "";
 
   // Newest first, for a list that opens on the latest and stays there.
@@ -240,11 +240,11 @@ function AgentmanScreen() {
             <Feather name="zap" size={14} color={color.muted} />
             <View style={styles.noticeBody}>
               <Text style={styles.noticeText}>
-                Pick an installed CLI harness on your Mac, or configure an API key.
+                Pick a coding agent signed in on your Mac, or add an API key.
               </Text>
               {settings ? (
                 <MotionPressable onPress={() => setModelMenu(true)} pressedScale={0.96} hitSlop={6} style={styles.noticeButton} accessibilityRole="button">
-                  <Text style={styles.noticeAction}>Choose harness</Text>
+                  <Text style={styles.noticeAction}>Pick an agent</Text>
                 </MotionPressable>
               ) : null}
             </View>
@@ -300,7 +300,7 @@ function AgentmanScreen() {
               <View style={[styles.modelSlot, Boolean(settings) && styles.modelSlotFilled]}>
                 {settings ? (
                   <MotionPressable onPress={() => setModelMenu(true)} style={styles.modelButton} hitSlop={6}
-                    accessibilityRole="button" accessibilityLabel={`Harness ${harnessTitle}. Switch harness`}>
+                    accessibilityRole="button" accessibilityLabel={`Running with ${harnessTitle}. Switch agent`}>
                     {activeHarnessId ? <AgentIcon kind={harnessIconKind(activeHarnessId)} size={14} /> : null}
                     <Text style={styles.modelText} numberOfLines={1} ellipsizeMode="tail">{harnessTitle}</Text>
                     <Feather name="chevron-down" size={13} color={color.muted} style={styles.modelChevron} />
