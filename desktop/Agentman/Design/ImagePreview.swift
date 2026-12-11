@@ -496,29 +496,32 @@ struct AttachmentStrip: View {
     @Binding var attachments: [Attachment]
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(attachments) { attachment in
-                preview(attachment)
-                    .overlay(alignment: .topTrailing) {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.12)) {
-                                attachments.removeAll { $0.id == attachment.id }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attachments) { attachment in
+                    preview(attachment)
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.12)) {
+                                    attachments.removeAll { $0.id == attachment.id }
+                                }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 18, height: 18)
+                                    .background(.black.opacity(0.65), in: Circle())
                             }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 18, height: 18)
-                                .background(.black.opacity(0.65), in: Circle())
+                            .buttonStyle(.plain)
+                            .offset(x: 5, y: -5)
+                            .help("Remove")
                         }
-                        .buttonStyle(.plain)
-                        .offset(x: 5, y: -5)
-                        .help("Remove")
-                    }
+                }
             }
+            .padding(.top, 7)
+            .padding(.trailing, 7)
+            .padding(.bottom, 1)
         }
-        .padding(.top, 6)
-        .padding(.trailing, 6)
     }
 
     /// A picture as itself; any other file as its icon and name.

@@ -115,7 +115,11 @@ type Daemon struct {
 	// agentAlerts is the agents the user asked to hear from directly while
 	// Agentman is on.
 	agentAlerts *agentAlerts
-	sink        Transport
+	// links records session lineage (side chats, forks, cross-provider handoffs).
+	links *sessionLinks
+	// prs caches recent GitHub PR lists per repository for `#` mentions.
+	prs  prCache
+	sink Transport
 
 	mu sync.Mutex
 	// sessions is the last discovered list, kept so hook events can be matched
@@ -263,6 +267,7 @@ func New(registry *source.Registry, sink Transport) *Daemon {
 		serverScanInterval: serverScanInterval,
 		seen:               newSeenPaths(),
 		launches:           map[string]string{},
+		links:              loadSessionLinks(""),
 	}
 }
 
@@ -596,6 +601,7 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 		// The user's name for it, before anything sees it: alerts, apps,
 		// Agentman.
 		session = d.names.apply(session)
+		session = d.links.apply(session)
 		session.Alerts = d.agentAlerts.has(session.ID)
 		session.Servers = d.serverLists[session.ID]
 		current[session.ID] = session
@@ -1593,8 +1599,20 @@ func (d *Daemon) HandleFrom(
 	case protocol.ReqFindFiles:
 		return d.findFiles(ctx, req)
 
+	case protocol.ReqListPRs:
+		return d.listPRs(ctx, req)
+
 	case protocol.ReqAttachFile:
 		return d.attachFile(req)
+
+	case protocol.ReqStartSideChat:
+		return d.startRelatedSession(ctx, req, protocol.RelationSide)
+
+	case protocol.ReqForkSession:
+		return d.startRelatedSession(ctx, req, protocol.RelationFork)
+
+	case protocol.ReqSwitchAgent:
+		return d.startRelatedSession(ctx, req, protocol.RelationHandoff)
 
 	default:
 		return protocol.Event{Type: protocol.EvtError, Error: "unsupported request: " + string(req.Type)}
@@ -1604,6 +1622,7 @@ func (d *Daemon) HandleFrom(
 func requestMutatesSession(kind protocol.RequestType) bool {
 	return kind == protocol.ReqSendMessage || kind == protocol.ReqAnswer || kind == protocol.ReqMoveQuestion || kind == protocol.ReqCloseQuestion ||
 		kind == protocol.ReqInterrupt || kind == protocol.ReqStartSession ||
+		kind == protocol.ReqStartSideChat || kind == protocol.ReqForkSession || kind == protocol.ReqSwitchAgent ||
 		// Resume and end start or stop a process. Run concurrently, two resumes
 		// of one session each launched their own.
 		kind == protocol.ReqResumeSession || kind == protocol.ReqEndSession || kind == protocol.ReqReleaseSession ||
@@ -1687,8 +1706,11 @@ func validateRequest(req protocol.Request) error {
 		req.Type == protocol.ReqCommitDiff || req.Type == protocol.ReqListBranches ||
 		req.Type == protocol.ReqRenameSession || req.Type == protocol.ReqSetAgentAlerts ||
 		req.Type == protocol.ReqListCommands || req.Type == protocol.ReqCommandPanel ||
-		// A new task's files are found by its folder: there is no session yet.
-		(req.Type == protocol.ReqFindFiles && req.Path == "") || req.Type == protocol.ReqAttachFile ||
+		// A new task's files/PRs/attachments are scoped by folder when there is no session yet.
+		(req.Type == protocol.ReqFindFiles && req.Path == "") ||
+		(req.Type == protocol.ReqListPRs && req.Path == "") ||
+		(req.Type == protocol.ReqAttachFile && req.Path == "") ||
+		req.Type == protocol.ReqStartSideChat || req.Type == protocol.ReqForkSession || req.Type == protocol.ReqSwitchAgent ||
 		req.Type == protocol.ReqGitStatus || req.Type == protocol.ReqGitCommit ||
 		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR ||
 		req.Type == protocol.ReqUndoChange
@@ -1726,13 +1748,22 @@ func validateRequest(req protocol.Request) error {
 		return nil
 	case protocol.ReqStartSession:
 		if req.ClientID == "" || validateLaunchPath(req.Path, false) != nil ||
-			(req.Kind != protocol.KindClaude && req.Kind != protocol.KindCodex &&
-				req.Kind != protocol.KindCursorCLI && req.Kind != protocol.KindOpenCode &&
-				req.Kind != protocol.KindKiro && req.Kind != protocol.KindAntigravity &&
-				req.Kind != protocol.KindMuse) ||
+			!isLaunchableKind(req.Kind) ||
 			strings.TrimSpace(req.Text) == "" || len(req.Text) > maxMessageBytes ||
 			containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: invalid session launch")
+		}
+		return nil
+	case protocol.ReqStartSideChat, protocol.ReqForkSession, protocol.ReqSwitchAgent:
+		if req.ClientID == "" || len(req.Text) > maxMessageBytes || containsTerminalControl(req.Text) {
+			return fmt.Errorf("daemon: invalid session launch")
+		}
+		if req.Type == protocol.ReqSwitchAgent {
+			if !isLaunchableKind(req.Kind) {
+				return fmt.Errorf("daemon: choose an agent to switch to")
+			}
+		} else if req.Kind != "" && !isLaunchableKind(req.Kind) {
+			return fmt.Errorf("daemon: invalid agent kind")
 		}
 		return nil
 	case protocol.ReqOpenServer, protocol.ReqCloseServer, protocol.ReqStopServer:
@@ -1846,8 +1877,13 @@ func validateRequest(req protocol.Request) error {
 	case protocol.ReqCommandPanel:
 		return validCommandPanel(req)
 	case protocol.ReqAttachFile:
+		if req.SessionID == "" {
+			if err := validateLaunchPath(req.Path, false); err != nil {
+				return err
+			}
+		}
 		return validFilePart(req)
-	case protocol.ReqFindFiles:
+	case protocol.ReqFindFiles, protocol.ReqListPRs:
 		if len(req.Text) > maxMentionQueryBytes || containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: that is too long to look for")
 		}
@@ -1888,6 +1924,13 @@ func validateRequest(req protocol.Request) error {
 	default:
 		return fmt.Errorf("unsupported request: %s", req.Type)
 	}
+}
+
+func isLaunchableKind(kind protocol.Kind) bool {
+	return kind == protocol.KindClaude || kind == protocol.KindCodex ||
+		kind == protocol.KindCursorCLI || kind == protocol.KindOpenCode ||
+		kind == protocol.KindKiro || kind == protocol.KindAntigravity ||
+		kind == protocol.KindMuse
 }
 
 func containsTerminalControl(text string) bool {

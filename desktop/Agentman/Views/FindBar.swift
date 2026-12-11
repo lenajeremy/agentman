@@ -32,9 +32,8 @@ struct FindBar: View {
     var body: some View {
         if let finding {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.muted)
+                VectorIcon(glyph: .search, size: 14, weight: .bold)
+                    .foregroundStyle(Palette.textSecondary)
                 TextField("Find in conversation", text: Binding(
                     get: { finding.query },
                     set: { self.finding?.query = $0 }
@@ -55,13 +54,13 @@ struct FindBar: View {
                     .foregroundStyle(missing(finding) ? Palette.errorText : Palette.muted)
                     .frame(minWidth: 36, alignment: .trailing)
                 Group {
-                    Button(action: previous) { Image(systemName: "chevron.up") }
+                    Button(action: previous) { VectorIcon(glyph: .chevronUp, size: 13, weight: .bold) }
                         .help("Previous match (⇧↩)")
-                    Button(action: next) { Image(systemName: "chevron.down") }
+                    Button(action: next) { VectorIcon(glyph: .chevronDown, size: 13, weight: .bold) }
                         .help("Next match (↩)")
                 }
                 .disabled(finding.matches.isEmpty)
-                Button { self.finding = nil } label: { Image(systemName: "xmark") }
+                Button { self.finding = nil } label: { VectorIcon(glyph: .close, size: 12.5, weight: .bold) }
                     .help("Close (esc)")
             }
             .font(.system(size: 11, weight: .semibold))

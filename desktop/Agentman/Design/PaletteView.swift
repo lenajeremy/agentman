@@ -62,9 +62,8 @@ struct PaletteView: View {
                 .onTapGesture(perform: dismiss)
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.muted)
+                    VectorIcon(glyph: .search, size: 16, weight: .bold)
+                        .foregroundStyle(Palette.textSecondary)
                     TextField(placeholder, text: $query)
                         .textFieldStyle(.plain)
                         .font(Fonts.sans(15))
@@ -248,9 +247,10 @@ struct PaletteView: View {
                     .resizable()
                     .frame(width: 15, height: 15)
             } else {
-                Image(systemName: item.icon)
-                    .font(.system(size: 12))
-                    .foregroundStyle(item.tint)
+                let accent = VectorGlyph.accent(for: item.icon)
+                let color = item.tint == Palette.muted ? (accent ?? Palette.textSecondary) : item.tint
+                AppIcon(symbol: item.icon, size: 15.5, weight: accent != nil ? .duotone : .bold)
+                    .foregroundStyle(color)
             }
         }
         .frame(width: 18)
@@ -269,8 +269,7 @@ struct PaletteView: View {
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
             } else if selected {
-                Image(systemName: "return")
-                    .font(.system(size: 10, weight: .semibold))
+                VectorIcon(glyph: .returnKey, size: 11.5)
                     .foregroundStyle(Palette.muted)
             }
         }

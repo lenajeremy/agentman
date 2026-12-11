@@ -18,7 +18,8 @@ struct Attachment: Identifiable {
 /// main actor, where pastes and drops arrive.
 @MainActor
 enum Attachments {
-    static let maxCount = 4
+    /// Total attachments per message (images + files/large pastes).
+    static let maxCount = 12
     /// The longest edge Claude reads an image at; anything larger is
     /// shrunk to it anyway.
     static let maxEdge: CGFloat = 1568
@@ -26,6 +27,9 @@ enum Attachments {
     /// socket's 16 MB frame with room to spare, so four screenshots go at the
     /// size the model reads without being squeezed.
     static let budget = 12_000_000
+    /// Text pastes at or above this UTF-8 byte count turn into a file attachment
+    /// instead of bloating the composer.
+    static let largePasteThreshold = 32_768
 
     /// An attachment from an image: shrunk to fit, as PNG when that stays
     /// small (screenshots keep their text sharp), as JPEG otherwise.
@@ -66,6 +70,39 @@ enum Attachments {
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
         guard values?.isRegularFile == true, (values?.fileSize ?? 0) <= maxFileBytes else { return nil }
         return Attachment(image: NSWorkspace.shared.icon(forFile: url.path), data: Data(), mime: "", file: url)
+    }
+
+    /// Saves a large text paste to `~/.agentman/pastes/` and wraps it as a
+    /// file attachment so it doesn't bloat the composer or hit message limits.
+    static func make(pastedText text: String) -> Attachment? {
+        guard let data = text.data(using: .utf8), data.count <= maxFileBytes else { return nil }
+        let dir = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent(".agentman/pastes", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let stamp = Int(Date().timeIntervalSince1970)
+            let short = UUID().uuidString.prefix(6).lowercased()
+            let url = dir.appendingPathComponent("paste-\(stamp)-\(short).txt")
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            prunePastes(in: dir, keep: 100)
+            return Attachment(image: NSWorkspace.shared.icon(forFile: url.path), data: Data(), mime: "text/plain", file: url)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func prunePastes(in dir: URL, keep: Int) {
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles
+        ), items.count > keep else { return }
+        let sorted = items.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return a > b
+        }
+        for old in sorted.dropFirst(keep) { try? FileManager.default.removeItem(at: old) }
     }
 
     /// The images on a pasteboard: image data, or image files copied in
@@ -113,11 +150,12 @@ enum Attachments {
     /// The images as the daemon takes them, squeezed further if together
     /// they would be too large for one message.
     static func encoded(_ attachments: [Attachment]) -> [InlineImage] {
-        var images = attachments.filter { $0.file == nil }.map { InlineImage(mime: $0.mime, data: $0.data.base64EncodedString()) }
+        let pictures = attachments.filter { $0.file == nil }
+        var images = pictures.map { InlineImage(mime: $0.mime, data: $0.data.base64EncodedString()) }
         // Smaller and softer, a step at a time, until the message fits.
         for (edge, quality) in [(1200.0, 0.6), (1000.0, 0.5), (800.0, 0.45), (640.0, 0.4), (480.0, 0.35)] {
             guard images.reduce(0, { $0 + $1.data.count }) > budget else { break }
-            images = attachments.compactMap { make($0.image, edge: edge, quality: quality) }
+            images = pictures.compactMap { make($0.image, edge: edge, quality: quality) }
                 .map { InlineImage(mime: $0.mime, data: $0.data.base64EncodedString()) }
         }
         return images

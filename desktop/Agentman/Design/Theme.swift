@@ -190,8 +190,7 @@ struct AgentMark: View {
                 .frame(width: size, height: size)
                 .accessibilityLabel(kind)
         } else {
-            Image(systemName: "terminal")
-                .font(.system(size: size * 0.75, weight: .medium))
+            VectorIcon(glyph: .terminal, size: size * 0.78)
                 .foregroundStyle(Palette.muted)
                 .frame(width: size, height: size)
                 .accessibilityLabel(kind)
@@ -233,9 +232,8 @@ struct ChromeButton: View {
     @State private var hovering = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(active ? Palette.text : Palette.muted)
+            AppIcon(symbol: symbol, size: 16, weight: active ? .duotone : .bold)
+                .foregroundStyle(active ? (Look.site ? Palette.prompt : Palette.working) : (hovering ? Palette.text : Palette.textSecondary))
                 .frame(width: 28, height: 28)
                 // The site's edge while its panel is open (on cream) or
                 // under the pointer; today's grey in the Classic theme.

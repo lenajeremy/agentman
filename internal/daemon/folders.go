@@ -138,7 +138,13 @@ func (d *Daemon) directorySessions(ctx context.Context, raw string) ([]protocol.
 	}
 	// Held to the same bounds as the board: the app refuses a whole list
 	// over one session's out-of-range field.
+	d.mu.Lock()
+	names := d.names
+	links := d.links
+	d.mu.Unlock()
 	for i := range sessions {
+		sessions[i] = names.apply(sessions[i])
+		sessions[i] = links.apply(sessions[i])
 		normalizeSessionStatus(&sessions[i])
 	}
 	return sessions, dir, nil

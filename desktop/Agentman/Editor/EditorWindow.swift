@@ -359,16 +359,16 @@ struct EditorWindow: View {
             Spacer(minLength: 8)
             // The Mac's own symbols, all at one weight.
             EditorBarButton(help: "Search in folder (⇧⌘F)") { store.showSearch() } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 13))
+                VectorIcon(glyph: .search, size: 14.5)
             }
             EditorBarButton(help: showFiles ? "Hide files (⌘B)" : "Show files (⌘B)", on: showFiles) { showFiles.toggle() } label: {
-                Image(systemName: "sidebar.left").font(.system(size: 13))
+                VectorIcon(glyph: .panelLeft, size: 14.5)
             }
             EditorBarButton(help: "Terminal (⌃`)", on: store.showTerminal) { store.showTerminal.toggle() } label: {
-                Image(systemName: "rectangle.bottomthird.inset.filled").font(.system(size: 13))
+                VectorIcon(glyph: .panelBottom, size: 14.5)
             }
             EditorBarButton(help: "Agent panel (⌘L)", on: store.showAgentPanel) { store.showAgentPanel.toggle() } label: {
-                Image(systemName: "sidebar.right").font(.system(size: 13))
+                VectorIcon(glyph: .panelRight, size: 14.5)
             }
         }
         .padding(.leading, 14)
@@ -1434,8 +1434,7 @@ private struct EmptyMark: View {
             tile.scaleEffect(0.84, anchor: .bottomTrailing).rotationEffect(.degrees(10), anchor: .bottomTrailing).offset(x: 2)
             tile
                 .overlay {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .medium))
+                    AppIcon(symbol: symbol, size: 16.5)
                         .foregroundStyle(Palette.muted)
                 }
         }
@@ -1482,8 +1481,7 @@ private struct EmptyAction: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .medium))
+                AppIcon(symbol: symbol, size: 14)
                     .foregroundStyle(Palette.muted)
                     .frame(width: 16)
                 Text(title)

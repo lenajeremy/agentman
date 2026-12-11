@@ -232,8 +232,7 @@ private struct HeaderButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+            AppIcon(symbol: symbol, size: 13.5)
                 .foregroundStyle(hovering ? Palette.text : Palette.muted)
                 .frame(width: 24, height: 24)
                 .background(hovering ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

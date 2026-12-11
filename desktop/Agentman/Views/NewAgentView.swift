@@ -14,6 +14,9 @@ struct NewAgentView: View {
     /// Whether a new task works on a copy, as the last one did.
     @AppStorage("newTaskOnACopy") private var onACopy = false
     @State private var message = ""
+    @State private var attachments: [Attachment] = []
+    @State private var showStashPicker = false
+    @State private var statusBanner: String?
     /// The project's files, for `@` in the box.
     @State private var mentions: FileMentions?
     @State private var focused = true
@@ -44,6 +47,10 @@ struct NewAgentView: View {
                 .foregroundStyle(Palette.text)
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 10) {
+                if !attachments.isEmpty {
+                    AttachmentStrip(attachments: $attachments)
+                        .padding(.horizontal, 6)
+                }
                 MessageField(
                     text: $message,
                     placeholder: "Describe the task, or leave blank to start an empty session…",
@@ -51,7 +58,10 @@ struct NewAgentView: View {
                     enabled: !starting,
                     focused: $focused,
                     onSubmit: start,
-                    mentions: mentions
+                    mentions: mentions,
+                    onStash: { handleStashShortcut() },
+                    allowCmdSStash: true,
+                    onLargePaste: { handleLargePaste($0) }
                 )
                 .padding(.horizontal, 8)
                 .padding(.top, 6)
@@ -61,6 +71,29 @@ struct NewAgentView: View {
                     agentMenu
                     if !worktrees.isEmpty, !onAWorktree {
                         CopyChip(on: $onACopy, repo: repo)
+                    }
+                    if !PromptStash.shared.entries.isEmpty {
+                        Button {
+                            showStashPicker.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                VectorIcon(glyph: .stash, size: 12.5)
+                                Text("\(PromptStash.shared.entries.count)")
+                                    .font(Fonts.mono(10.5))
+                            }
+                            .foregroundStyle(showStashPicker ? Palette.text : Palette.muted)
+                            .padding(.horizontal, 7)
+                            .frame(height: 28)
+                            .background(showStashPicker ? Palette.fill : .clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Stashed prompts (⌘S)")
+                    }
+                    if let statusBanner {
+                        Text(statusBanner)
+                            .font(Fonts.sans(11))
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     startButton
@@ -73,14 +106,26 @@ struct NewAgentView: View {
             }
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
             .classicShadow(color: .black.opacity(0.06), radius: 18, y: 6)
-            // The project's files for `@`, hung under the box.
+            // The project's files for `@`/`#`, and stashed prompts, hung under the box.
             .overlay(alignment: .bottom) {
                 if let mentions, mentions.isShown {
                     MentionList(mentions: mentions)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                         .frame(height: 0, alignment: .top)
+                } else if showStashPicker {
+                    PromptStashPopover(
+                        stash: PromptStash.shared,
+                        restore: { entry in restoreStash(entry.id) },
+                        dismiss: { showStashPicker = false }
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                    .frame(height: 0, alignment: .top)
                 }
+            }
+            .onChange(of: message) { _, _ in
+                if showStashPicker { showStashPicker = false }
             }
             .zIndex(1)
             .frame(maxWidth: 640)
@@ -118,8 +163,39 @@ struct NewAgentView: View {
             }
         }
         .task(id: folder) {
-            mentions = folder.isEmpty || !FileManager.default.fileExists(atPath: folder) ? nil : FileMentions.folder(folder)
-            mentions?.prepare()
+            if folder.isEmpty || !FileManager.default.fileExists(atPath: folder) {
+                mentions = nil
+            } else {
+                let m = FileMentions.folder(folder)
+                let targetFolder = folder
+                m.threadsProvider = { [store] in
+                    store.sessions.filter { !$0.isSideChat }.map {
+                        MentionThread(id: $0.id, name: $0.name, kind: $0.kind, cwd: $0.cwd,
+                                      project: ProjectGroups.project(of: $0.cwd).name)
+                    }
+                }
+                m.projectsProvider = { [store] in
+                    var seen: Set<String> = []
+                    var list: [MentionProject] = []
+                    for group in ProjectGroups.make(store.sessions.filter { !$0.isSideChat }) {
+                        if seen.insert(group.folder).inserted {
+                            list.append(MentionProject(id: group.id, name: group.name, folder: group.folder))
+                        }
+                    }
+                    for f in store.folders {
+                        let proj = ProjectGroups.project(of: f.path)
+                        if seen.insert(f.path).inserted {
+                            list.append(MentionProject(id: proj.id, name: proj.name, folder: f.path))
+                        }
+                    }
+                    return list
+                }
+                m.prsProvider = { [store] query in
+                    await store.listPRs(sessionId: nil, folder: targetFolder, query: query)
+                }
+                m.prepare()
+                mentions = m
+            }
             await loadWorktrees()
             if let startingPlace {
                 place = startingPlace
@@ -278,13 +354,13 @@ struct NewAgentView: View {
             Pill {
                 switch place {
                 case .folder:
-                    Image(systemName: "folder").font(.system(size: 11, weight: .medium))
+                    VectorIcon(glyph: .folder, size: 12.5)
                     Text(folder.isEmpty ? "Choose a project" : (folder as NSString).lastPathComponent)
                 case .worktree(let worktree):
-                    Image(systemName: "square.on.square").font(.system(size: 11, weight: .medium))
+                    VectorIcon(glyph: .layers, size: 12.5)
                     Text("\(worktree.repo) · \(worktree.name)")
                 case .newWorktree(let name):
-                    Image(systemName: "square.on.square").font(.system(size: 11, weight: .medium))
+                    VectorIcon(glyph: .layers, size: 12.5)
                     Text("\(repo) · \(name)")
                 }
             }
@@ -350,15 +426,85 @@ struct NewAgentView: View {
             }
             // Files named with @ by their path in the project, which a copy
             // of it has too.
-            let words = mentions?.resolve(message, folder: folder) ?? message
+            let files = attachments.compactMap(\.file)
+            var fileRefs: [String] = []
+            for file in files {
+                if !file.path.contains(where: \.isWhitespace) {
+                    fileRefs.append("@" + file.path)
+                } else {
+                    switch await store.keepDraftFile(file, for: nil, folder: target) {
+                    case .success(let kept): fileRefs.append("@" + kept)
+                    case .failure(let err):
+                        problem = err.message
+                        starting = false
+                        return
+                    }
+                }
+            }
+            let resolved = mentions?.resolve(message, folder: folder) ?? message
+            let words = fileRefs.isEmpty ? resolved
+                : fileRefs.joined(separator: " ") + (resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n\n" + resolved)
             problem = await store.startAgent(kind: kind, folder: target, message: words)
             starting = false
             // Started: the next task starts as this one was set up, on a
             // fresh copy.
             if problem == nil {
                 message = ""
+                attachments = []
                 if madeCopy { place = .folder }
             }
+        }
+    }
+
+    private func handleStashShortcut() -> Bool {
+        let hasContent = !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        if hasContent {
+            if PromptStash.shared.stash(text: message, attachments: attachments, quotes: [], sessionId: nil) != nil {
+                message = ""
+                attachments = []
+                showStashPicker = false
+                flashStatus("Prompt stashed · ⌘S to restore")
+                return true
+            }
+            return false
+        }
+        let count = PromptStash.shared.entries.count
+        if count == 1 {
+            restoreStash(nil)
+            return true
+        } else if count > 1 {
+            showStashPicker.toggle()
+            return true
+        }
+        return false
+    }
+
+    private func restoreStash(_ id: UUID?) {
+        let hasExisting = !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+        guard let restored = PromptStash.shared.pop(id) else { return }
+        if hasExisting {
+            PromptStash.shared.stash(text: message, attachments: attachments, quotes: [], sessionId: nil)
+        }
+        message = restored.text
+        attachments = restored.attachments
+        focused = true
+        flashStatus(hasExisting ? "Swapped with stashed prompt" : "Restored stashed prompt")
+    }
+
+    private func handleLargePaste(_ pasted: String) -> Bool {
+        guard attachments.count < Attachments.maxCount,
+              let file = Attachments.make(pastedText: pasted) else { return false }
+        attachments.append(file)
+        let kb = max(1, (pasted.utf8.count + 512) / 1024)
+        flashStatus("Attached \(kb) KB paste as file (⇧⌘V pastes inline)")
+        return true
+    }
+
+    private func flashStatus(_ text: String) {
+        statusBanner = text
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            if statusBanner == text { statusBanner = nil }
         }
     }
 
@@ -377,8 +523,7 @@ private struct CopyChip: View {
     var body: some View {
         Button { on.toggle() } label: {
             HStack(spacing: 6) {
-                Image(systemName: on ? "checkmark" : "square.on.square")
-                    .font(.system(size: 10.5, weight: .semibold))
+                VectorIcon(glyph: on ? .check : .layers, size: 12)
                 Text("Use worktree")
             }
             .font(TextStyle.caption)
@@ -411,8 +556,7 @@ struct Pill<Content: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             content
-            Image(systemName: "chevron.down")
-                .font(.system(size: 8, weight: .bold))
+            VectorIcon(glyph: .chevronDown, size: 10, lineWidth: 1.5)
                 .foregroundStyle(Palette.faint)
         }
         .font(TextStyle.caption)

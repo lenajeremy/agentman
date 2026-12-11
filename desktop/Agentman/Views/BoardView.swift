@@ -83,8 +83,7 @@ struct BoardView: View {
             HandledButton()
             TonightButton()
             Menu { AgentColorMenuItems() } label: {
-                Image(systemName: colorBy == .none ? "paintpalette" : "paintpalette.fill")
-                    .font(.system(size: 12))
+                VectorIcon(glyph: .palette, size: 14)
                     .foregroundStyle(colorBy == .none ? Palette.muted : Palette.text)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -125,8 +124,7 @@ struct BoardView: View {
     private var searchField: some View {
         @Bindable var store = store
         return HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 13, weight: .medium))
+            VectorIcon(glyph: .search, size: 14)
                 .foregroundStyle(searchFocused ? Palette.text : Palette.muted)
             TextField("Search agents and messages", text: $store.search)
                 .textFieldStyle(.plain)
@@ -141,8 +139,7 @@ struct BoardView: View {
                 Button {
                     store.search = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                    VectorIcon(glyph: .xCircle, size: 14)
                         .foregroundStyle(Palette.faint)
                 }
                 .buttonStyle(.plain)
@@ -776,8 +773,7 @@ struct BoardCard: View {
                 AgentMark(kind: session.kind, size: 13)
                     .opacity(hovering ? 0 : 1)
                 Menu { menuItems } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
+                    VectorIcon(glyph: .moreHorizontal, size: 13.5)
                         .frame(width: 16, height: 16)
                         .contentShape(Rectangle())
                 }
@@ -1205,10 +1201,10 @@ struct BoardLink: View {
 
     var body: some View {
         Button(action: link.action) {
-            HStack(spacing: 4) {
-                Image(systemName: link.symbol)
-                    .font(.system(size: 10))
-                    .foregroundStyle(warns ? Palette.needsYouText : Palette.muted)
+            HStack(spacing: 5) {
+                let accent = VectorGlyph.accent(for: link.symbol)
+                AppIcon(symbol: link.symbol, size: 13, weight: accent != nil ? .duotone : .bold)
+                    .foregroundStyle(warns ? Palette.needsYouText : (accent ?? Palette.textSecondary))
                 Text(link.title)
                     .font(Fonts.sans(12))
                     .foregroundStyle(warns ? Palette.needsYouText : hovering ? Palette.text : Palette.textSecondary)
@@ -1339,8 +1335,7 @@ private struct BoardReply: View {
                 .font(Fonts.sans(12.5))
                 .onSubmit(reply)
             Button(action: reply) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 9, weight: .bold))
+                VectorIcon(glyph: .arrowUp, size: 11, lineWidth: 1.7)
                     .foregroundStyle(Palette.onInverse)
                     .frame(width: 20, height: 20)
                     .background(Palette.inverse.opacity(typed ? 1 : 0.2), in: RoundedRectangle(cornerRadius: 5, style: .continuous))

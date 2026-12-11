@@ -86,8 +86,7 @@ private struct FilterRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: symbol ?? "checkmark")
-                    .font(.system(size: symbol == nil ? 10 : 11.5, weight: symbol == nil ? .semibold : .regular))
+                AppIcon(symbol: symbol ?? "checkmark", size: symbol == nil ? 11.5 : 13)
                     .foregroundStyle(symbol == nil ? Palette.text : Palette.muted)
                     .frame(width: 16)
                     .opacity(symbol != nil || chosen ? 1 : 0)

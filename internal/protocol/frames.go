@@ -244,6 +244,14 @@ const (
 	ReqCreateWorktree RequestType = "create_worktree"
 	ReqListWorktrees  RequestType = "list_worktrees"
 	ReqRemoveWorktree RequestType = "remove_worktree"
+	// Related sessions branched from an existing conversation:
+	// ReqStartSideChat starts an isolated side chat (/btw) with the parent's
+	// budgeted context; ReqForkSession forks a thread to try another approach;
+	// ReqSwitchAgent hands an active thread off to another provider (Kind)
+	// with a portable transcript summary. All answer with EvtSessionStarted.
+	ReqStartSideChat RequestType = "start_side_chat"
+	ReqForkSession   RequestType = "fork_session"
+	ReqSwitchAgent   RequestType = "switch_agent"
 )
 
 // Request is anything the app asks of the daemon.
@@ -547,6 +555,9 @@ type Event struct {
 	// Files answers ReqFindFiles: paths in the session's folder, best match
 	// first, [] when none match.
 	Files []string `json:"files,omitzero"`
+	// PRs answers ReqListPRs: pull requests in the repository, best match
+	// first, [] when none match.
+	PRs []PullRequest `json:"prs,omitzero"`
 	// Attached answers ReqAttachFile.
 	Attached *AttachedFile `json:"attached,omitempty"`
 	// Languages answers the editor's language server requests.

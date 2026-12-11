@@ -3,13 +3,27 @@ import SwiftUI
 
 /// What the right panel shows, a tab each.
 enum RightPanelTab: String, CaseIterable, Identifiable {
-    case diff, files, history, terminal
+    case diff, files, history, preview, terminal, sideChat
     var id: String { rawValue }
     var title: String {
-        switch self { case .diff: "Diff"; case .files: "Files"; case .history: "History"; case .terminal: "Terminal" }
+        switch self {
+        case .diff: "Diff"
+        case .files: "Files"
+        case .history: "History"
+        case .preview: "Preview"
+        case .terminal: "Terminal"
+        case .sideChat: "Side"
+        }
     }
     var symbol: String {
-        switch self { case .diff: "doc.text"; case .files: "folder"; case .history: "clock.arrow.circlepath"; case .terminal: "terminal" }
+        switch self {
+        case .diff: "doc.text"
+        case .files: "folder"
+        case .history: "clock.arrow.circlepath"
+        case .preview: "globe"
+        case .terminal: "terminal"
+        case .sideChat: "bubble.left.and.bubble.right"
+        }
     }
 }
 
@@ -123,13 +137,16 @@ struct RightPanel: View {
                         } label: { Label(item.title, systemImage: item.symbol) }
                     }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .medium))
+                    VectorIcon(glyph: .plus, size: 13)
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .foregroundStyle(Palette.muted)
-                .padding(.leading, 4)
+                .padding(.leading, 2)
                 .help("Open a panel")
                 Spacer(minLength: 8)
                 ChromeButton(symbol: maximised ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -156,12 +173,23 @@ struct RightPanel: View {
                 HistoryPanel(sessionID: session.id, cwd: session.cwd, state: session.state, activity: store.activity(session.id).at)
                     .equatable()
                     .id("\(session.id)\0\(session.cwd)")
+            case .preview:
+                PreviewBrowserView(session: session) { attachment, quote in
+                    if let attachment { store.pendingAttachments[session.id, default: []].append(attachment) }
+                    if let quote { store.replyQuotes[session.id, default: []].append(quote) }
+                }
+                .id(session.id)
             case .terminal:
                 FolderTerminal(folder: session.cwd, move: .toBottom, topLine: false) {
                     closeTab(.terminal)
                 }
                 .equatable()
                 .id(session.cwd)
+            case .sideChat:
+                SideChatPanel(parent: session) { quote in
+                    store.replyQuotes[session.id, default: []].append(quote)
+                }
+                .id(session.id)
             }
         }
         .background(Palette.paper)
@@ -187,10 +215,12 @@ struct PanelTab: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: tab.symbol).font(.system(size: 11))
+            let accent = selected ? (VectorGlyph.accent(for: tab.symbol) ?? Palette.text) : Palette.muted
+            AppIcon(symbol: tab.symbol, size: 14, weight: selected ? .duotone : .bold)
+                .foregroundStyle(accent)
             Text(tab.title).font(TextStyle.captionMedium)
             Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                VectorIcon(glyph: .close, size: 10.5, weight: .bold)
             }
             .buttonStyle(.plain)
             .opacity(hovering ? 1 : 0)
@@ -220,11 +250,10 @@ struct PanelButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5))
-                .foregroundStyle(on ? Palette.text : Palette.muted)
+            AppIcon(symbol: symbol, size: 15, weight: on ? .duotone : .bold)
+                .foregroundStyle(on ? (Look.site ? Palette.prompt : Palette.working) : (hovering ? Palette.text : Palette.textSecondary))
                 .frame(width: 26, height: 24)
-                .background(on ? Palette.fill : hovering ? Palette.fill.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(on ? (Look.site ? Palette.cream : Palette.workingWash) : hovering ? Palette.fill.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -954,8 +983,7 @@ private struct DiffFileHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
+            VectorIcon(glyph: collapsed ? .forward : .chevronDown, size: 10.5)
                 .foregroundStyle(Palette.faint)
                 .frame(width: 10)
             Image(systemName: ChangeStatus.symbol(change.status))
@@ -972,8 +1000,7 @@ private struct DiffFileHeader: View {
                 copied = true
                 Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
             } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 10.5))
+                VectorIcon(glyph: copied ? .check : .copy, size: 12)
                     .foregroundStyle(Palette.muted)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
@@ -1197,13 +1224,13 @@ struct FilesPanel: View, Equatable {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Palette.faint)
+                    VectorIcon(glyph: .search, size: 14, weight: .bold).foregroundStyle(Palette.muted)
                     TextField("Search files", text: $query)
                         .textFieldStyle(.plain)
                         .font(TextStyle.caption)
                     if !query.isEmpty {
                         Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Palette.faint)
+                            VectorIcon(glyph: .xCircle, size: 13.5, weight: .duotone).foregroundStyle(Palette.faint)
                         }
                         .buttonStyle(.plain)
                         .help("Clear")

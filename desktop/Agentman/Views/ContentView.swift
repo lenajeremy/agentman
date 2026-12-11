@@ -53,6 +53,12 @@ struct ContentView: View {
             } message: { session in
                 Text(AgentThreadView.endNote(session))
             }
+            .sheet(item: Binding(
+                get: { store.switchAgentSession.flatMap { store.session($0) } },
+                set: { if $0 == nil { store.switchAgentSession = nil } }
+            )) { session in
+                SwitchAgentSheet(session: session) { store.switchAgentSession = nil }
+            }
         }
         // A Settings page a notification asked for.
         .onChange(of: store.settingsRequested) { _, page in

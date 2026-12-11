@@ -51,7 +51,7 @@ struct DevicesSettings: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(AskInk.wellEdge)
                             .frame(width: 64, height: 64)
-                            .overlay { Image(systemName: "qrcode").font(.system(size: 28, weight: .light)).foregroundStyle(Palette.muted) }
+                            .overlay { VectorIcon(glyph: .qrCode, size: 28, weight: .duotone).foregroundStyle(Palette.working) }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Add a phone").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
                             Text(store.relay?.isOwn == true
@@ -492,7 +492,7 @@ struct SmallButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if let symbol {
-                    Image(systemName: symbol).font(.system(size: 10.5, weight: .medium))
+                    AppIcon(symbol: symbol, size: 13.5, weight: .bold)
                 }
                 Text(title).font(Fonts.sans(12, .medium))
             }

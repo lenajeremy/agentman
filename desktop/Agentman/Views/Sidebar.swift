@@ -55,7 +55,8 @@ struct Sidebar: View {
                                 sessions: [], colour: ProjectGroups.colourIndex(for: filter.id))
         }
         let earlier = filter.map { filter in
-            sections.archived.filter { ProjectGroups.project(of: $0.cwd).id == filter.id } + (store.earlierByProject[filter.id] ?? [])
+            sections.archived.filter { ProjectGroups.project(of: $0.cwd).id == filter.id }
+                + (store.earlierByProject[filter.id] ?? []).filter { !$0.isSideChat }
         } ?? []
         let closed = closed
         let order = chosen.map { $0.sessions.map(\.id) + earlier.map(\.id) }
@@ -208,6 +209,13 @@ struct Sidebar: View {
                     }
                 }
                 Divider()
+                Button("Fork Thread") {
+                    Task { _ = await store.forkSession(session.id) }
+                }
+                Button("Switch Agent…") {
+                    store.switchAgentSession = session.id
+                }
+                Divider()
                 if store.isPinned(session.id) {
                     Button("Unpin") { store.unpin(session.id) }
                 } else {
@@ -259,8 +267,7 @@ private struct NewTaskButton: View {
     var body: some View {
         Button { store.newAgent(in: nil) } label: {
             HStack(spacing: 9) {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
+                VectorIcon(glyph: .plus, size: 15, weight: .bold)
                 Text("New task")
                     .font(Fonts.sans(13.5, .medium))
                 Spacer(minLength: 4)
@@ -374,16 +381,15 @@ private struct ProjectsHeading: View {
             // The card as wide as the heading and under it, not run off the
             // sidebar's edge: its right edge past the + to the heading's.
             DropMenu(open: $open, edge: .trailing, width: width, shift: 4 + 20 + SidebarMetrics.inset) {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(store.projectFilter != nil || open ? Palette.text : Palette.muted)
+                VectorIcon(glyph: .filter, size: 14.5, weight: store.projectFilter != nil ? .duotone : .bold)
+                    .foregroundStyle(store.projectFilter != nil ? (Look.site ? Palette.prompt : Palette.working) : (open ? Palette.text : Palette.textSecondary))
                     .frame(width: 22, height: 20)
                     .background(open ? AskInk.chip : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .contentShape(Rectangle())
             } content: {
                 DropMenuHeading(text: "Filter by project")
                 FilterRow(title: "All projects", chosen: store.projectFilter == nil) {
-                    Image(systemName: "square.grid.2x2").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.muted)
+                    VectorIcon(glyph: .layoutGrid, size: 14.5, weight: .duotone).foregroundStyle(Palette.working)
                 } action: { store.projectFilter = nil }
                 if !choices.isEmpty {
                     DropMenuDivider()
@@ -403,15 +409,14 @@ private struct ProjectsHeading: View {
                 }
                 DropMenuDivider()
                 DropMenuRow(title: "Choose a folder…") {
-                    Image(systemName: "folder")
+                    VectorIcon(glyph: .folder, size: 15, weight: .duotone).foregroundStyle(Palette.mention)
                 } action: { chooseFolder() }
             }
             .help("Filter to one project, including past sessions")
             .accessibilityLabel("Filter by project")
             Button(action: add) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
+                VectorIcon(glyph: .plus, size: 14.5, weight: .bold)
+                    .foregroundStyle(Palette.textSecondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
@@ -453,8 +458,7 @@ private struct FilterChip: View {
                     .font(Fonts.sans(12, .medium))
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+                VectorIcon(glyph: .close, size: 9.5, lineWidth: 1.6)
                     .foregroundStyle(hovering ? Palette.text : Palette.muted)
             }
             .padding(.leading, 8)
@@ -500,8 +504,7 @@ private struct FilterRow<Icon: View>: View {
                 if let trailing {
                     Text(trailing).font(Fonts.sans(12)).foregroundStyle(Palette.faint).lineLimit(1)
                 }
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10.5, weight: .semibold))
+                VectorIcon(glyph: .check, size: 12)
                     .foregroundStyle(Palette.text)
                     .opacity(chosen ? 1 : 0)
             }
@@ -565,8 +568,7 @@ private struct ProjectHeader: View {
                     .monospacedDigit()
                     .foregroundStyle(Palette.faint)
             }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 9, weight: .semibold))
+            VectorIcon(glyph: .forward, size: 10.5)
                 .foregroundStyle(Palette.faint)
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .opacity(hovering || !open ? 1 : 0)
@@ -698,10 +700,21 @@ private struct TaskRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            let sides = store.sideChats(for: session.id)
+            if !sides.isEmpty {
+                HStack(spacing: 3) {
+                    VectorIcon(glyph: .sideChat, size: 12.5, weight: .duotone)
+                        .foregroundStyle(Palette.skillTag.opacity(0.85))
+                    if sides.count > 1 {
+                        Text("\(sides.count)").font(Fonts.mono(9.5))
+                    }
+                }
+                .foregroundStyle(Palette.faint)
+                .help("\(sides.count) side chat\(sides.count == 1 ? "" : "s")")
+            }
             if store.isPinned(session.id) {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 8.5))
-                    .foregroundStyle(Palette.faint)
+                VectorIcon(glyph: .pin, size: 11.5, weight: .duotone)
+                    .foregroundStyle(Palette.gitModified)
                     .rotationEffect(.degrees(45))
                     .accessibilityLabel("Pinned")
             }
@@ -761,8 +774,7 @@ struct TaskMark: View {
             } else if session.limit != nil {
                 StateDot(state: .outOfUsage)
             } else if SeenAgents.shared.hasNews(session) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9.5, weight: .bold))
+                VectorIcon(glyph: .check, size: 11, lineWidth: 1.7)
                     .foregroundStyle(Palette.ok)
                     .accessibilityLabel("Finished")
             }
@@ -1216,9 +1228,8 @@ private struct UsageButton: View {
     var body: some View {
         let open = store.selection == .usage
         Button { store.selection = .usage } label: {
-            Image(systemName: "chart.xyaxis.line")
-                .font(.system(size: 13))
-                .foregroundStyle(open ? Palette.text : Palette.muted)
+            VectorIcon(glyph: .barChart, size: 16, weight: open ? .duotone : .bold)
+                .foregroundStyle(open ? (Look.site ? Palette.prompt : Palette.working) : Palette.textSecondary)
                 .frame(width: 26, height: 24)
                 .modifier(FooterHighlight(on: open))
                 .contentShape(Rectangle())
@@ -1235,11 +1246,11 @@ private struct SettingsButton: View {
 
     var body: some View {
         Button { store.showSettings() } label: {
-            Image(systemName: "gearshape")
-                .font(.system(size: 13))
-                .foregroundStyle(store.selection == .settings ? Palette.text : Palette.muted)
+            let open = store.selection == .settings
+            VectorIcon(glyph: .settings, size: 16, weight: open ? .duotone : .bold)
+                .foregroundStyle(open ? (Look.site ? Palette.prompt : Palette.working) : Palette.textSecondary)
                 .frame(width: 26, height: 24)
-                .modifier(FooterHighlight(on: store.selection == .settings))
+                .modifier(FooterHighlight(on: open))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

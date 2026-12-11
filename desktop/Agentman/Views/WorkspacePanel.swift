@@ -44,7 +44,7 @@ struct WorkspacePanel: View {
                         Button {
                             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: session.cwd)
                         } label: {
-                            Image(systemName: "folder")
+                            VectorIcon(glyph: .folder, size: 13.5)
                                 .frame(width: 20, height: 20)
                                 .contentShape(Rectangle())
                         }
@@ -86,7 +86,7 @@ struct WorkspacePanel: View {
                     CardRow("Files", symbol: "folder", action: { RightPanel.show(.files) })
                     if (session.artifacts ?? 0) > 0 {
                         CardRow("Plans", symbol: "doc.text", action: { show(.plans) }) {
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.faint)
+                            VectorIcon(glyph: .forward, size: 10.5).foregroundStyle(Palette.faint)
                                 .frame(width: 20)
                         }
                     }
@@ -147,7 +147,7 @@ struct WorkspacePanel: View {
         let session: Session
 
         var body: some View {
-            let siblings = store.sessions.filter { $0.cwd == session.cwd && $0.id != session.id && $0.state != .ended }
+            let siblings = store.sessions.filter { $0.cwd == session.cwd && $0.id != session.id && $0.state != .ended && !$0.isSideChat }
             if !siblings.isEmpty {
                 Divider().overlay(Palette.line)
                 VStack(alignment: .leading, spacing: 0) {
@@ -758,8 +758,7 @@ private struct FileBar: View {
                         copied = false
                     }
                 } label: {
-                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 11))
+                    VectorIcon(glyph: copied ? .check : .copy, size: 12.5)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -771,8 +770,7 @@ private struct FileBar: View {
                 Button {
                     EditorOpener.open(folder: session.cwd, file: path, with: openWindow)
                 } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11))
+                    VectorIcon(glyph: .annotatePen, size: 12.5)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -783,8 +781,7 @@ private struct FileBar: View {
                     let url = URL(fileURLWithPath: session.cwd).appendingPathComponent(path)
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 } label: {
-                    Image(systemName: "folder")
-                        .font(.system(size: 11))
+                    VectorIcon(glyph: .folder, size: 12.5)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -813,8 +810,7 @@ struct ArtifactList: View {
                 List(artifacts) { artifact in
                     Button { open(.artifact(artifact)) } label: {
                         HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: Self.symbol(artifact.kind))
-                                .font(.system(size: 13))
+                            AppIcon(symbol: Self.symbol(artifact.kind), size: 14)
                                 .foregroundStyle(Palette.working)
                                 .frame(width: 18)
                                 .padding(.top, 1)
@@ -1001,13 +997,13 @@ struct CardRow<Icon: View, Trailing: View>: View {
     }
 }
 
-extension CardRow where Icon == Image {
+extension CardRow where Icon == AppIcon {
     init(_ title: String, symbol: String, action: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
-        self.init(title, action: action, icon: { Image(systemName: symbol) }, trailing: trailing)
+        self.init(title, action: action, icon: { AppIcon(symbol: symbol, size: 13.5) }, trailing: trailing)
     }
 }
 
-extension CardRow where Icon == Image, Trailing == EmptyView {
+extension CardRow where Icon == AppIcon, Trailing == EmptyView {
     init(_ title: String, symbol: String, action: (() -> Void)? = nil) {
         self.init(title, symbol: symbol, action: action) { EmptyView() }
     }

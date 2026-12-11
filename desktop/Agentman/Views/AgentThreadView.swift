@@ -11,6 +11,8 @@ struct AgentThreadView: View {
     /// In an editor's agent panel: narrow, with no toolbar or title of its
     /// own, as the panel has its own header.
     var inPanel = false
+    /// Hosted inside `SideChatPanel` as an isolated `/btw` side chat.
+    var isSideChat = false
     /// What "4 files changed" does in an editor: its changes fill the editor.
     var openChanges: (() -> Void)? = nil
     /// In place of the conversation, the box kept: what the agent did, while
@@ -165,8 +167,21 @@ struct AgentThreadView: View {
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: bottomTerminalShows)
                         }
                         if panelOpen {
-                            TaskPanel(session: session, work: work, tab: $panelTab, maximised: $panelMaximised, route: $panelRoute,
-                                      commit: { committing = $0 }, askForChanges: askForChanges) {
+                            TaskPanel(
+                                session: session,
+                                work: work,
+                                tab: $panelTab,
+                                maximised: $panelMaximised,
+                                route: $panelRoute,
+                                commit: { committing = $0 },
+                                askForChanges: askForChanges,
+                                attachToComposer: { attachment, quote in
+                                    if let attachment { composer.appendAttachments([attachment]) }
+                                    if let quote { store.replyQuotes[session.id, default: []].append(quote) }
+                                    if panelMaximised { panelMaximised = false }
+                                    composer.focusTick += 1
+                                }
+                            ) {
                                 panelOpen = false
                                 panelMaximised = false
                             }
@@ -254,14 +269,39 @@ struct AgentThreadView: View {
         let folderExists = FileManager.default.fileExists(atPath: session.cwd)
         return HStack(spacing: 8) {
             ThreadTitle(session: session, renameTick: renameTick)
+            if let parentId = session.parentSessionId, session.isFork || session.isHandoff || session.isSideChat {
+                let badge = session.isHandoff ? "Continued" : session.isSideChat ? "Side chat" : "Forked"
+                let glyph: VectorGlyph = session.isHandoff ? .handoff : session.isSideChat ? .sideChat : .gitFork
+                Button {
+                    if store.session(parentId) != nil { store.selection = .agent(parentId) }
+                } label: {
+                    HStack(spacing: 5) {
+                        VectorIcon(glyph: glyph, size: 11.5)
+                        Text(badge)
+                            .font(Fonts.sans(11, .medium))
+                    }
+                    .foregroundStyle(Palette.textSecondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(AskInk.chip, in: Capsule())
+                    .overlay(Capsule().strokeBorder(AskInk.wellEdge))
+                }
+                .buttonStyle(.plain)
+                .help(store.session(parentId).map { "\(badge) from “\($0.name)” — click to jump back" } ?? "\(badge) thread")
+            }
             BranchButton(session: session, work: work, commit: { committing = $0 },
                          showHistory: { panelTab = .history; panelOpen = true },
                          removeCopy: { confirmRemoveWorktree = true })
                 .padding(.leading, 4)
             Spacer(minLength: 12)
-            // The dev servers it started: open one, share a link, stop it.
+            // The dev servers it started: open in built-in preview, external browser, share, or stop.
             if let servers = session.servers, !servers.isEmpty {
-                ServersMenu(session: session, servers: servers)
+                ServersMenu(session: session, servers: servers) { url in
+                    store.pendingPreviewURL[session.id] = url
+                    panelTab = .preview
+                    panelRoute = nil
+                    panelOpen = true
+                }
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.muted)
                     .menuStyle(.borderlessButton)
@@ -276,6 +316,18 @@ struct AgentThreadView: View {
             .keyboardShortcut("e", modifiers: [.command, .shift])
             Menu {
                 Button("Rename…") { renameTick += 1 }
+                Divider()
+                Button("Side Chat (/btw)") {
+                    panelTab = .sideChat
+                    panelRoute = nil
+                    panelOpen = true
+                }
+                Button("Fork Thread") {
+                    Task { store.actionError[session.id] = await store.forkSession(session.id) }
+                }
+                Button("Switch Agent…") {
+                    store.switchAgentSession = session.id
+                }
                 if let item = Self.handoffItem(session, moving: moving) {
                     Divider()
                     Button(item.title) { if item.confirms { confirmTakeOver = true } else { move() } }
@@ -285,8 +337,14 @@ struct AgentThreadView: View {
                     Divider()
                     Button("End Session…") { store.confirmEnd = session.id }
                 }
-            } label: { Image(systemName: "ellipsis").frame(width: 24, height: 26) }
-            .menuStyle(.borderlessButton)
+            } label: {
+                VectorIcon(glyph: .moreHorizontal, size: 18, weight: .bold)
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("More")
@@ -320,7 +378,8 @@ struct AgentThreadView: View {
         DropMenu(open: $openInOpen, edge: .trailing, width: 320) {
             HStack(spacing: 5) {
                 Text("Open in")
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Palette.faint)
+                VectorIcon(glyph: .chevronDown, size: 11, weight: .bold)
+                    .foregroundStyle(Palette.muted)
             }
             .font(Fonts.sans(12.5, .medium))
             .foregroundStyle(Palette.textSecondary)
@@ -473,9 +532,18 @@ struct AgentThreadView: View {
                             .environment(\.findMarks, finding?.marks)
                         }
                         .scrollIndicators(.never)
-                        .offersQuotes(when: session.canReceive && session.question == nil) { text in
-                            store.replyQuotes[session.id, default: []].append(ReplyQuote(text: text))
-                        }
+                        .offersQuotes(
+                            when: (session.canReceive && session.question == nil) || (!inPanel && !isSideChat),
+                            add: (session.canReceive && session.question == nil) ? { text in
+                                store.replyQuotes[session.id, default: []].append(ReplyQuote(text: text))
+                            } : nil,
+                            askSideChat: (!inPanel && !isSideChat) ? { text in
+                                store.pendingSideChatDraft[session.id] = text
+                                panelTab = .sideChat
+                                panelRoute = nil
+                                panelOpen = true
+                            } : nil
+                        )
                         .modifier(FollowsEnd(following: following, earlier: store.hasMore[session.id] == true ? { await store.loadOlder(session.id) } : nil))
                         .modifier(TopFade())
                         .overlay(alignment: .bottom) {
@@ -563,7 +631,7 @@ struct AgentThreadView: View {
                 // In an editor's panel: the card the board draws there.
                 // Wrapped in small slots so work.changes updates never
                 // re-evaluate the entire conversation ScrollView above.
-                if inPanel, review == nil, session.state == .idle, session.question == nil {
+                if inPanel, !isSideChat, review == nil, session.state == .idle, session.question == nil {
                     PanelReadySlot(work: work) {
                         if let openChanges { openChanges() } else { RightPanel.show(.diff) }
                     }
@@ -600,8 +668,27 @@ struct AgentThreadView: View {
                         session: session,
                         mentions: mentions,
                         slash: slash,
+                        allowCmdSStash: !inPanel,
+                        inPanel: inPanel,
+                        isSideChat: isSideChat,
                         onDropTargeted: { dropping = $0 },
-                        onFollowEnd: { followRequest += 1 }
+                        onFollowEnd: { followRequest += 1 },
+                        openSideChat: { sideQuestion in
+                            panelTab = .sideChat
+                            panelRoute = nil
+                            panelOpen = true
+                            if sideQuestion.isEmpty {
+                                store.activeSideChat[session.id] = store.sideChats(for: session.id).first?.id
+                            } else {
+                                Task {
+                                    switch await store.startSideChat(from: session.id, question: sideQuestion) {
+                                    case .success: break
+                                    case .failure(let problem):
+                                        store.actionError[session.id] = problem.message
+                                    }
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -622,23 +709,66 @@ struct AgentThreadView: View {
             panelTab = .diff
             panelOpen = true
         }
-        // `@` offers the folder's files when no editor is around the thread.
-        .task(id: session.cwd) {
+        // `@` offers files, threads and projects; `#` offers pull requests.
+        .task(id: "\(session.id)\0\(session.cwd)") {
             if editorMentions == nil, session.canReceive, FileManager.default.fileExists(atPath: session.cwd) {
                 folderMentions = FileMentions.folder(session.cwd)
             }
-            mentions?.prepare()
+            if let activeMentions = mentions {
+                let currentId = session.id
+                activeMentions.threadsProvider = { [store] in
+                    var seen: Set<String> = [currentId]
+                    var list: [MentionThread] = []
+                    for s in (store.sessions + store.pastSessions) where !s.isSideChat {
+                        if seen.insert(s.id).inserted {
+                            list.append(MentionThread(
+                                id: s.id, name: s.name, kind: s.kind, cwd: s.cwd,
+                                project: ProjectGroups.project(of: s.cwd).name
+                            ))
+                        }
+                    }
+                    return list
+                }
+                activeMentions.projectsProvider = { [store] in
+                    var seen: Set<String> = []
+                    var list: [MentionProject] = []
+                    for group in ProjectGroups.make(store.sessions.filter { !$0.isSideChat }) {
+                        if seen.insert(group.folder).inserted {
+                            list.append(MentionProject(id: group.id, name: group.name, folder: group.folder))
+                        }
+                    }
+                    for folder in store.folders {
+                        let proj = ProjectGroups.project(of: folder.path)
+                        if seen.insert(folder.path).inserted {
+                            list.append(MentionProject(id: proj.id, name: proj.name, folder: folder.path))
+                        }
+                    }
+                    return list
+                }
+                activeMentions.prsProvider = { [store] query in
+                    await store.listPRs(sessionId: currentId, folder: nil, query: query)
+                }
+                activeMentions.prepare()
+            }
         }
-        // `/` offers the agent's commands where it takes them.
-        .task(id: SlashCommands.takes(session) ? session.id : "") {
-            guard SlashCommands.takes(session) else {
+        // `/` offers client built-ins (/btw, /side) plus the agent's own commands where supported.
+        .task(id: "\(session.id)\0\(SlashCommands.takes(session))\0\(isSideChat)") {
+            guard session.canReceive else {
                 slash = nil
                 return
             }
             let id = session.id
-            slash = SlashCommands(triggers: SlashCommands.triggers(for: session)) { [store] in await store.commands(for: id) }
-            // Read now, for the skills the conversation's messages name.
-            slash?.prefetch()
+            let takesRemote = SlashCommands.takes(session)
+            slash = SlashCommands(
+                triggers: SlashCommands.triggers(for: session),
+                includeBuiltins: !inPanel && !isSideChat
+            ) { [store] in
+                guard takesRemote else { return .success([]) }
+                return await store.commands(for: id)
+            }
+            if takesRemote {
+                slash?.prefetch()
+            }
         }
         // Images dropped anywhere on the conversation wait in the box.
         .onDrop(of: [.fileURL, .image], isTargeted: Binding(get: { dropping }, set: { dropping = $0 && session.canReceive })) { providers in
@@ -863,8 +993,12 @@ private struct ThreadComposerBar: View {
     let session: Session
     let mentions: FileMentions?
     let slash: SlashCommands?
+    var allowCmdSStash = true
+    var inPanel = false
+    var isSideChat = false
     let onDropTargeted: (Bool) -> Void
     let onFollowEnd: () -> Void
+    var openSideChat: (String) -> Void = { _ in }
 
     var body: some View {
         Composer(
@@ -877,12 +1011,16 @@ private struct ThreadComposerBar: View {
             enabled: session.canReceive && !composer.sending && !composer.readingPanel && store.status == .connected
                 && (session.question == nil || session.question?.takesTypedAnswer == true),
             slash: slash,
+            allowCmdSStash: allowCmdSStash,
             focusTick: composer.focusTick,
             onDropTargeted: onDropTargeted,
             onSend: send
         )
         // An unsent draft waits for the user's return, as on the phone.
-        .onAppear { composer.draft = store.drafts[session.id] ?? "" }
+        .onAppear {
+            composer.draft = store.drafts[session.id] ?? ""
+            drainPendingAttachments()
+        }
         // Words to start the message with, from elsewhere ("Change these
         // lines: " with lines picked in the editor).
         .onChange(of: store.composerPrefill[session.id], initial: true) { _, words in
@@ -890,10 +1028,19 @@ private struct ThreadComposerBar: View {
             store.composerPrefill[session.id] = nil
             if !composer.draft.hasPrefix(words) { composer.draft = words + composer.draft }
         }
+        .onChange(of: store.pendingAttachments[session.id]?.count ?? 0) { _, _ in
+            drainPendingAttachments()
+        }
         .onChange(of: composer.draft) { _, now in store.saveDraft(now, for: session.id) }
         .sheet(item: Binding(get: { composer.panel.map(PanelItem.init) }, set: { composer.panel = $0?.panel })) { item in
             CommandPanelSheet(panel: item.panel)
         }
+    }
+
+    private func drainPendingAttachments() {
+        guard let extra = store.pendingAttachments.removeValue(forKey: session.id), !extra.isEmpty else { return }
+        composer.appendAttachments(extra)
+        composer.focusTick += 1
     }
 
     private var placeholder: String {
@@ -936,6 +1083,15 @@ private struct ThreadComposerBar: View {
             }
             return
         }
+        // Client-side `/btw` and `/side` open or ask in an isolated side chat.
+        if !inPanel, !isSideChat, case .sideChat(let sideQuestion) = SlashCommands.send(text, commands: slash?.commands ?? []) {
+            let quoted = quotes.wrappedValue
+            let combined = quoted.isEmpty ? sideQuestion : ReplyQuotes.message(quotes: quoted, words: sideQuestion)
+            composer.draft = ""
+            if !quoted.isEmpty { quotes.wrappedValue = [] }
+            openSideChat(combined)
+            return
+        }
         // A panel command sent bare is read off the agent's terminal, since it
         // never reaches the transcript; a bare /model would leave a picker
         // open there.
@@ -957,7 +1113,7 @@ private struct ThreadComposerBar: View {
             case .model:
                 store.actionError[session.id] = "Use the model picker, or send /model <name>."
                 return
-            case .message:
+            case .sideChat, .message:
                 break
             }
         }
@@ -1010,7 +1166,8 @@ private struct ThreadComposerBar: View {
 /// from the store's AgentActivity instead.
 extension AgentThreadView: Equatable {
     nonisolated static func == (lhs: AgentThreadView, rhs: AgentThreadView) -> Bool {
-        lhs.inPanel == rhs.inPanel && (lhs.review == nil) == (rhs.review == nil) && lhs.session.identical(besidesActivityTo: rhs.session)
+        lhs.inPanel == rhs.inPanel && lhs.isSideChat == rhs.isSideChat
+            && (lhs.review == nil) == (rhs.review == nil) && lhs.session.identical(besidesActivityTo: rhs.session)
     }
 }
 
@@ -1180,33 +1337,24 @@ struct ResumeBar: View {
 
 /// The dev servers an agent runs: open one here, share a link to it, or
 /// stop it.
-private struct ServersMenu: View {
+struct ServersMenu: View {
     @Environment(AgentsStore.self) private var store
     let session: Session
     let servers: [Server]
+    var openPreview: ((URL) -> Void)? = nil
     @State private var stopping: Server?
     @State private var hovering = false
 
     var body: some View {
         Menu {
             ForEach(servers) { server in
-                Section(Self.heading(server)) {
-                    Button("Open in browser") {
-                        if let url = URL(string: "http://localhost:\(server.port)") { NSWorkspace.shared.open(url) }
-                    }
-                    if let link = server.link {
-                        Button("Copy share link") { copy(link) }
-                        Button("Stop sharing") { store.unshareServer(session.id, port: server.port) }
-                    } else {
-                        Button("Share a link…") { share(server) }
-                    }
-                    Button("Stop server…", role: .destructive) { stopping = server }
-                }
+                serverSection(server)
             }
         } label: {
             serverLabel
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering = $0 }
@@ -1228,16 +1376,42 @@ private struct ServersMenu: View {
         }
     }
 
+    @ViewBuilder private func serverSection(_ server: Server) -> some View {
+        let browserLabel = openPreview == nil ? "Open in browser" : "Open in external browser"
+        Section(Self.heading(server)) {
+            if let openPreview {
+                Button("Open in Preview") {
+                    if let url = URL(string: "http://localhost:\(server.port)") { openPreview(url) }
+                }
+            }
+            Button(browserLabel) {
+                if let url = URL(string: "http://localhost:\(server.port)") { NSWorkspace.shared.open(url) }
+            }
+            if let link = server.link {
+                Button("Copy share link") { copy(link) }
+                Button("Stop sharing") { store.unshareServer(session.id, port: server.port) }
+            } else {
+                Button("Share a link…") { share(server) }
+            }
+            Button("Stop server…", role: .destructive) { stopping = server }
+        }
+    }
+
     private var ports: String { servers.map { ":" + String($0.port) }.joined(separator: ", ") }
 
     private var serverLabel: some View {
-        let caption = servers.count == 1 ? " :" + String(servers[0].port) : " \(servers.count)"
-        return (Text(Image(systemName: "globe")) + Text(caption))
-            .font(Fonts.mono(11))
-            .foregroundStyle(hovering ? Palette.text : Palette.muted)
-            .padding(.horizontal, 7)
-            .frame(height: 28)
-            .background(hovering ? Palette.fill.opacity(0.55) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        let caption = servers.count == 1 ? ":" + String(servers[0].port) : "\(servers.count)"
+        return HStack(spacing: 5) {
+            VectorIcon(glyph: .globe, size: 14, weight: .duotone)
+                .foregroundStyle(Palette.ok)
+            Text(caption)
+        }
+        .font(Fonts.mono(11.5, .medium))
+        .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(hovering ? Palette.fill.opacity(0.55) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
     }
 
     /// A server as its menu section names it: its page's title, or its
@@ -2057,13 +2231,12 @@ private struct ToolCallRow: View {
             case "running":
                 Loader().stepIconBaseline()
             case "error":
-                Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.error)
+                VectorIcon(glyph: .xCircle, size: 13, weight: .duotone).foregroundStyle(Palette.error)
             default:
-                Image(systemName: kind.icon).foregroundStyle(Palette.faint)
+                AppIcon(symbol: kind.icon, size: 13, weight: .duotone).foregroundStyle(kind.tint)
             }
         }
-        .font(.system(size: 10, weight: .medium))
-        .frame(width: 12)
+        .frame(width: 14)
     }
 
     /// A call from a daemon too old to describe it: its verb and target.
@@ -2075,13 +2248,12 @@ private struct ToolCallRow: View {
                 case "running":
                     Loader().stepIconBaseline()
                 case "error":
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.error)
+                    VectorIcon(glyph: .xCircle, size: 13, weight: .duotone).foregroundStyle(Palette.error)
                 default:
-                    Image(systemName: kind.icon).foregroundStyle(Palette.faint)
+                    AppIcon(symbol: kind.icon, size: 13, weight: .duotone).foregroundStyle(kind.tint)
                 }
             }
-            .font(.system(size: 10, weight: .medium))
-            .frame(width: 12)
+            .frame(width: 14)
             Text(kind.verb)
                 .font(TextStyle.captionMedium)
                 .foregroundStyle(Palette.textSecondary)
@@ -2196,6 +2368,19 @@ enum ToolKind: Hashable {
         }
     }
 
+    var tint: Color {
+        switch self {
+        case .command: Palette.textSecondary
+        case .read: Palette.mention
+        case .edit, .write: Palette.gitModified
+        case .search: Palette.working
+        case .web: Palette.ok
+        case .task: Palette.skillTag
+        case .plan: Palette.prompt
+        case .other: Palette.muted
+        }
+    }
+
     func phrase(count: Int) -> String {
         let one = count == 1
         switch self {
@@ -2297,6 +2482,8 @@ struct Composer: View {
     var enabled: Bool
     /// The agent's commands, for `/`, where it takes them.
     var slash: SlashCommands? = nil
+    /// Whether bare `⌘S` stashes/restores prompts (disabled inside Editor's panel so `⌘S` saves files).
+    var allowCmdSStash = true
     /// Goes up when something wants the cursor here.
     var focusTick = 0
     var onDropTargeted: ((Bool) -> Void)? = nil
@@ -2305,6 +2492,8 @@ struct Composer: View {
     @State private var confirming: String?
     /// ↑ and ↓: what was said to the agent before.
     @State private var history = PromptHistory()
+    @State private var showStashPicker = false
+    @State private var statusBanner: String?
 
     private var canSend: Bool {
         enabled && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !(attachments?.wrappedValue.isEmpty ?? true))
@@ -2338,7 +2527,10 @@ struct Composer: View {
                 onDropTargeted: onDropTargeted,
                 mentions: files,
                 slash: slash,
-                history: session?.canReceive == true ? history : nil
+                history: session?.canReceive == true ? history : nil,
+                onStash: { handleStashShortcut() },
+                allowCmdSStash: allowCmdSStash && !flatThread,
+                onLargePaste: attachments == nil ? nil : { handleLargePaste($0) }
             )
             .opacity(enabled ? 1 : 0.6)
             .fixedSize(horizontal: false, vertical: true)
@@ -2349,14 +2541,39 @@ struct Composer: View {
             HStack(spacing: 6) {
                 if let attachments {
                     Button(action: attach) {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(Palette.muted)
-                            .frame(width: 26, height: 28)
+                        VectorIcon(glyph: .paperclip, size: 17, weight: .bold)
+                            .foregroundStyle(Palette.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled || attachments.wrappedValue.count >= Attachments.maxCount)
-                    .help("Attach images or files")
+                    .help("Attach images or files (pastes ≥32 KB attach automatically)")
+                }
+                if !PromptStash.shared.entries.isEmpty {
+                    Button {
+                        showStashPicker.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            VectorIcon(glyph: .stash, size: 14, weight: .duotone)
+                                .foregroundStyle(Palette.gitModified)
+                            Text("\(PromptStash.shared.entries.count)")
+                                .font(Fonts.mono(10.5))
+                        }
+                        .foregroundStyle(showStashPicker ? Palette.text : Palette.muted)
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                        .background(showStashPicker ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stashed prompts (\(allowCmdSStash && !flatThread ? "⌘S" : "⇧⌘S"))")
+                }
+                if let banner = statusBanner {
+                    Text(banner)
+                        .font(Fonts.sans(11))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .transition(.opacity)
                 }
                 if !modes.isEmpty, let session {
                     // Muse's mode is its reasoning effort, unknown until set.
@@ -2368,7 +2585,13 @@ struct Composer: View {
                 }
                 Spacer(minLength: 8)
                 if !models.isEmpty, let session {
-                    switchMenu(values: models, current: session.model, label: SessionLabels.model, help: "Switch model") { value in
+                    switchMenu(
+                        values: models,
+                        current: session.model,
+                        label: SessionLabels.model,
+                        help: "Switch model or hand off to another agent",
+                        onSwitchAgent: { store.switchAgentSession = session.id }
+                    ) { value in
                         if session.modelScope == "default" {
                             confirming = value
                         } else {
@@ -2385,13 +2608,22 @@ struct Composer: View {
                     })
                 }
                 if models.isEmpty, let session {
-                    HStack(spacing: 5) {
-                        AgentMark(kind: session.kind, size: 14)
-                        Text(session.model.map(SessionLabels.model) ?? AgentName.of(session.kind))
-                            .font(TextStyle.caption)
-                            .foregroundStyle(Palette.muted)
-                            .lineLimit(1)
+                    Button {
+                        store.switchAgentSession = session.id
+                    } label: {
+                        HStack(spacing: 5) {
+                            AgentMark(kind: session.kind, size: 14)
+                            Text(session.model.map(SessionLabels.model) ?? AgentName.of(session.kind))
+                                .font(TextStyle.caption)
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 5)
+                        .frame(height: 26)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help("Switch to another agent (handoff)")
                 }
                 sendButton
             }
@@ -2408,6 +2640,12 @@ struct Composer: View {
             if now > before { focused = true }
         }
         .onChange(of: focusTick) { _, _ in focused = true }
+        .onChange(of: text) { _, _ in
+            if showStashPicker { showStashPicker = false }
+        }
+        .onChange(of: focused) { _, now in
+            if !now, showStashPicker { showStashPicker = false }
+        }
         // The text 13 points in from the box's edge and 10 down: room
         // enough, as Agentman's own box has.
         .padding(.horizontal, 8)
@@ -2446,7 +2684,7 @@ struct Composer: View {
                 : RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(Look.site ? Palette.edge : (focused ? Palette.fillStrong : Palette.line), lineWidth: Look.site ? 2 : Palette.edgeWidth)
         )
-        // The commands for `/`, and the files for `@`, just above the box.
+        // The commands for `/`, files/threads/PRs for `@`/`#`, and stashed prompts above the box.
         .overlay(alignment: .top) {
             if let slash, slash.isOpen {
                 SlashList(slash: slash)
@@ -2459,12 +2697,90 @@ struct Composer: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 6)
                     .frame(height: 0, alignment: .bottom)
+            } else if showStashPicker {
+                PromptStashPopover(
+                    stash: PromptStash.shared,
+                    restore: { entry in restoreStash(entry.id) },
+                    dismiss: { showStashPicker = false }
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 6)
+                .frame(height: 0, alignment: .bottom)
             }
         }
     }
 
+    private func handleStashShortcut() -> Bool {
+        let currentAttachments = attachments?.wrappedValue ?? []
+        let currentQuotes = quotes?.wrappedValue ?? []
+        let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !currentAttachments.isEmpty
+            || !currentQuotes.isEmpty
+        if hasContent {
+            if PromptStash.shared.stash(text: text, attachments: currentAttachments, quotes: currentQuotes, sessionId: session?.id) != nil {
+                text = ""
+                attachments?.wrappedValue = []
+                quotes?.wrappedValue = []
+                history.reset()
+                showStashPicker = false
+                flashStatus("Prompt stashed · \(allowCmdSStash && !flatThread ? "⌘S" : "⇧⌘S") to restore")
+                return true
+            }
+            return false
+        }
+        let count = PromptStash.shared.entries.count
+        if count == 1 {
+            restoreStash(nil)
+            return true
+        } else if count > 1 {
+            showStashPicker.toggle()
+            return true
+        }
+        return false
+    }
+
+    private func restoreStash(_ id: UUID?) {
+        let currentAttachments = attachments?.wrappedValue ?? []
+        let currentQuotes = quotes?.wrappedValue ?? []
+        let hasExisting = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !currentAttachments.isEmpty
+            || !currentQuotes.isEmpty
+        guard let restored = PromptStash.shared.pop(id) else { return }
+        if hasExisting {
+            PromptStash.shared.stash(text: text, attachments: currentAttachments, quotes: currentQuotes, sessionId: session?.id)
+        }
+        text = restored.text
+        if let attachments {
+            attachments.wrappedValue = restored.attachments
+        }
+        if let quotes {
+            quotes.wrappedValue = restored.quotes
+        }
+        history.reset()
+        focused = true
+        flashStatus(hasExisting ? "Swapped with stashed prompt" : "Restored stashed prompt")
+    }
+
+    private func handleLargePaste(_ pasted: String) -> Bool {
+        guard let attachments, attachments.wrappedValue.count < Attachments.maxCount,
+              let file = Attachments.make(pastedText: pasted) else { return false }
+        add([file])
+        let kb = max(1, (pasted.utf8.count + 512) / 1024)
+        flashStatus("Attached \(kb) KB paste as file (⇧⌘V pastes inline)")
+        return true
+    }
+
+    private func flashStatus(_ message: String) {
+        statusBanner = message
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            if statusBanner == message { statusBanner = nil }
+        }
+    }
+
     private func switchMenu(values: [String], current: String?, label: @escaping (String) -> String,
-                            unset: String = "Choose", help: String, choose: @escaping (String) -> Void) -> some View {
+                            unset: String = "Choose", help: String, onSwitchAgent: (() -> Void)? = nil,
+                            choose: @escaping (String) -> Void) -> some View {
         Menu {
             ForEach(values, id: \.self) { value in
                 Button {
@@ -2477,11 +2793,15 @@ struct Composer: View {
                     }
                 }
             }
+            if let onSwitchAgent {
+                Divider()
+                Button("Switch Agent (Handoff)…", action: onSwitchAgent)
+            }
         } label: {
             HStack(spacing: 4) {
                 Text(current.map(label) ?? unset)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                VectorIcon(glyph: .chevronDown, size: 10, lineWidth: 1.5)
+                    .foregroundStyle(Palette.faint)
             }
             .font(TextStyle.caption)
             .foregroundStyle(Palette.textSecondary)
@@ -2545,8 +2865,7 @@ struct Composer: View {
             .accessibilityLabel("Stop current turn")
         } else {
             Button(action: sendNow) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 13, weight: .bold))
+                VectorIcon(glyph: .arrowUp, size: 15.5, weight: .bold)
                     .foregroundStyle(canSend ? Color.white : Palette.muted)
                     .frame(width: 28, height: 28)
                     .look {
@@ -2589,8 +2908,7 @@ private struct AgentReply: View {
                     copied = false
                 }
             } label: {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 11))
+                VectorIcon(glyph: copied ? .check : .copy, size: 12.5)
                     .foregroundStyle(copied ? Palette.ok : Palette.muted)
                     .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
@@ -2640,8 +2958,7 @@ struct ComposerFeedback: ViewModifier {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 2)
                     Button(action: dismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
+                        VectorIcon(glyph: .close, size: 11)
                             .frame(width: 20, height: 20)
                             .contentShape(Rectangle())
                     }
