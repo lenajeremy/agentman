@@ -222,8 +222,8 @@ struct CommandPalette: View {
             commands.append(Command(item: PaletteItem(id: "here-sidechat", title: "Open Side Chat (/btw)", detail: session.name, icon: "bubble.left.and.bubble.right"), keywords: "btw side question") {
                 RightPanel.show(.sideChat)
             })
-            commands.append(Command(item: PaletteItem(id: "here-preview", title: "Open Preview Browser", detail: session.name, icon: "globe"), keywords: "browser localhost inspect element screenshot") {
-                RightPanel.show(.preview)
+            commands.append(Command(item: PaletteItem(id: "here-preview", title: "Toggle Preview Browser (⇧⌘B)", detail: session.name, icon: "globe"), keywords: "browser preview localhost inspect element screenshot ask changes console") {
+                RightPanel.toggle(.preview)
             })
             commands.append(Command(item: PaletteItem(id: "here-fork", title: "Fork Thread", detail: session.name, icon: "arrow.triangle.branch")) {
                 Task { store.actionError[id] = await store.forkSession(id) }

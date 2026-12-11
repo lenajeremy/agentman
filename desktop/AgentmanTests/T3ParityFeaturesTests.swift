@@ -586,6 +586,27 @@ final class T3ParityFeaturesTests: XCTestCase {
         let ctrl = PreviewBrowserController()
         defer { ctrl.teardown() }
 
+        // Persistent WKWebsiteDataStore survives reloads and app restarts.
+        XCTAssertTrue(ctrl.webView.configuration.websiteDataStore.isPersistent, "Preview browser must use a persistent website data store")
+
+        // RightPanel.toggle(.preview) mirrors ⇧⌘B toggle semantics.
+        let defaults = UserDefaults.standard
+        let origOpen = defaults.object(forKey: RightPanel.openKey)
+        let origTab = defaults.object(forKey: RightPanel.tabKey)
+        let origTabs = defaults.object(forKey: RightPanel.tabsKey)
+        defer {
+            if let origOpen { defaults.set(origOpen, forKey: RightPanel.openKey) } else { defaults.removeObject(forKey: RightPanel.openKey) }
+            if let origTab { defaults.set(origTab, forKey: RightPanel.tabKey) } else { defaults.removeObject(forKey: RightPanel.tabKey) }
+            if let origTabs { defaults.set(origTabs, forKey: RightPanel.tabsKey) } else { defaults.removeObject(forKey: RightPanel.tabsKey) }
+        }
+        defaults.set(false, forKey: RightPanel.openKey)
+        defaults.set(RightPanelTab.diff.rawValue, forKey: RightPanel.tabKey)
+        RightPanel.toggle(.preview)
+        XCTAssertTrue(defaults.bool(forKey: RightPanel.openKey))
+        XCTAssertEqual(defaults.string(forKey: RightPanel.tabKey), RightPanelTab.preview.rawValue)
+        RightPanel.toggle(.preview)
+        XCTAssertFalse(defaults.bool(forKey: RightPanel.openKey), "Toggling again on Preview must close the panel")
+
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
                               styleMask: [.titled], backing: .buffered, defer: false)
         ctrl.webView.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
@@ -613,7 +634,7 @@ final class T3ParityFeaturesTests: XCTestCase {
         XCTAssertTrue(ctrl.pickingElement)
         try await Task.sleep(for: .milliseconds(100))
 
-        // Simulate real pointer hover + click at #deploy-btn's center
+        // Simulate real pointer hover + mousedown/mouseup click at #deploy-btn's center
         let triggerClickJS = """
         (() => {
           const btn = document.getElementById('deploy-btn');
@@ -621,14 +642,15 @@ final class T3ParityFeaturesTests: XCTestCase {
           const cx = r.left + r.width / 2;
           const cy = r.top + r.height / 2;
           btn.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx, clientY: cy }));
-          btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+          btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
+          btn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, clientX: cx, clientY: cy }));
           return { w: Math.round(r.width), h: Math.round(r.height) };
         })();
         """
         _ = try await ctrl.webView.evaluateJavaScript(triggerClickJS)
 
-        let gotPick = await waitUntil(timeout: 3.0) { picked != nil }
-        XCTAssertTrue(gotPick, "WKScriptMessageHandler did not deliver PickedElement from live WKWebView")
+        let gotPick = await waitUntil(timeout: 3.0) { picked != nil && ctrl.pendingSelection != nil }
+        XCTAssertTrue(gotPick, "WKScriptMessageHandler did not deliver PickedElement + PreviewSelection from live WKWebView")
         let element = try XCTUnwrap(picked)
         XCTAssertEqual(element.selector, "#deploy-btn")
         XCTAssertEqual(element.tag, "button")
@@ -636,13 +658,63 @@ final class T3ParityFeaturesTests: XCTestCase {
         XCTAssertGreaterThan(element.width, 40)
         XCTAssertGreaterThan(element.height, 20)
         XCTAssertTrue(element.outerHTML.contains("Deploy Now"))
-        XCTAssertFalse(ctrl.pickingElement, "Picker should disarm automatically after picking an element")
+        let singleSelection = try XCTUnwrap(ctrl.pendingSelection)
+        XCTAssertEqual(singleSelection.mode, .element)
+        XCTAssertGreaterThan(singleSelection.rect.width, 40)
 
-        // Real snapshot capture via WKSnapshotConfiguration
+        // Real snapshot capture + automatic highlight rendering
         let snapshot = await ctrl.captureSnapshot()
         XCTAssertNotNil(snapshot, "captureSnapshot() should produce a live NSImage")
         XCTAssertGreaterThan(snapshot?.size.width ?? 0, 100)
         XCTAssertGreaterThan(snapshot?.size.height ?? 0, 100)
+        if let snapshot {
+            let highlighted = PreviewAnnotationView.renderSelectionHighlight(image: snapshot, selection: singleSelection)
+            XCTAssertGreaterThan(highlighted.size.width, 100)
+        }
+
+        // Click-and-drag bounding box selection across both <h1> and #deploy-btn
+        ctrl.clearSelection(keepAsking: true)
+        try await Task.sleep(for: .milliseconds(80))
+        let triggerDragJS = """
+        (() => {
+          const h1 = document.querySelector('h1').getBoundingClientRect();
+          const btn = document.getElementById('deploy-btn').getBoundingClientRect();
+          const x0 = Math.max(4, Math.min(h1.left, btn.left) - 4);
+          const y0 = Math.max(4, h1.top - 4);
+          const x1 = Math.max(h1.right, btn.right) + 8;
+          const y1 = btn.bottom + 8;
+          document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: x0, clientY: y0 }));
+          document.body.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, buttons: 1, clientX: (x0 + x1) / 2, clientY: (y0 + y1) / 2 }));
+          document.body.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, buttons: 1, clientX: x1, clientY: y1 }));
+          document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, clientX: x1, clientY: y1 }));
+          return true;
+        })();
+        """
+        _ = try await ctrl.webView.evaluateJavaScript(triggerDragJS)
+        let gotRegion = await waitUntil(timeout: 3.0) { ctrl.pendingSelection?.mode == .region }
+        XCTAssertTrue(gotRegion, "Click-and-drag should produce a .region PreviewSelection")
+        let region = try XCTUnwrap(ctrl.pendingSelection)
+        XCTAssertGreaterThanOrEqual(region.elements.count, 2, "Dragged box across heading + button should collect both DOM elements")
+        XCTAssertTrue(region.promptContext.contains("#deploy-btn"))
+        ctrl.setElementPicker(false)
+        XCTAssertNil(ctrl.pendingSelection)
+
+        // JS console.error + runtime error + unhandledrejection capture in .page world
+        let triggerErrorsJS = """
+        (() => {
+          console.error('Failed to load cart', { status: 500 });
+          window.dispatchEvent(new ErrorEvent('error', { message: 'TypeError: null checkout', filename: 'checkout.tsx', lineno: 42, colno: 9 }));
+          Promise.reject(new Error('Network timeout'));
+          return true;
+        })();
+        """
+        _ = try await ctrl.webView.evaluateJavaScript(triggerErrorsJS)
+        let gotErrors = await waitUntil(timeout: 3.0) { ctrl.consoleErrors.count >= 3 }
+        XCTAssertTrue(gotErrors, "Expected console.error, window error, and unhandledrejection to be captured, got \(ctrl.consoleErrors)")
+        let formattedErrors = PreviewConsoleError.formatForChat(ctrl.consoleErrors, url: ctrl.urlString)
+        XCTAssertTrue(formattedErrors.contains("Failed to load cart"))
+        XCTAssertTrue(formattedErrors.contains("checkout.tsx:42:9"))
+        XCTAssertTrue(formattedErrors.contains("Network timeout"))
 
         // Shadow DOM element picking: deepElementFromPoint pierces open shadow roots
         let shadowHTML = """
@@ -854,13 +926,28 @@ final class T3ParityFeaturesTests: XCTestCase {
         for theme in [AppTheme.site, AppTheme.classic] {
             ThemeChoice.shared.theme = theme
             let prefix = theme == .site ? "new" : "classic"
-            ctrl.setElementPicker(true)
+            ctrl.consoleErrors = [
+                PreviewConsoleError(kind: "console.error", message: "POST /api/checkout returned 500 Internal Server Error", source: "checkout.tsx:84:12"),
+                PreviewConsoleError(kind: "unhandledrejection", message: "Error: Stripe token expired", source: "payment.ts:19:4"),
+            ]
+            ctrl.pickingElement = true
+            ctrl.pendingSelection = PreviewSelection(
+                mode: .element,
+                url: "http://localhost:5173/checkout",
+                rect: PreviewSelectionRect(x: 56, y: 152, width: 112, height: 38, viewportWidth: 560, viewportHeight: 444),
+                elements: [
+                    PickedElement(url: "http://localhost:5173/checkout", tag: "button", selector: "#pay-btn",
+                                  text: "Pay $49.00", outerHTML: "<button id=\"pay-btn\">Pay $49.00</button>",
+                                  width: 112, height: 38, styles: "backgroundColor: rgb(249, 115, 22); borderRadius: 8px")
+                ]
+            )
             let previewView = PreviewBrowserView(session: parent) { _, _ in }.environment(store)
             for dark in [false, true] {
                 try renderView(previewView, size: CGSize(width: 560, height: 480), dark: dark,
-                               to: out.appendingPathComponent("\(prefix)-preview-\(dark ? "dark" : "light").png"))
+                               to: out.appendingPathComponent("\(prefix)-preview-ask-\(dark ? "dark" : "light").png"))
             }
             ctrl.setElementPicker(false)
+            ctrl.clearConsoleErrors()
 
             if let shot {
                 for dark in [false, true] {

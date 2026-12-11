@@ -59,6 +59,10 @@ struct AgentmanApp: App {
                     UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: Sidebar.hiddenKey), forKey: Sidebar.hiddenKey)
                 }
                 .keyboardShortcut("s", modifiers: [.command, .control])
+                Button("Toggle Preview Browser") {
+                    RightPanel.toggle(.preview)
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
                 // Light, Dark, Match the Mac, in turn, as T3 Code's ⌥⇧⌘A.
                 Button("Cycle Appearance") {
                     let order = ["light", "dark", "system"]
