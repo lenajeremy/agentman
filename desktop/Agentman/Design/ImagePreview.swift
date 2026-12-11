@@ -572,6 +572,22 @@ struct DropTarget: View {
     }
 }
 
+/// Carried handoff preamble prepended by the daemon during an in-place
+/// cross-provider switch, parsed out so the user bubble stays clean while the
+/// carried context remains inspectable.
+struct SentHandoffContext: Equatable {
+    var fromKind: String
+    var toKind: String
+    var mode: String
+    var body: String
+
+    var label: String {
+        mode == "delta"
+            ? "Delta context from \(AgentName.of(fromKind))"
+            : "Context from \(AgentName.of(fromKind))"
+    }
+}
+
 /// One expanded `@thread`, `@project`, or `#PR` context block appended by the
 /// daemon on send, parsed back out so user bubbles stay clean while keeping the
 /// attached context inspectable.
@@ -597,14 +613,20 @@ struct SentMessage: Equatable {
     var files: [String] = []
     /// Expanded `@thread`, `@project`, and `#PR` context attached by the daemon.
     var references: [SentReference] = []
+    /// Carried handoff preamble when this turn initiated an in-place switch.
+    var handoff: SentHandoffContext?
     var text: String
 
     private static let refOpen = "<referenced_context>\nAttached context from Agentman mentions:"
     private static let refClose = "</referenced_context>"
+    private static let handoffOpenPrefix = "<agentman-handoff"
+    private static let handoffClose = "</agentman-handoff>"
 
     init(_ message: String, attached: [String] = []) {
         images = attached
-        let (stripped, refs) = SentMessage.extractReferences(from: message)
+        let (afterHandoff, parsedHandoff) = SentMessage.extractHandoff(from: message)
+        handoff = parsedHandoff
+        let (stripped, refs) = SentMessage.extractReferences(from: afterHandoff)
         references = refs
         var rest = Substring(stripped)
         while let end = rest.firstIndex(where: \.isWhitespace) ?? (rest.isEmpty ? nil : rest.endIndex) {
@@ -619,6 +641,31 @@ struct SentMessage: Equatable {
             rest = rest[end...].drop(while: \.isWhitespace)
         }
         text = String(rest)
+    }
+
+    static func extractHandoff(from message: String) -> (String, SentHandoffContext?) {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(handoffOpenPrefix),
+              let openEnd = trimmed.firstIndex(of: ">"),
+              let closeRange = trimmed.range(of: handoffClose) else {
+            return (message, nil)
+        }
+        let attrSlice = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: handoffOpenPrefix.count)..<openEnd])
+        var attrs: [String: String] = [:]
+        let attrNS = attrSlice as NSString
+        for match in attrPattern.matches(in: attrSlice, range: NSRange(location: 0, length: attrNS.length)) {
+            attrs[attrNS.substring(with: match.range(at: 1))] = attrNS.substring(with: match.range(at: 2))
+        }
+        let bodyStart = trimmed.index(after: openEnd)
+        let body = String(trimmed[bodyStart..<closeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = String(trimmed[closeRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let ctx = SentHandoffContext(
+            fromKind: attrs["from"] ?? "",
+            toKind: attrs["to"] ?? "",
+            mode: attrs["mode"] ?? "full",
+            body: body
+        )
+        return (rest, ctx)
     }
 
     static func extractReferences(from message: String) -> (String, [SentReference]) {

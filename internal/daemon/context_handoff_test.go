@@ -98,7 +98,7 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 	if containsTerminalControl(prompt) {
 		t.Fatalf("handoff prompt contains control chars")
 	}
-	for _, want := range []string{"handed off from claude", "Refactor OAuth token refresh", "token.go", "Finish adding unit tests for PKCE"} {
+	for _, want := range []string{`<agentman-handoff from="claude" to="cursor-cli" mode="full">`, "handed off from Claude Code", "Refactor OAuth token refresh", "token.go", "Finish adding unit tests for PKCE"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("handoff prompt missing %q:\n%s", want, prompt)
 		}
@@ -223,5 +223,220 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 	// Ensure dir still exists (sanity)
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInPlaceHandoffStitchesTimelineAndDeltaSwitchBack(t *testing.T) {
+	dir := t.TempDir()
+	claudeSrc := &mentionTestSource{
+		kind: protocol.KindClaude,
+		sessions: []protocol.Session{{
+			ID:        "claude:main-1",
+			Kind:      protocol.KindClaude,
+			Name:      "Billing refactor",
+			Cwd:       dir,
+			State:     protocol.StateIdle,
+			Inject:    protocol.InjectTmux,
+			Model:     "claude-opus-4-6",
+			StartedAt: 1000,
+		}},
+		messages: map[string][]protocol.Message{
+			"claude:main-1": {
+				{ID: "cl-1", SessionID: "claude:main-1", Role: protocol.RoleUser, Ts: 1010, Text: "Audit Stripe invoice retries"},
+				{ID: "cl-2", SessionID: "claude:main-1", Role: protocol.RoleAssistant, Ts: 1020, Text: "Found missing idempotency key in webhooks.go."},
+			},
+		},
+	}
+	cursorSrc := &mentionTestSource{
+		kind:     protocol.KindCursorCLI,
+		nextID:   "cursor-cli:seg-2",
+		messages: map[string][]protocol.Message{},
+	}
+
+	linksPath := filepath.Join(t.TempDir(), "links.json")
+	reg := source.NewRegistry()
+	reg.Add(claudeSrc)
+	reg.Add(cursorSrc)
+	sink := &recordingSink{}
+	d := New(reg, sink)
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(linksPath)
+	d.refresh(context.Background(), true)
+
+	// 1. Switch Claude -> Cursor in place.
+	sw1 := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqSwitchAgent,
+		SessionID: "claude:main-1",
+		Kind:      protocol.KindCursorCLI,
+		Text:      "Write a regression test for invoice retries",
+		ClientID:  "sw-1",
+	})
+	if sw1.Type != protocol.EvtSessionStarted || sw1.SessionID != "cursor-cli:seg-2" {
+		t.Fatalf("switch 1 = %+v", sw1)
+	}
+	if len(cursorSrc.launched) != 1 {
+		t.Fatalf("expected 1 cursor launch, got %d", len(cursorSrc.launched))
+	}
+	if !strings.Contains(cursorSrc.launched[0].prompt, `mode="full"`) ||
+		!strings.Contains(cursorSrc.launched[0].prompt, "Audit Stripe invoice retries") ||
+		!strings.Contains(cursorSrc.launched[0].prompt, "Write a regression test for invoice retries") {
+		t.Fatalf("unexpected full handoff prompt:\n%s", cursorSrc.launched[0].prompt)
+	}
+
+	// Simulate Cursor session now live and having produced 2 turns (including skewed earlier Ts!).
+	cursorSrc.sessions = []protocol.Session{{
+		ID:        "cursor-cli:seg-2",
+		Kind:      protocol.KindCursorCLI,
+		Name:      "Billing refactor",
+		Cwd:       dir,
+		State:     protocol.StateIdle,
+		Inject:    protocol.InjectAPI,
+		StartedAt: 2000,
+	}}
+	cursorSrc.messages["cursor-cli:seg-2"] = []protocol.Message{
+		{ID: "cu-1", SessionID: "cursor-cli:seg-2", Role: protocol.RoleUser, Ts: 900, Text: cursorSrc.launched[0].prompt},
+		{ID: "cu-2", SessionID: "cursor-cli:seg-2", Role: protocol.RoleAssistant, Ts: 950, Text: "Added TestInvoiceRetryIdempotency in webhooks_test.go."},
+	}
+	d.refresh(context.Background(), false)
+
+	// Claude must now be marked SupersededBy cursor-cli:seg-2, while cursor-cli:seg-2 is active.
+	snap := d.snapshot()
+	byID := map[string]protocol.Session{}
+	for _, s := range snap {
+		byID[s.ID] = s
+	}
+	if byID["claude:main-1"].SupersededBy != "cursor-cli:seg-2" {
+		t.Fatalf("expected claude:main-1 SupersededBy=cursor-cli:seg-2, got %+v", byID["claude:main-1"])
+	}
+	if byID["cursor-cli:seg-2"].SupersededBy != "" {
+		t.Fatalf("expected active cursor-cli:seg-2 SupersededBy empty, got %+v", byID["cursor-cli:seg-2"])
+	}
+
+	// FetchMessages on cursor-cli:seg-2 stitches Claude -> Divider -> Cursor with monotonic Ts!
+	page1Ev := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqFetchMessages,
+		SessionID: "cursor-cli:seg-2",
+		Limit:     40,
+	})
+	if page1Ev.Type != protocol.EvtPage || page1Ev.Page == nil {
+		t.Fatalf("stitched page1 = %+v", page1Ev)
+	}
+	msgs := page1Ev.Page.Messages
+	if len(msgs) != 5 {
+		t.Fatalf("expected 5 stitched messages (2 claude + 1 divider + 2 cursor), got %d: %+v", len(msgs), msgs)
+	}
+	if msgs[2].Role != protocol.RoleSystem || msgs[2].Notice != protocol.NoticeHandoff ||
+		msgs[2].Handoff == nil || msgs[2].Handoff.FromKind != protocol.KindClaude || msgs[2].Handoff.ToKind != protocol.KindCursorCLI {
+		t.Fatalf("unexpected divider message: %+v", msgs[2])
+	}
+	// Verify strict monotonic timestamps despite Cursor's skewed Ts (900, 950),
+	// while keeping the active segment's native IDs and timestamps untouched.
+	for i := 1; i < len(msgs); i++ {
+		if msgs[i].Ts <= msgs[i-1].Ts {
+			t.Fatalf("timestamps not strictly monotonic at %d: %d <= %d", i, msgs[i].Ts, msgs[i-1].Ts)
+		}
+	}
+	if msgs[3].ID != "cu-1" || msgs[3].Ts != 900 || msgs[4].ID != "cu-2" || msgs[4].Ts != 950 {
+		t.Fatalf("active segment IDs/Ts altered: %+v %+v", msgs[3], msgs[4])
+	}
+
+	// Verify cursor pagination across stitched segments (limit=2).
+	pagedA := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqFetchMessages,
+		SessionID: "cursor-cli:seg-2",
+		Limit:     2,
+	})
+	if !pagedA.Page.HasMore || pagedA.Page.NextCursor == "" || len(pagedA.Page.Messages) != 2 {
+		t.Fatalf("pagedA = %+v", pagedA.Page)
+	}
+	pagedB := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqFetchMessages,
+		SessionID: "cursor-cli:seg-2",
+		Before:    pagedA.Page.NextCursor,
+		Limit:     2,
+	})
+	if !pagedB.Page.HasMore || len(pagedB.Page.Messages) != 2 || pagedB.Page.Messages[1].Notice != protocol.NoticeHandoff {
+		t.Fatalf("pagedB = %+v", pagedB.Page)
+	}
+
+	// 2. Switch BACK Cursor -> Claude: must reuse live claude:main-1 with DELTA-only prompt!
+	sw2 := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqSwitchAgent,
+		SessionID: "cursor-cli:seg-2",
+		Kind:      protocol.KindClaude,
+		Text:      "Review the new test and run go test",
+		ClientID:  "sw-2",
+	})
+	if sw2.Type != protocol.EvtSessionStarted || sw2.SessionID != "claude:main-1" {
+		t.Fatalf("switch-back reply = %+v", sw2)
+	}
+	if len(claudeSrc.launched) != 0 {
+		t.Fatalf("switch-back should reuse live claude:main-1 without launching, launched=%d", len(claudeSrc.launched))
+	}
+	if len(claudeSrc.injected) != 1 || claudeSrc.injected[0].id != "claude:main-1" {
+		t.Fatalf("expected 1 delta injection into claude:main-1, got %+v", claudeSrc.injected)
+	}
+	deltaPrompt := claudeSrc.injected[0].text
+	if !strings.Contains(deltaPrompt, `mode="delta"`) ||
+		!strings.Contains(deltaPrompt, "TestInvoiceRetryIdempotency") ||
+		!strings.Contains(deltaPrompt, "Review the new test and run go test") {
+		t.Fatalf("unexpected delta prompt:\n%s", deltaPrompt)
+	}
+	if strings.Contains(deltaPrompt, "Audit Stripe invoice retries") {
+		t.Fatalf("delta prompt repeated Claude's own earlier turns:\n%s", deltaPrompt)
+	}
+
+	// Simulate Claude appending the delta turn + reply.
+	claudeSrc.messages["claude:main-1"] = append(claudeSrc.messages["claude:main-1"],
+		protocol.Message{ID: "cl-3", SessionID: "claude:main-1", Role: protocol.RoleUser, Ts: 3010, Text: deltaPrompt},
+		protocol.Message{ID: "cl-4", SessionID: "claude:main-1", Role: protocol.RoleAssistant, Ts: 3020, Text: "Tests pass cleanly."},
+	)
+	d.refresh(context.Background(), false)
+
+	// Now cursor-cli:seg-2 is superseded and claude:main-1 is active again!
+	snap2 := d.snapshot()
+	byID2 := map[string]protocol.Session{}
+	for _, s := range snap2 {
+		byID2[s.ID] = s
+	}
+	if byID2["cursor-cli:seg-2"].SupersededBy != "claude:main-1" || byID2["claude:main-1"].SupersededBy != "" {
+		t.Fatalf("post switch-back superseded state wrong: claude=%+v cursor=%+v", byID2["claude:main-1"], byID2["cursor-cli:seg-2"])
+	}
+
+	// FetchMessages on claude:main-1 must stitch all 3 segments (2 + div + 2 + div + 2 = 8) with NO duplicates!
+	page2Ev := d.Handle(context.Background(), protocol.Request{
+		Type:      protocol.ReqFetchMessages,
+		SessionID: "claude:main-1",
+		Limit:     40,
+	})
+	msgs2 := page2Ev.Page.Messages
+	if len(msgs2) != 8 {
+		t.Fatalf("expected 8 stitched messages across 3 segments, got %d: %+v", len(msgs2), msgs2)
+	}
+	if msgs2[5].Notice != protocol.NoticeHandoff || msgs2[5].Handoff.Mode != "delta" {
+		t.Fatalf("expected delta divider at index 5, got %+v", msgs2[5])
+	}
+	if msgs2[6].ID != "cl-3" || msgs2[7].ID != "cl-4" {
+		t.Fatalf("active resumed segment tail mismatch: %+v %+v", msgs2[6], msgs2[7])
+	}
+
+	// 3. Reload links.json from disk and verify handoff segments persist across daemon restart.
+	reloaded := loadSessionLinks(linksPath)
+	thread := reloaded.handoffThreadFor("claude:main-1")
+	if thread == nil || len(thread.Segments) != 3 || thread.ActiveSessionID != "claude:main-1" {
+		t.Fatalf("reloaded handoff thread = %+v", thread)
+	}
+}
+
+func TestLinksLegacyFileFormatStillLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "links.json")
+	legacyJSON := `{"claude:child":{"parentId":"claude:parent","relation":"fork","updatedAt":12345}}`
+	if err := os.WriteFile(path, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadSessionLinks(path)
+	s := loaded.apply(protocol.Session{ID: "claude:child", Kind: protocol.KindClaude})
+	if s.ParentSessionID != "claude:parent" || s.Relation != protocol.RelationFork {
+		t.Fatalf("legacy link not loaded: %+v", s)
 	}
 }

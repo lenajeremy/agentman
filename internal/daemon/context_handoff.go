@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
@@ -15,19 +17,64 @@ import (
 // thread:
 //   - side chat (/btw): read-only quick question carrying parent context
 //   - fork: independent branch of a thread to try an alternative approach
-//   - cross-provider handoff: continuing an active thread on another agent CLI
+//   - in-place cross-provider handoff: continuing the same canonical thread on
+//     another agent CLI (with full budgeted transcript or delta-only handoff
+//     when switching back to an earlier provider) and stitching the timeline.
 
 const (
-	handoffMaxPages      = 15
-	handoffBudgetBytes   = 16 * 1024
-	handoffOpeningBytes  = 1400
-	handoffTurnBytes     = 2200
-	handoffMaxFiles      = 20
+	handoffMaxPages     = 15
+	handoffBudgetBytes  = 16 * 1024
+	handoffOpeningBytes = 1400
+	handoffTurnBytes    = 2200
+	handoffMaxFiles     = 20
+
+	handoffBlockOpen  = "<agentman-handoff"
+	handoffBlockClose = "</agentman-handoff>"
+	handoffCursorPref = "hcur:"
 )
 
 type handoffTurn struct {
 	role string
 	text string
+}
+
+func kindDisplayName(kind protocol.Kind) string {
+	switch kind {
+	case protocol.KindClaude:
+		return "Claude Code"
+	case protocol.KindCodex:
+		return "Codex"
+	case protocol.KindCursorCLI:
+		return "Cursor"
+	case protocol.KindOpenCode:
+		return "OpenCode"
+	case protocol.KindKiro:
+		return "Kiro"
+	case protocol.KindAntigravity:
+		return "Antigravity"
+	case protocol.KindMuse:
+		return "Muse"
+	default:
+		if kind == "" {
+			return "Agent"
+		}
+		return string(kind)
+	}
+}
+
+// stripHandoffPreamble removes a leading <agentman-handoff ...>...</agentman-handoff>
+// wrapper so subsequent handoffs and thread mentions carry the user's real text
+// rather than nested handoff preambles.
+func stripHandoffPreamble(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, handoffBlockOpen) {
+		return text
+	}
+	end := strings.Index(trimmed, handoffBlockClose)
+	if end < 0 {
+		return text
+	}
+	return strings.TrimSpace(trimmed[end+len(handoffBlockClose):])
 }
 
 // sanitizeHandoffText removes control runes and Unicode bidi overrides so
@@ -70,7 +117,7 @@ func (d *Daemon) resolveParentSession(ctx context.Context, sessionID string) (pr
 }
 
 func formatMessageForHandoff(m protocol.Message) (handoffTurn, bool) {
-	if m.IsSidechain {
+	if m.IsSidechain || m.Role == protocol.RoleSystem {
 		return handoffTurn{}, false
 	}
 	if m.Tool != nil {
@@ -91,7 +138,7 @@ func formatMessageForHandoff(m protocol.Message) (handoffTurn, bool) {
 		}
 		return handoffTurn{role: "tool", text: "[" + summary + "]"}, true
 	}
-	text := sanitizeHandoffText(stripReferencedContext(m.Text))
+	text := sanitizeHandoffText(stripReferencedContext(stripHandoffPreamble(m.Text)))
 	if text == "" {
 		return handoffTurn{}, false
 	}
@@ -107,44 +154,103 @@ func formatMessageForHandoff(m protocol.Message) (handoffTurn, bool) {
 	return handoffTurn{}, false
 }
 
-func (d *Daemon) collectHandoffTranscript(ctx context.Context, sessionID string) (opening string, recent []handoffTurn, omitted int) {
-	return d.collectHandoffTranscriptWithBudget(ctx, sessionID, handoffBudgetBytes, handoffOpeningBytes, handoffTurnBytes)
+func (d *Daemon) readSessionChronological(ctx context.Context, sessionID, nativeKey string) ([]protocol.Message, error) {
+	read := func(id string) ([]protocol.Message, error) {
+		var all []protocol.Message
+		cursor := ""
+		for range handoffMaxPages {
+			page, err := d.registry.Page(ctx, id, cursor, maxPageMessages)
+			if err != nil && cursor == "" && d.reopenFromSearch(ctx, id) {
+				page, err = d.registry.Page(ctx, id, cursor, maxPageMessages)
+			}
+			if err != nil {
+				if len(all) > 0 {
+					break
+				}
+				return nil, err
+			}
+			for _, m := range slices.Backward(page.Messages) {
+				all = append(all, m)
+			}
+			if !page.HasMore || page.NextCursor == "" || page.NextCursor == cursor || ctx.Err() != nil {
+				break
+			}
+			cursor = page.NextCursor
+		}
+		slices.Reverse(all)
+		return all, nil
+	}
+	msgs, err := read(sessionID)
+	if (err != nil || len(msgs) == 0) && nativeKey != "" && nativeKey != sessionID {
+		if alt, altErr := read(nativeKey); altErr == nil && len(alt) > 0 {
+			return alt, nil
+		}
+	}
+	return msgs, err
 }
 
-func (d *Daemon) collectHandoffTranscriptWithBudget(ctx context.Context, sessionID string, totalBudget, openingMax, turnMax int) (opening string, recent []handoffTurn, omitted int) {
-	var all []handoffTurn
-	cursor := ""
-	for range handoffMaxPages {
-		page, err := d.registry.Page(ctx, sessionID, cursor, maxPageMessages)
-		if err != nil && cursor == "" && d.reopenFromSearch(ctx, sessionID) {
-			page, err = d.registry.Page(ctx, sessionID, cursor, maxPageMessages)
-		}
-		if err != nil {
-			break
-		}
-		for _, m := range slices.Backward(page.Messages) {
-			if t, ok := formatMessageForHandoff(m); ok {
-				all = append(all, t)
+func sliceSegmentMessages(msgs []protocol.Message, fromID, toID string) []protocol.Message {
+	if len(msgs) == 0 {
+		return nil
+	}
+	start := 0
+	if fromID != "" {
+		found := false
+		for i, m := range msgs {
+			if m.ID == fromID {
+				start = i + 1
+				found = true
+				break
 			}
 		}
-		if !page.HasMore || page.NextCursor == "" || page.NextCursor == cursor || ctx.Err() != nil {
-			break
+		if !found {
+			// FromMessageID fell out of our page window; keep from start.
+			start = 0
 		}
-		cursor = page.NextCursor
 	}
+	end := len(msgs)
+	if toID != "" {
+		for i := start; i < len(msgs); i++ {
+			if msgs[i].ID == toID {
+				end = i + 1
+				break
+			}
+		}
+	}
+	if start >= end {
+		return nil
+	}
+	return append([]protocol.Message(nil), msgs[start:end]...)
+}
+
+func (d *Daemon) readSegmentMessages(ctx context.Context, seg handoffSegment) ([]protocol.Message, error) {
+	all, err := d.readSessionChronological(ctx, seg.SessionID, seg.NativeKey)
+	if err != nil {
+		return nil, err
+	}
+	return sliceSegmentMessages(all, seg.FromMessageID, seg.ToMessageID), nil
+}
+
+func (d *Daemon) lastMessageID(ctx context.Context, sessionID string) string {
+	page, err := d.registry.Page(ctx, sessionID, "", maxPageMessages)
+	if err != nil || len(page.Messages) == 0 {
+		return ""
+	}
+	return page.Messages[len(page.Messages)-1].ID
+}
+
+func budgetHandoffTurns(all []handoffTurn, totalBudget, openingMax, turnMax int, keepOpening bool) (opening string, recent []handoffTurn, omitted int) {
 	if len(all) == 0 {
 		return "", nil, 0
 	}
-	// all is newest-first; reverse to chronological order.
-	slices.Reverse(all)
-
-	// Preserve the original opening user request separately when history is long.
 	openingIdx := -1
-	for i, t := range all {
-		if t.role == "user" {
-			opening = truncateUTF8(t.text, openingMax, "…")
-			openingIdx = i
-			break
+	if keepOpening {
+		for i, t := range all {
+			if t.role == "user" {
+				opening = truncateUTF8(t.text, openingMax, "…")
+				openingIdx = i
+				break
+			}
 		}
 	}
 
@@ -182,6 +288,48 @@ func (d *Daemon) collectHandoffTranscriptWithBudget(ctx context.Context, session
 	return opening, kept, omitted
 }
 
+func (d *Daemon) collectHandoffTranscript(ctx context.Context, sessionID string) (opening string, recent []handoffTurn, omitted int) {
+	return d.collectHandoffTranscriptWithBudget(ctx, sessionID, handoffBudgetBytes, handoffOpeningBytes, handoffTurnBytes)
+}
+
+func (d *Daemon) collectHandoffTranscriptWithBudget(ctx context.Context, sessionID string, totalBudget, openingMax, turnMax int) (opening string, recent []handoffTurn, omitted int) {
+	if thread := d.links.handoffThreadFor(sessionID); thread != nil && len(thread.Segments) > 1 {
+		return d.collectSegmentsTranscript(ctx, thread.Segments, totalBudget, openingMax, turnMax, true)
+	}
+	msgs, err := d.readSessionChronological(ctx, sessionID, "")
+	if err != nil || len(msgs) == 0 {
+		return "", nil, 0
+	}
+	var all []handoffTurn
+	for _, m := range msgs {
+		if t, ok := formatMessageForHandoff(m); ok {
+			all = append(all, t)
+		}
+	}
+	return budgetHandoffTurns(all, totalBudget, openingMax, turnMax, true)
+}
+
+func (d *Daemon) collectSegmentsTranscript(
+	ctx context.Context,
+	segments []handoffSegment,
+	totalBudget, openingMax, turnMax int,
+	keepOpening bool,
+) (opening string, recent []handoffTurn, omitted int) {
+	var all []handoffTurn
+	for _, seg := range segments {
+		msgs, err := d.readSegmentMessages(ctx, seg)
+		if err != nil {
+			continue
+		}
+		for _, m := range msgs {
+			if t, ok := formatMessageForHandoff(m); ok {
+				all = append(all, t)
+			}
+		}
+	}
+	return budgetHandoffTurns(all, totalBudget, openingMax, turnMax, keepOpening)
+}
+
 func gitContextSummary(ctx context.Context, cwd string) string {
 	if cwd == "" {
 		return ""
@@ -216,6 +364,9 @@ func gitContextSummary(ctx context.Context, cwd string) string {
 }
 
 func buildRelatedPrompt(relation string, parent protocol.Session, targetKind protocol.Kind, opening string, recent []handoffTurn, omitted int, gitInfo, userText string) string {
+	if relation == protocol.RelationHandoff {
+		return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
+	}
 	var b strings.Builder
 	parentLabel := sanitizeHandoffText(parent.Name)
 	if parentLabel == "" {
@@ -227,41 +378,9 @@ func buildRelatedPrompt(relation string, parent protocol.Session, targetKind pro
 		b.WriteString("Answer the user's side question concisely using the context below. Do not modify workspace files or run destructive commands unless explicitly asked.\n")
 	case protocol.RelationFork:
 		fmt.Fprintf(&b, "You are a forked branch of a %s conversation (%q), exploring an independent path from this point.\n", parent.Kind, parentLabel)
-	case protocol.RelationHandoff:
-		fmt.Fprintf(&b, "You (%s) are taking over an in-progress conversation handed off from %s (%q) in the same workspace.\n", targetKind, parent.Kind, parentLabel)
-		b.WriteString("Continue seamlessly from the context below without repeating already-completed work.\n")
 	}
 
-	if gitInfo != "" {
-		b.WriteString("\n<workspace_state>\n")
-		b.WriteString(gitInfo)
-		b.WriteString("\n</workspace_state>\n")
-	}
-
-	if opening != "" || len(recent) > 0 {
-		b.WriteString("\n<carried_context>\n")
-		if opening != "" {
-			b.WriteString("Original request:\n")
-			b.WriteString(opening)
-			b.WriteString("\n\n")
-		}
-		if omitted > 0 {
-			fmt.Fprintf(&b, "[%d earlier messages omitted for brevity]\n\n", omitted)
-		}
-		for _, turn := range recent {
-			switch turn.role {
-			case "user":
-				b.WriteString("User: ")
-			case "assistant":
-				b.WriteString("Assistant: ")
-			default:
-				b.WriteString("Tool: ")
-			}
-			b.WriteString(turn.text)
-			b.WriteString("\n\n")
-		}
-		b.WriteString("</carried_context>\n")
-	}
+	writeCarriedContext(&b, gitInfo, opening, recent, omitted)
 
 	cleaned := sanitizeHandoffText(userText)
 	switch relation {
@@ -279,13 +398,6 @@ func buildRelatedPrompt(relation string, parent protocol.Session, targetKind pro
 		} else {
 			b.WriteString("\nContext has been carried over to this forked thread. Briefly summarize where things stand and wait for my next instruction.")
 		}
-	case protocol.RelationHandoff:
-		if cleaned != "" {
-			b.WriteString("\nNext instruction:\n")
-			b.WriteString(cleaned)
-		} else {
-			b.WriteString("\nBriefly acknowledge the handoff and where things stand, then wait for my next instruction.")
-		}
 	}
 
 	prompt := sanitizeHandoffText(b.String())
@@ -293,6 +405,101 @@ func buildRelatedPrompt(relation string, parent protocol.Session, targetKind pro
 		prompt = truncateUTF8(prompt, maxMessageBytes-256, "…")
 	}
 	return prompt
+}
+
+func writeCarriedContext(b *strings.Builder, gitInfo, opening string, recent []handoffTurn, omitted int) {
+	if gitInfo != "" {
+		b.WriteString("\n<workspace_state>\n")
+		b.WriteString(gitInfo)
+		b.WriteString("\n</workspace_state>\n")
+	}
+	if opening != "" || len(recent) > 0 {
+		b.WriteString("\n<carried_context>\n")
+		if opening != "" {
+			b.WriteString("Original request:\n")
+			b.WriteString(opening)
+			b.WriteString("\n\n")
+		}
+		if omitted > 0 {
+			fmt.Fprintf(b, "[%d earlier messages omitted for brevity]\n\n", omitted)
+		}
+		for _, turn := range recent {
+			switch turn.role {
+			case "user":
+				b.WriteString("User: ")
+			case "assistant":
+				b.WriteString("Assistant: ")
+			default:
+				b.WriteString("Tool: ")
+			}
+			b.WriteString(turn.text)
+			b.WriteString("\n\n")
+		}
+		b.WriteString("</carried_context>\n")
+	}
+}
+
+func buildInPlaceHandoffPrompt(
+	mode string,
+	from protocol.Session,
+	targetKind protocol.Kind,
+	opening string,
+	recent []handoffTurn,
+	omitted int,
+	gitInfo string,
+	userText string,
+	attachmentPaths []string,
+) string {
+	if mode == "" {
+		mode = "full"
+	}
+	fromLabel := sanitizeHandoffText(from.Name)
+	if fromLabel == "" {
+		fromLabel = kindDisplayName(from.Kind)
+	}
+
+	var header strings.Builder
+	fmt.Fprintf(&header, `<agentman-handoff from="%s" to="%s" mode="%s">`+"\n",
+		escapeMentionAttr(string(from.Kind)),
+		escapeMentionAttr(string(targetKind)),
+		escapeMentionAttr(mode),
+	)
+	if mode == "delta" {
+		fmt.Fprintf(&header, "You (%s) are resuming this thread after %s handled the intervening turns below in the same workspace.\n",
+			kindDisplayName(targetKind), kindDisplayName(from.Kind))
+		header.WriteString("Continue seamlessly with full awareness of those updates without repeating completed work.\n")
+	} else {
+		fmt.Fprintf(&header, "You (%s) are taking over an in-progress conversation (%q) handed off from %s in the same workspace.\n",
+			kindDisplayName(targetKind), fromLabel, kindDisplayName(from.Kind))
+		header.WriteString("Continue seamlessly from the context below without repeating already-completed work.\n")
+	}
+
+	writeCarriedContext(&header, gitInfo, opening, recent, omitted)
+	header.WriteString(handoffBlockClose)
+
+	cleaned := sanitizeHandoffText(userText)
+	if len(attachmentPaths) > 0 {
+		prefix := strings.Join(attachmentPaths, " ")
+		if cleaned != "" {
+			cleaned = prefix + " " + cleaned
+		} else {
+			cleaned = prefix
+		}
+	}
+	if cleaned == "" {
+		cleaned = "Briefly acknowledge the handoff and where things stand, then wait for my next instruction."
+	}
+
+	// Keep the user's message intact; trim only the handoff preamble if needed.
+	maxHeader := maxMessageBytes - 512 - len(cleaned)
+	preamble := sanitizeHandoffText(header.String())
+	if maxHeader > 256 && len(preamble) > maxHeader {
+		cut := maxHeader - len(handoffBlockClose) - 4
+		if cut > 128 {
+			preamble = truncateUTF8(preamble, cut, "…") + "\n" + handoffBlockClose
+		}
+	}
+	return preamble + "\n\n" + cleaned
 }
 
 func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, relation string) protocol.Event {
@@ -352,8 +559,6 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 			}
 		case protocol.RelationFork:
 			label = "Fork: " + base
-		case protocol.RelationHandoff:
-			label = base
 		}
 		if cleaned, err := cleanSessionName(truncateUTF8(label, maxSessionName, "…")); err == nil && cleaned != "" {
 			_ = names.set(id, cleaned)
@@ -379,4 +584,296 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 	}
 
 	return protocol.Event{Type: protocol.EvtSessionStarted, SessionID: id, ClientID: req.ClientID}
+}
+
+// findReusableHandoffTarget checks whether an earlier segment of `thread`
+// already runs `targetKind` in a live, injectable session so switching back
+// can resume it with a delta-only handoff rather than spawning a fresh CLI.
+func (d *Daemon) findReusableHandoffTarget(thread *handoffThread, currentID string, targetKind protocol.Kind) (int, protocol.Session, bool) {
+	if thread == nil {
+		return -1, protocol.Session{}, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := len(thread.Segments) - 1; i >= 0; i-- {
+		seg := thread.Segments[i]
+		if seg.Kind != targetKind || seg.SessionID == currentID {
+			continue
+		}
+		candidates := []string{seg.SessionID}
+		if seg.NativeKey != "" && seg.NativeKey != seg.SessionID {
+			candidates = append(candidates, seg.NativeKey)
+		}
+		for _, cid := range candidates {
+			if live, ok := d.sessions[cid]; ok && live.State != protocol.StateEnded && live.Inject != protocol.InjectNone {
+				return i, live, true
+			}
+		}
+	}
+	return -1, protocol.Session{}, false
+}
+
+// switchAgentInPlace continues an existing thread on another provider without
+// creating a second sidebar thread:
+//   - If an earlier segment of this thread already runs the target provider
+//     live, delivers only the intervening delta turns directly into it.
+//   - Otherwise launches the target provider in the same workspace with a
+//     budgeted transcript across the thread's full segment history.
+//   - Marks predecessor sessions SupersededBy so the sidebar stays one row and
+//     FetchMessages stitches the full timeline with inline switch dividers.
+func (d *Daemon) switchAgentInPlace(ctx context.Context, req protocol.Request, attachmentPaths []string) protocol.Event {
+	d.mu.Lock()
+	if id := d.launches[req.ClientID]; id != "" {
+		d.mu.Unlock()
+		return protocol.Event{Type: protocol.EvtSessionStarted, SessionID: id, ClientID: req.ClientID}
+	}
+	d.mu.Unlock()
+
+	current, ok := d.resolveParentSession(ctx, req.SessionID)
+	if !ok || current.Cwd == "" {
+		return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: "that session is no longer available"}
+	}
+	if info, err := os.Stat(current.Cwd); err != nil || !info.IsDir() {
+		return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: "that session's folder is no longer on disk"}
+	}
+
+	targetKind := req.Kind
+	if !isLaunchableKind(targetKind) {
+		return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: "choose an agent to switch to"}
+	}
+
+	userText := d.appendMentionContext(ctx, current.Cwd, req.Text, req.References)
+	fromLastID := d.lastMessageID(ctx, current.ID)
+	gitInfo := gitContextSummary(ctx, current.Cwd)
+
+	existingThread := d.links.handoffThreadFor(current.ID)
+
+	var (
+		newActiveID string
+		appliedMode string
+		toFromMsgID string
+		appliedName string
+		targetModel = req.Model
+	)
+
+	if prevIdx, reusable, canReuse := d.findReusableHandoffTarget(existingThread, current.ID, targetKind); canReuse {
+		// Delta handoff back to an already-live session of targetKind.
+		deltaSegments := append([]handoffSegment(nil), existingThread.Segments[prevIdx+1:]...)
+		if len(deltaSegments) > 0 && fromLastID != "" {
+			deltaSegments[len(deltaSegments)-1].ToMessageID = fromLastID
+		}
+		opening, recent, omitted := d.collectSegmentsTranscript(ctx, deltaSegments, handoffBudgetBytes, handoffOpeningBytes, handoffTurnBytes, false)
+		handoffPrompt := buildInPlaceHandoffPrompt("delta", current, targetKind, opening, recent, omitted, gitInfo, userText, nil)
+
+		// Capture the reusable session's tail BEFORE delivering the delta turn
+		// so the new segment starts strictly after previously shown turns and
+		// includes the message we are about to deliver.
+		toFromMsgID = d.lastMessageID(ctx, reusable.ID)
+		if toFromMsgID == "" {
+			toFromMsgID = existingThread.Segments[prevIdx].ToMessageID
+		}
+
+		if targetModel != "" && targetModel != reusable.Model {
+			_ = d.registry.SetModel(ctx, reusable.ID, targetModel)
+		} else if targetModel == "" {
+			targetModel = reusable.Model
+		}
+		if _, err := d.deliver(ctx, reusable.ID, handoffPrompt, attachmentPaths); err != nil {
+			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
+		}
+
+		newActiveID = reusable.ID
+		appliedMode = "delta"
+	} else {
+		// Fresh provider launch carrying budgeted history across the whole chain.
+		var opening string
+		var recent []handoffTurn
+		var omitted int
+		if existingThread != nil && len(existingThread.Segments) > 0 {
+			segs := append([]handoffSegment(nil), existingThread.Segments...)
+			if fromLastID != "" {
+				segs[len(segs)-1].ToMessageID = fromLastID
+			}
+			opening, recent, omitted = d.collectSegmentsTranscript(ctx, segs, handoffBudgetBytes, handoffOpeningBytes, handoffTurnBytes, true)
+		} else {
+			opening, recent, omitted = d.collectHandoffTranscript(ctx, current.ID)
+		}
+
+		handoffPrompt := buildInPlaceHandoffPrompt("full", current, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
+		id, err := d.launchInDirectory(ctx, targetKind, current.Cwd, handoffPrompt)
+		if err != nil {
+			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
+		}
+		if targetModel != "" {
+			_ = d.registry.SetModel(ctx, id, targetModel)
+		}
+		newActiveID = id
+		appliedMode = "full"
+
+		if d.names != nil {
+			base := strings.TrimSpace(current.Name)
+			if base == "" {
+				base = kindDisplayName(current.Kind)
+			}
+			if cleaned, err := cleanSessionName(truncateUTF8(base, maxSessionName, "…")); err == nil && cleaned != "" {
+				_ = d.names.set(id, cleaned)
+				appliedName = cleaned
+			}
+		}
+	}
+
+	thread, _ := d.links.recordHandoff(current, fromLastID, newActiveID, targetKind, targetModel, appliedMode, toFromMsgID)
+
+	d.mu.Lock()
+	d.launches[req.ClientID] = newActiveID
+	var updates []protocol.Session
+	if thread != nil {
+		for _, seg := range thread.Segments {
+			for _, cid := range []string{seg.SessionID, seg.NativeKey} {
+				if cid == "" {
+					continue
+				}
+				live, ok := d.sessions[cid]
+				if !ok {
+					continue
+				}
+				patched := d.links.apply(live)
+				if cid == newActiveID && appliedName != "" {
+					patched.Name = appliedName
+				}
+				if !live.SameAs(patched) {
+					d.sessions[cid] = patched
+					updates = append(updates, patched)
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+
+	for i := range updates {
+		u := updates[i]
+		_ = d.sink.Send(protocol.Event{Type: protocol.EvtSessionUpdate, Session: &u})
+	}
+
+	return protocol.Event{Type: protocol.EvtSessionStarted, SessionID: newActiveID, ClientID: req.ClientID}
+}
+
+func handoffDividerText(fromKind, toKind protocol.Kind, toModel, mode string) string {
+	target := kindDisplayName(toKind)
+	if toModel != "" {
+		target += " · " + toModel
+	}
+	if mode == "delta" {
+		return "Switched back to " + target
+	}
+	return fmt.Sprintf("Switched from %s to %s", kindDisplayName(fromKind), target)
+}
+
+// fetchStitchedMessages returns a unified chronological page across all
+// provider segments of an in-place handed-off thread, inserting NoticeHandoff
+// dividers at each boundary. Returns handled=false for ordinary single-provider
+// sessions so they follow the direct registry path with zero overhead.
+func (d *Daemon) fetchStitchedMessages(ctx context.Context, sessionID, before string, limit int) (protocol.Page, bool, error) {
+	thread := d.links.handoffThreadFor(sessionID)
+	if thread == nil || len(thread.Segments) <= 1 {
+		return protocol.Page{}, false, nil
+	}
+
+	type segBatch struct {
+		seg  handoffSegment
+		msgs []protocol.Message
+	}
+	batches := make([]segBatch, len(thread.Segments))
+	for i, seg := range thread.Segments {
+		msgs, err := d.readSegmentMessages(ctx, seg)
+		if err != nil && i == len(thread.Segments)-1 && len(msgs) == 0 {
+			// Active segment might still be initializing on disk right after launch;
+			// still return earlier segments + divider so the thread never blanks.
+			msgs = nil
+		}
+		batches[i] = segBatch{seg: seg, msgs: msgs}
+	}
+
+	// Build stitched timeline with monotonic timestamps that preserve the active
+	// (last) segment's exact IDs and timestamps for seamless live Follow dedupe.
+	var timeline []protocol.Message
+	var floorTs int64
+	lastIdx := len(batches) - 1
+
+	for i, b := range batches {
+		isLast := i == lastIdx
+		if i > 0 {
+			prev := batches[i-1].seg
+			divTs := b.seg.StartedAt
+			if divTs == 0 {
+				divTs = time.Now().UnixMilli()
+			}
+			// If the active segment already has messages with timestamps earlier
+			// than divTs (or clock skew), anchor divTs right before its first message
+			// and shift earlier frozen timestamps back cleanly.
+			if isLast && len(b.msgs) > 0 && b.msgs[0].Ts > 0 && divTs >= b.msgs[0].Ts {
+				divTs = b.msgs[0].Ts - 1
+			}
+			if floorTs >= divTs {
+				if isLast && len(b.msgs) > 0 && b.msgs[0].Ts > 0 {
+					shift := floorTs - (divTs - 1)
+					for j := range timeline {
+						timeline[j].Ts -= shift
+					}
+					floorTs -= shift
+				} else {
+					divTs = floorTs + 1
+				}
+			}
+			timeline = append(timeline, protocol.Message{
+				ID:        fmt.Sprintf("handoff-div:%s:%d", thread.ThreadID, i),
+				SessionID: sessionID,
+				Role:      protocol.RoleSystem,
+				Ts:        divTs,
+				Text:      handoffDividerText(prev.Kind, b.seg.Kind, b.seg.Model, b.seg.Mode),
+				Notice:    protocol.NoticeHandoff,
+				Handoff: &protocol.HandoffNotice{
+					FromKind: prev.Kind,
+					ToKind:   b.seg.Kind,
+					ToModel:  b.seg.Model,
+					Mode:     b.seg.Mode,
+				},
+			})
+			floorTs = divTs
+		}
+
+		for _, m := range b.msgs {
+			m.SessionID = sessionID
+			if !isLast {
+				m.ID = fmt.Sprintf("hseg:%d:%s", i, m.ID)
+				if m.Ts <= floorTs {
+					m.Ts = floorTs + 1
+				}
+			}
+			if m.Ts > floorTs {
+				floorTs = m.Ts
+			}
+			timeline = append(timeline, m)
+		}
+	}
+
+	end := len(timeline)
+	if before != "" {
+		if strings.HasPrefix(before, handoffCursorPref) {
+			if idx, err := strconv.Atoi(strings.TrimPrefix(before, handoffCursorPref)); err == nil && idx >= 0 && idx < end {
+				end = idx
+			}
+		} else {
+			// Unknown cursor format: no older items.
+			end = 0
+		}
+	}
+	start := max(0, end-limit)
+	slice := append([]protocol.Message(nil), timeline[start:end]...)
+	hasMore := start > 0
+	nextCursor := ""
+	if hasMore {
+		nextCursor = handoffCursorPref + strconv.Itoa(start)
+	}
+	return protocol.NewPage(sessionID, slice, nextCursor, hasMore), true, nil
 }

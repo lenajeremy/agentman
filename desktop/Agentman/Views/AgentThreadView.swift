@@ -269,9 +269,9 @@ struct AgentThreadView: View {
         let folderExists = FileManager.default.fileExists(atPath: session.cwd)
         return HStack(spacing: 8) {
             ThreadTitle(session: session, renameTick: renameTick)
-            if let parentId = session.parentSessionId, session.isFork || session.isHandoff || session.isSideChat {
-                let badge = session.isHandoff ? "Continued" : session.isSideChat ? "Side chat" : "Forked"
-                let glyph: VectorGlyph = session.isHandoff ? .handoff : session.isSideChat ? .sideChat : .gitFork
+            if let parentId = session.parentSessionId, session.isFork || session.isSideChat {
+                let badge = session.isSideChat ? "Side chat" : "Forked"
+                let glyph: VectorGlyph = session.isSideChat ? .sideChat : .gitFork
                 Button {
                     if store.session(parentId) != nil { store.selection = .agent(parentId) }
                 } label: {
@@ -325,8 +325,13 @@ struct AgentThreadView: View {
                 Button("Fork Thread") {
                     Task { store.actionError[session.id] = await store.forkSession(session.id) }
                 }
-                Button("Switch Agent…") {
-                    store.switchAgentSession = session.id
+                Menu("Switch Provider") {
+                    ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
+                        Button(AgentName.of(kind)) {
+                            store.stageProviderSwitch(for: session.id, to: kind)
+                            composer.focusTick += 1
+                        }
+                    }
                 }
                 if let item = Self.handoffItem(session, moving: moving) {
                     Divider()
@@ -651,7 +656,8 @@ struct AgentThreadView: View {
                         .transition(.opacity)
                         .padding(.bottom, Self.offersTakeOver(session) || Self.resumable(session) ? 10 : 0)
                 }
-                if Self.resumable(session) {
+                let hasStagedSwitch = store.pendingProviderSwitch[session.id] != nil
+                if Self.resumable(session), !hasStagedSwitch {
                     ResumeBar(session: session, resuming: resuming, stillRunning: store.stillRunning.contains(session.id)) {
                         resuming = true
                         Task {
@@ -659,7 +665,7 @@ struct AgentThreadView: View {
                             resuming = false
                         }
                     }
-                } else if Self.offersTakeOver(session) {
+                } else if Self.offersTakeOver(session), !hasStagedSwitch {
                     // Started in a terminal: taken over, it is messaged here.
                     TakeOverBar(session: session, moving: moving) { confirmTakeOver = true }
                 } else if session.question == nil {
@@ -719,7 +725,7 @@ struct AgentThreadView: View {
                 activeMentions.threadsProvider = { [store] in
                     var seen: Set<String> = [currentId]
                     var list: [MentionThread] = []
-                    for s in (store.sessions + store.pastSessions) where !s.isSideChat {
+                    for s in (store.sessions + store.pastSessions) where !s.isHiddenFromLists {
                         if seen.insert(s.id).inserted {
                             list.append(MentionThread(
                                 id: s.id, name: s.name, kind: s.kind, cwd: s.cwd,
@@ -732,7 +738,7 @@ struct AgentThreadView: View {
                 activeMentions.projectsProvider = { [store] in
                     var seen: Set<String> = []
                     var list: [MentionProject] = []
-                    for group in ProjectGroups.make(store.sessions.filter { !$0.isSideChat }) {
+                    for group in ProjectGroups.make(store.sessions.filter { !$0.isHiddenFromLists }) {
                         if seen.insert(group.folder).inserted {
                             list.append(MentionProject(id: group.id, name: group.name, folder: group.folder))
                         }
@@ -1000,18 +1006,24 @@ private struct ThreadComposerBar: View {
     let onFollowEnd: () -> Void
     var openSideChat: (String) -> Void = { _ in }
 
+    private var stagedSwitch: PendingProviderSwitch? {
+        store.pendingProviderSwitch[session.id]
+    }
+
     var body: some View {
+        let canAcceptInput = session.canReceive || stagedSwitch != nil
         Composer(
             mentions: mentions,
             text: $composer.draft,
-            attachments: session.canReceive ? $composer.attachments : nil,
+            attachments: canAcceptInput ? $composer.attachments : nil,
             quotes: quotes,
             session: session,
             placeholder: placeholder,
-            enabled: session.canReceive && !composer.sending && !composer.readingPanel && store.status == .connected
+            enabled: canAcceptInput && !composer.sending && !composer.readingPanel && store.status == .connected
                 && (session.question == nil || session.question?.takesTypedAnswer == true),
             slash: slash,
             allowCmdSStash: allowCmdSStash,
+            allowProviderSwitch: !isSideChat,
             focusTick: composer.focusTick,
             onDropTargeted: onDropTargeted,
             onSend: send
@@ -1045,6 +1057,9 @@ private struct ThreadComposerBar: View {
 
     private var placeholder: String {
         if store.status != .connected { return "Can't send while Agentman isn't connected" }
+        if let staged = stagedSwitch {
+            return "Message \(AgentName.of(staged.kind)) to continue this thread"
+        }
         if !session.canReceive {
             if session.state == .ended { return "This session has ended" }
             // Muse lets one client drive a session: a terminal has this one.
@@ -1146,7 +1161,22 @@ private struct ThreadComposerBar: View {
             let words = ReplyQuotes.message(quotes: quoted, words: text)
             let message = references.isEmpty ? words
                 : references.joined(separator: " ") + (words.isEmpty ? "" : "\n\n" + words)
-            if await store.send(message, images: images, references: mentionRefs, to: session.id) {
+            if let staged = store.pendingProviderSwitch[session.id], staged.kind != session.kind {
+                if let problem = await store.switchAgent(
+                    from: session.id,
+                    to: staged.kind,
+                    model: staged.model,
+                    prompt: message,
+                    images: images,
+                    references: mentionRefs
+                ) {
+                    store.actionError[session.id] = problem
+                } else {
+                    composer.draft = ""
+                    composer.attachments = []
+                    if !quoted.isEmpty { quotes.wrappedValue = [] }
+                }
+            } else if await store.send(message, images: images, references: mentionRefs, to: session.id) {
                 composer.draft = ""
                 composer.attachments = []
                 if !quoted.isEmpty { quotes.wrappedValue = [] }
@@ -1634,8 +1664,15 @@ struct MessageRow: View {
                     if !sent.files.isEmpty {
                         SentFileChips(paths: sent.files)
                     }
-                    if !sent.references.isEmpty {
-                        SentReferenceChips(references: sent.references)
+                    if sent.handoff != nil || !sent.references.isEmpty {
+                        HStack(spacing: 6) {
+                            if let handoff = sent.handoff {
+                                SentHandoffChip(handoff: handoff)
+                            }
+                            if !sent.references.isEmpty {
+                                SentReferenceChips(references: sent.references)
+                            }
+                        }
                     }
                     if !sent.text.isEmpty {
                         HStack {
@@ -1658,7 +1695,9 @@ struct MessageRow: View {
         case .tool:
             ToolRun(calls: [message])
         case .system:
-            if message.notice == "limit", message.id != liveLimit {
+            if message.notice == "handoff" {
+                HandoffTimelineDivider(text: message.text ?? "Switched provider", handoff: message.handoff)
+            } else if message.notice == "limit", message.id != liveLimit {
                 // Over now: a line in the thread, as a compaction is.
                 Text("Usage limit reached")
                     .font(TextStyle.caption)
@@ -2493,6 +2532,8 @@ struct Composer: View {
     var slash: SlashCommands? = nil
     /// Whether bare `⌘S` stashes/restores prompts (disabled inside Editor's panel so `⌘S` saves files).
     var allowCmdSStash = true
+    /// Whether the inline provider/model menu lets you switch providers in place.
+    var allowProviderSwitch = true
     /// Goes up when something wants the cursor here.
     var focusTick = 0
     var onDropTargeted: ((Bool) -> Void)? = nil
@@ -2513,8 +2554,61 @@ struct Composer: View {
     private var modes: [String] { session?.modes ?? [] }
     private var models: [String] { session?.modelScope == nil ? [] : (session?.models ?? []) }
 
+    private var stagedSwitch: PendingProviderSwitch? {
+        session.flatMap { store.pendingProviderSwitch[$0.id] }
+    }
+
+    private var confirmingBinding: Binding<Bool> {
+        Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })
+    }
+
+    private var confirmingTitle: String {
+        confirming.map { "Switch to \(SessionLabels.model($0))?" } ?? ""
+    }
+
     var body: some View {
+        composerCard
+            .task(id: session?.id) {
+                history.sessionId = session?.id
+                history.loaded = { [store] in store.loadedPrompts($0) }
+                history.fetch = { [store] in await store.olderPrompts($0, before: $1) }
+            }
+            .onChange(of: quotes?.wrappedValue.count ?? 0) { before, now in
+                if now > before { focused = true }
+            }
+            .onChange(of: focusTick) { _, _ in focused = true }
+            .onChange(of: store.composerFocusTick) { _, _ in
+                if session != nil { focused = true }
+            }
+            .onChange(of: text) { _, _ in
+                if showStashPicker { showStashPicker = false }
+            }
+            .onChange(of: focused) { _, now in
+                if !now, showStashPicker { showStashPicker = false }
+            }
+            .confirmationDialog(confirmingTitle, isPresented: confirmingBinding) {
+                Button("Switch") {
+                    if let value = confirming { Task { await apply(model: true, value) } }
+                    confirming = nil
+                }
+                Button("Cancel", role: .cancel) { confirming = nil }
+            } message: {
+                if let value = confirming, let session {
+                    Text("\(SessionLabels.model(value)) also becomes the default model for new \(AgentName.of(session.kind)) sessions on your Mac.")
+                }
+            }
+    }
+
+    private var composerCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let session, let staged = stagedSwitch {
+                StagedProviderBanner(currentKind: session.kind, target: staged) {
+                    store.stageProviderSwitch(for: session.id, to: nil)
+                }
+                .padding(.horizontal, 4)
+                .padding(.top, -2)
+                .transition(.opacity)
+            }
             if let attachments, !attachments.wrappedValue.isEmpty {
                 AttachmentStrip(attachments: attachments)
                     .padding(.leading, 5)
@@ -2547,133 +2641,13 @@ struct Composer: View {
             .padding(.horizontal, 5)
             // The things to do with a message, under it: attach on the left,
             // what the agent runs as, then send on the right.
-            HStack(spacing: 6) {
-                if let attachments {
-                    Button(action: attach) {
-                        VectorIcon(glyph: .paperclip, size: 17, weight: .bold)
-                            .foregroundStyle(Palette.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!enabled || attachments.wrappedValue.count >= Attachments.maxCount)
-                    .help("Attach images or files (pastes ≥32 KB attach automatically)")
-                }
-                if !PromptStash.shared.entries.isEmpty {
-                    Button {
-                        showStashPicker.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            VectorIcon(glyph: .stash, size: 14, weight: .duotone)
-                                .foregroundStyle(Palette.gitModified)
-                            Text("\(PromptStash.shared.entries.count)")
-                                .font(Fonts.mono(10.5))
-                        }
-                        .foregroundStyle(showStashPicker ? Palette.text : Palette.muted)
-                        .padding(.horizontal, 6)
-                        .frame(height: 24)
-                        .background(showStashPicker ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Stashed prompts (\(allowCmdSStash && !flatThread ? "⌘S" : "⇧⌘S"))")
-                }
-                if let banner = statusBanner {
-                    Text(banner)
-                        .font(Fonts.sans(11))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                        .transition(.opacity)
-                }
-                if !modes.isEmpty, let session {
-                    // Muse's mode is its reasoning effort, unknown until set.
-                    switchMenu(values: modes, current: session.mode, label: SessionLabels.mode,
-                               unset: session.kind == "muse" ? "Effort" : "Choose",
-                               help: session.kind == "muse" ? "Change reasoning effort" : "Switch mode") { value in
-                        Task { await apply(model: false, value) }
-                    }
-                }
-                Spacer(minLength: 8)
-                if !models.isEmpty, let session {
-                    switchMenu(
-                        values: models,
-                        current: session.model,
-                        label: SessionLabels.model,
-                        help: "Switch model or hand off to another agent",
-                        onSwitchAgent: { store.switchAgentSession = session.id }
-                    ) { value in
-                        if session.modelScope == "default" {
-                            confirming = value
-                        } else {
-                            Task { await apply(model: true, value) }
-                        }
-                    }
-                }
-                if attachments != nil {
-                    VoiceButton(enabled: enabled, onText: { spoken in
-                        text = text.adding(spoken: spoken)
-                        focused = true
-                    }, onProblem: { problem in
-                        if let id = session?.id { store.actionError[id] = problem }
-                    })
-                }
-                if models.isEmpty, let session {
-                    Button {
-                        store.switchAgentSession = session.id
-                    } label: {
-                        HStack(spacing: 5) {
-                            AgentMark(kind: session.kind, size: 14)
-                            Text(session.model.map(SessionLabels.model) ?? AgentName.of(session.kind))
-                                .font(TextStyle.caption)
-                                .foregroundStyle(Palette.muted)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 5)
-                        .frame(height: 26)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Switch to another agent (handoff)")
-                }
-                sendButton
-            }
-        }
-        // The history is the agent's, read through the store; a panel that
-        // changes agents starts again.
-        .task(id: session?.id) {
-            history.sessionId = session?.id
-            history.loaded = { [store] in store.loadedPrompts($0) }
-            history.fetch = { [store] in await store.olderPrompts($0, before: $1) }
-        }
-        // Quoted, the next thing is to say why.
-        .onChange(of: quotes?.wrappedValue.count ?? 0) { before, now in
-            if now > before { focused = true }
-        }
-        .onChange(of: focusTick) { _, _ in focused = true }
-        .onChange(of: text) { _, _ in
-            if showStashPicker { showStashPicker = false }
-        }
-        .onChange(of: focused) { _, now in
-            if !now, showStashPicker { showStashPicker = false }
+            composerControls
         }
         // The text 13 points in from the box's edge and 10 down: room
         // enough, as Agentman's own box has.
         .padding(.horizontal, 8)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .confirmationDialog(
-            confirming.map { "Switch to \(SessionLabels.model($0))?" } ?? "",
-            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })
-        ) {
-            Button("Switch") {
-                if let value = confirming { Task { await apply(model: true, value) } }
-                confirming = nil
-            }
-            Button("Cancel", role: .cancel) { confirming = nil }
-        } message: {
-            if let value = confirming, let session {
-                Text("\(SessionLabels.model(value)) also becomes the default model for new \(AgentName.of(session.kind)) sessions on your Mac.")
-            }
-        }
         // A click on the card around the text, not on a control, goes to
         // the text.
         .background {
@@ -2695,27 +2669,109 @@ struct Composer: View {
         )
         // The commands for `/`, files/threads/PRs for `@`/`#`, and stashed prompts above the box.
         .overlay(alignment: .top) {
-            if let slash, slash.isOpen {
-                SlashList(slash: slash)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 6)
-                    .frame(height: 0, alignment: .bottom)
-            } else if let files, files.isShown {
-                // Hung from the box's top edge, rising from it.
-                MentionList(mentions: files)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 6)
-                    .frame(height: 0, alignment: .bottom)
-            } else if showStashPicker {
-                PromptStashPopover(
-                    stash: PromptStash.shared,
-                    restore: { entry in restoreStash(entry.id) },
-                    dismiss: { showStashPicker = false }
-                )
+            composerTopPopover
+        }
+    }
+
+    @ViewBuilder private var composerTopPopover: some View {
+        if let slash, slash.isOpen {
+            SlashList(slash: slash)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 6)
                 .frame(height: 0, alignment: .bottom)
+        } else if let files, files.isShown {
+            // Hung from the box's top edge, rising from it.
+            MentionList(mentions: files)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 6)
+                .frame(height: 0, alignment: .bottom)
+        } else if showStashPicker {
+            PromptStashPopover(
+                stash: PromptStash.shared,
+                restore: { entry in restoreStash(entry.id) },
+                dismiss: { showStashPicker = false }
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 6)
+            .frame(height: 0, alignment: .bottom)
+        }
+    }
+
+    @ViewBuilder private var composerControls: some View {
+        HStack(spacing: 6) {
+            if let attachments {
+                Button(action: attach) {
+                    VectorIcon(glyph: .paperclip, size: 17, weight: .bold)
+                        .foregroundStyle(Palette.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled || attachments.wrappedValue.count >= Attachments.maxCount)
+                .help("Attach images or files (pastes ≥32 KB attach automatically)")
             }
+            if !PromptStash.shared.entries.isEmpty {
+                Button {
+                    showStashPicker.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        VectorIcon(glyph: .stash, size: 14, weight: .duotone)
+                            .foregroundStyle(Palette.gitModified)
+                        Text("\(PromptStash.shared.entries.count)")
+                            .font(Fonts.mono(10.5))
+                    }
+                    .foregroundStyle(showStashPicker ? Palette.text : Palette.muted)
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(showStashPicker ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Stashed prompts (\(allowCmdSStash && !flatThread ? "⌘S" : "⇧⌘S"))")
+            }
+            if let banner = statusBanner {
+                Text(banner)
+                    .font(Fonts.sans(11))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .transition(.opacity)
+            }
+            if !modes.isEmpty, let session {
+                // Muse's mode is its reasoning effort, unknown until set.
+                switchMenu(values: modes, current: session.mode, label: SessionLabels.mode,
+                           unset: session.kind == "muse" ? "Effort" : "Choose",
+                           help: session.kind == "muse" ? "Change reasoning effort" : "Switch mode") { value in
+                    Task { await apply(model: false, value) }
+                }
+            }
+            Spacer(minLength: 8)
+            if let session {
+                ProviderModelMenu(
+                    session: session,
+                    enabled: enabled,
+                    staged: stagedSwitch,
+                    allowProviderSwitch: allowProviderSwitch,
+                    selectModel: { value in
+                        if session.modelScope == "default" {
+                            confirming = value
+                        } else {
+                            Task { await apply(model: true, value) }
+                        }
+                    },
+                    stageProvider: { kind in
+                        store.stageProviderSwitch(for: session.id, to: kind)
+                        if kind != nil { focused = true }
+                    }
+                )
+            }
+            if attachments != nil {
+                VoiceButton(enabled: enabled, onText: { spoken in
+                    text = text.adding(spoken: spoken)
+                    focused = true
+                }, onProblem: { problem in
+                    if let id = session?.id { store.actionError[id] = problem }
+                })
+            }
+            sendButton
         }
     }
 
@@ -2788,7 +2844,7 @@ struct Composer: View {
     }
 
     private func switchMenu(values: [String], current: String?, label: @escaping (String) -> String,
-                            unset: String = "Choose", help: String, onSwitchAgent: (() -> Void)? = nil,
+                            unset: String = "Choose", help: String,
                             choose: @escaping (String) -> Void) -> some View {
         Menu {
             ForEach(values, id: \.self) { value in
@@ -2801,10 +2857,6 @@ struct Composer: View {
                         Text(label(value))
                     }
                 }
-            }
-            if let onSwitchAgent {
-                Divider()
-                Button("Switch Agent (Handoff)…", action: onSwitchAgent)
             }
         } label: {
             HStack(spacing: 4) {

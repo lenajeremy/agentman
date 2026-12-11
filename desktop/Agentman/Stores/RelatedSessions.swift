@@ -1,5 +1,12 @@
 import Foundation
 
+/// Target provider (and optional model) staged in a thread's composer for
+/// lazy in-place handoff on the next message send.
+struct PendingProviderSwitch: Equatable, Hashable, Sendable {
+    var kind: String
+    var model: String?
+}
+
 extension AgentsStore {
     /// Side chats attached to `parentId`, newest first.
     func sideChats(for parentId: String) -> [Session] {
@@ -56,19 +63,36 @@ extension AgentsStore {
         }
     }
 
-    /// Hands off an active thread mid-conversation to another agent provider
-    /// (e.g. Claude -> Codex) with a portable transcript summary.
-    func switchAgent(from parentId: String, to kind: String, prompt: String = "") async -> String? {
+    /// Hands off an active thread in-place to another provider (e.g. Claude ->
+    /// Codex) on the next send, keeping one canonical thread in the sidebar and
+    /// stitching the unified conversation timeline.
+    func switchAgent(
+        from parentId: String,
+        to kind: String,
+        model: String? = nil,
+        prompt: String = "",
+        images: [InlineImage] = [],
+        references: [MentionRef] = []
+    ) async -> String? {
         var request = DaemonRequest(.switchAgent, sessionId: parentId)
         request.kind = kind
+        request.model = model
         request.text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.images = images.isEmpty ? nil : images
+        request.references = references.isEmpty ? nil : references
         request.clientId = "mac-handoff-agent-\(UUID().uuidString)"
         do {
             let reply = try await client.request(request, timeout: 45)
             guard reply.type != "error", let id = reply.sessionId else {
-                return Self.plainProblem(reply.error, or: "Couldn't switch agents.")
+                return Self.plainProblem(reply.error, or: "Couldn't switch providers.")
             }
-            await open(started: id)
+            pendingProviderSwitch.removeValue(forKey: parentId)
+            transferThreadUIState(from: parentId, to: id)
+            for _ in 0..<40 where sessions.first(where: { $0.id == id }) == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            await prefetchFirstPage(of: id)
+            selection = .agent(id)
             return nil
         } catch {
             return error.localizedDescription

@@ -147,7 +147,7 @@ struct WorkspacePanel: View {
         let session: Session
 
         var body: some View {
-            let siblings = store.sessions.filter { $0.cwd == session.cwd && $0.id != session.id && $0.state != .ended && !$0.isSideChat }
+            let siblings = store.sessions.filter { $0.cwd == session.cwd && $0.id != session.id && $0.state != .ended && !$0.isHiddenFromLists }
             if !siblings.isEmpty {
                 Divider().overlay(Palette.line)
                 VStack(alignment: .leading, spacing: 0) {

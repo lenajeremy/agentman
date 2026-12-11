@@ -1245,9 +1245,15 @@ func (d *Daemon) HandleFrom(
 	}
 	// The Mac app sends its images with the message rather than through the
 	// relay; they are filed the same way and reach the agent the same way.
-	if req.Type == protocol.ReqSendMessage && len(req.Images) > 0 {
+	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqSwitchAgent) && len(req.Images) > 0 {
 		saved, saveErr := d.saveInlineImages(req.SessionID, req.Images)
 		if saveErr != nil {
+			if req.Type == protocol.ReqSwitchAgent {
+				return protocol.Event{
+					Type: protocol.EvtError, SessionID: req.SessionID,
+					ClientID: req.ClientID, Error: saveErr.Error(),
+				}
+			}
 			return protocol.Event{
 				Type: protocol.EvtSendResult, SessionID: req.SessionID,
 				ClientID: req.ClientID, Status: protocol.StatusFailed,
@@ -1369,6 +1375,14 @@ func (d *Daemon) HandleFrom(
 		limit := req.Limit
 		if limit <= 0 || limit > maxPageMessages {
 			limit = maxPageMessages
+		}
+		if page, handled, err := d.fetchStitchedMessages(ctx, req.SessionID, req.Before, limit); handled {
+			if err != nil {
+				return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
+			}
+			d.seen.record(req.SessionID, page.Messages)
+			describeTools(page.Messages)
+			return fitMessageEvent(protocol.Event{Type: protocol.EvtPage, Page: &page})
 		}
 		page, err := d.registry.Page(ctx, req.SessionID, req.Before, limit)
 		// An ended conversation opened from a search may have been
@@ -1621,7 +1635,7 @@ func (d *Daemon) HandleFrom(
 		return d.startRelatedSession(ctx, req, protocol.RelationFork)
 
 	case protocol.ReqSwitchAgent:
-		return d.startRelatedSession(ctx, req, protocol.RelationHandoff)
+		return d.switchAgentInPlace(ctx, req, attachmentPaths)
 
 	default:
 		return protocol.Event{Type: protocol.EvtError, Error: "unsupported request: " + string(req.Type)}
@@ -1771,6 +1785,13 @@ func validateRequest(req protocol.Request) error {
 			if !isLaunchableKind(req.Kind) {
 				return fmt.Errorf("daemon: choose an agent to switch to")
 			}
+			if len(req.Images) > maxUploadIDs {
+				return fmt.Errorf("daemon: too many images on one message")
+			}
+			if req.Model != "" && !switchValue(req.Model, maxWireModelBytes) {
+				return fmt.Errorf("daemon: invalid model")
+			}
+			return validateMentionRefs(req.References)
 		} else if req.Kind != "" && !isLaunchableKind(req.Kind) {
 			return fmt.Errorf("daemon: invalid agent kind")
 		}
