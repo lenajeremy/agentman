@@ -70,11 +70,11 @@ type Manager struct {
 	dir          string
 	secrets      secrets.Store
 	agents       Agents
-	emitEvent     func(protocol.Event)
-	news          func(protocol.ManagerEntry)
-	newModel      func(string) Model
-	detectSubs    func() []protocol.SubscriptionOption
-	newSubModel   func(string) Model
+	emitEvent    func(protocol.Event)
+	news         func(protocol.ManagerEntry)
+	newModel     func(string) Model
+	detectSubs   func() []protocol.SubscriptionOption
+	newSubModel  func(string) Model
 	processTree  func(context.Context) (*tmux.ProcessTree, error)
 	conversation *conversation
 	briefs       *briefStore

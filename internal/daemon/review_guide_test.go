@@ -12,23 +12,23 @@ import (
 
 func TestClassifyChangePath(t *testing.T) {
 	cases := map[string]string{
-		"src/webhooks/dispatch.ts":                       protocol.ChangeCategoryCode,
-		"desktop/Agentman/Views/TaskPanel.swift":         protocol.ChangeCategoryCode,
-		"internal/daemon/workspace.go":                   protocol.ChangeCategoryCode,
-		"internal/protocol/review.go":                    protocol.ChangeCategoryCode,
-		"desktop/Agentman/Daemon/Protocol.swift":         protocol.ChangeCategoryCode,
-		"mobile/lib/protocol.ts":                         protocol.ChangeCategoryCode,
-		"internal/daemon/workspace_test.go":              protocol.ChangeCategoryTests,
+		"src/webhooks/dispatch.ts":                          protocol.ChangeCategoryCode,
+		"desktop/Agentman/Views/TaskPanel.swift":            protocol.ChangeCategoryCode,
+		"internal/daemon/workspace.go":                      protocol.ChangeCategoryCode,
+		"internal/protocol/review.go":                       protocol.ChangeCategoryCode,
+		"desktop/Agentman/Daemon/Protocol.swift":            protocol.ChangeCategoryCode,
+		"mobile/lib/protocol.ts":                            protocol.ChangeCategoryCode,
+		"internal/daemon/workspace_test.go":                 protocol.ChangeCategoryTests,
 		"desktop/AgentmanTests/T3ParityFeaturesTests.swift": protocol.ChangeCategoryTests,
-		"src/webhooks/dispatch.test.ts":                  protocol.ChangeCategoryTests,
-		"src/webhooks/__tests__/retry.tsx":               protocol.ChangeCategoryTests,
-		"tests/test_worker.py":                           protocol.ChangeCategoryTests,
-		"package-lock.json":                              protocol.ChangeCategoryGenerated,
-		"go.sum":                                         protocol.ChangeCategoryGenerated,
-		"api/proto/service.pb.go":                        protocol.ChangeCategoryGenerated,
-		"src/webhooks/fixtures.json":                     protocol.ChangeCategoryGenerated,
-		"desktop/Agentman.xcodeproj/project.pbxproj":     protocol.ChangeCategoryGenerated,
-		"__generated__/graphql.ts":                       protocol.ChangeCategoryGenerated,
+		"src/webhooks/dispatch.test.ts":                     protocol.ChangeCategoryTests,
+		"src/webhooks/__tests__/retry.tsx":                  protocol.ChangeCategoryTests,
+		"tests/test_worker.py":                              protocol.ChangeCategoryTests,
+		"package-lock.json":                                 protocol.ChangeCategoryGenerated,
+		"go.sum":                                            protocol.ChangeCategoryGenerated,
+		"api/proto/service.pb.go":                           protocol.ChangeCategoryGenerated,
+		"src/webhooks/fixtures.json":                        protocol.ChangeCategoryGenerated,
+		"desktop/Agentman.xcodeproj/project.pbxproj":        protocol.ChangeCategoryGenerated,
+		"__generated__/graphql.ts":                          protocol.ChangeCategoryGenerated,
 	}
 	for path, want := range cases {
 		if got := classifyChangePath(path); got != want {
@@ -43,12 +43,14 @@ type fakeGuideManager struct {
 	guide  *protocol.ReviewGuide
 }
 
-func (f *fakeGuideManager) Handles(protocol.RequestType) bool                  { return false }
-func (f *fakeGuideManager) Handle(context.Context, protocol.Request) protocol.Event { return protocol.Event{} }
-func (f *fakeGuideManager) TurnComplete(protocol.Session)                      {}
-func (f *fakeGuideManager) NeedsAnswer(protocol.Session)                       {}
-func (f *fakeGuideManager) SessionsChanged([]protocol.Session)                 {}
-func (f *fakeGuideManager) On() bool                                           { return true }
+func (f *fakeGuideManager) Handles(protocol.RequestType) bool { return false }
+func (f *fakeGuideManager) Handle(context.Context, protocol.Request) protocol.Event {
+	return protocol.Event{}
+}
+func (f *fakeGuideManager) TurnComplete(protocol.Session)      {}
+func (f *fakeGuideManager) NeedsAnswer(protocol.Session)       {}
+func (f *fakeGuideManager) SessionsChanged([]protocol.Session) {}
+func (f *fakeGuideManager) On() bool                           { return true }
 func (f *fakeGuideManager) WriteReviewGuide(_ context.Context, in protocol.ReviewGuideInput) (*protocol.ReviewGuide, error) {
 	f.called = true
 	f.lastIn = in

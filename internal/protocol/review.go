@@ -18,14 +18,14 @@ const (
 // file/line anchors and watch-outs, and deterministic file/line breakdowns by
 // category.
 type ReviewGuide struct {
-	Headline         string          `json:"headline"`
-	Intent           string          `json:"intent,omitempty"`
-	Summary          string          `json:"summary,omitempty"`
-	Chapters         []ReviewChapter `json:"chapters"`
-	Scope            string          `json:"scope,omitempty"`
-	BaseBranch       string          `json:"baseBranch,omitempty"`
-	DiffHash         string          `json:"diffHash"`
-	GeneratedAt      int64           `json:"generatedAt"`
+	Headline    string          `json:"headline"`
+	Intent      string          `json:"intent,omitempty"`
+	Summary     string          `json:"summary,omitempty"`
+	Chapters    []ReviewChapter `json:"chapters"`
+	Scope       string          `json:"scope,omitempty"`
+	BaseBranch  string          `json:"baseBranch,omitempty"`
+	DiffHash    string          `json:"diffHash"`
+	GeneratedAt int64           `json:"generatedAt"`
 	// Source is "ai" when written by Agentman's model, or "fallback" when
 	// grouped deterministically without a model.
 	Source           string `json:"source,omitempty"`
