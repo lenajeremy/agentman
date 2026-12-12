@@ -9,6 +9,8 @@ final class GuidedReviewTests: XCTestCase {
     func testChangeCategoryClassification() {
         XCTAssertEqual(ChangeCategory.classify("src/webhooks/dispatch.ts"), .code)
         XCTAssertEqual(ChangeCategory.classify("desktop/Agentman/Views/GuidedReviewView.swift"), .code)
+        XCTAssertEqual(ChangeCategory.classify("internal/protocol/review.go"), .code)
+        XCTAssertEqual(ChangeCategory.classify("desktop/Agentman/Daemon/Protocol.swift"), .code)
         XCTAssertEqual(ChangeCategory.classify("internal/daemon/workspace_test.go"), .tests)
         XCTAssertEqual(ChangeCategory.classify("src/webhooks/dispatch.test.ts"), .tests)
         XCTAssertEqual(ChangeCategory.classify("desktop/AgentmanTests/GuidedReviewTests.swift"), .tests)
@@ -16,6 +18,46 @@ final class GuidedReviewTests: XCTestCase {
         XCTAssertEqual(ChangeCategory.classify("go.sum"), .generated)
         XCTAssertEqual(ChangeCategory.classify("src/webhooks/fixtures.json"), .generated)
         XCTAssertEqual(ChangeCategory.classify("api/schema.pb.go"), .generated)
+    }
+
+    func testTaskWorkHeaderDisplayCountsAndChapterReviewed() {
+        let work = TaskWork()
+        let changes = [
+            WorkspaceChange(path: "internal/daemon/handoff.go", status: "M", category: "code", added: 80, removed: 12),
+            WorkspaceChange(path: "internal/daemon/handoff_test.go", status: "M", category: "tests", added: 90, removed: 10),
+            WorkspaceChange(path: "go.sum", status: "M", category: "generated", added: 30, removed: 5),
+        ]
+        work.show(git: nil, changes: changes, guide: nil)
+
+        // Default shows meaningful Code-only counts with approximate marker.
+        let approx = work.headerDisplayCounts()
+        XCTAssertTrue(approx.approximate)
+        XCTAssertEqual(approx.added, 80)
+        XCTAssertEqual(approx.removed, 12)
+
+        // Toggling showTotalCounts switches to exact total counts.
+        work.showTotalCounts = true
+        let total = work.headerDisplayCounts()
+        XCTAssertFalse(total.approximate)
+        XCTAssertEqual(total.added, 200)
+        XCTAssertEqual(total.removed, 27)
+
+        // Chapter-level reviewed toggles all files in the chapter together.
+        let ch = ReviewChapter(
+            id: "ch-1",
+            index: 1,
+            role: "core",
+            title: "Delta handoff",
+            summary: "Sends unseen turns.",
+            files: ["internal/daemon/handoff.go", "internal/daemon/session.go"]
+        )
+        XCTAssertFalse(work.isChapterReviewed(ch))
+        work.toggleChapterReviewed(ch)
+        XCTAssertTrue(work.isChapterReviewed(ch))
+        XCTAssertEqual(work.reviewedFiles, Set(ch.files))
+        work.toggleChapterReviewed(ch)
+        XCTAssertFalse(work.isChapterReviewed(ch))
+        XCTAssertTrue(work.reviewedFiles.isEmpty)
     }
 
     func testDiffHunkParsingAndMatching() {
@@ -168,7 +210,7 @@ final class GuidedReviewTests: XCTestCase {
         -old
         +\(hugeLine)
         """
-        let built = GuidedDiffCache.buildSync(path: "bundle.js", raw: diff, truncated: false, expanded: [], fileLines: nil)
+        let built = GuidedDiffCache.buildSync(path: "bundle.js", raw: diff, truncated: false, foldExpansions: [:], fileLines: nil)
         let styledHuge = built.styled.values.map { String($0.characters) }.first { $0.hasPrefix("aaaa") }
         XCTAssertNotNil(styledHuge)
         XCTAssertLessThanOrEqual(styledHuge?.count ?? 9999, 1205)
@@ -242,7 +284,7 @@ final class GuidedReviewTests: XCTestCase {
            done()
          }
         """
-        let loaded = GuidedDiffCache.buildSync(path: "foo.go", raw: rawDiff, truncated: false, expanded: [], fileLines: nil)
+        let loaded = GuidedDiffCache.buildSync(path: "foo.go", raw: rawDiff, truncated: false, foldExpansions: [:], fileLines: nil)
         let note1 = QueuedReviewNote(path: "foo.go", startLine: 11, endLine: 12, text: "Combine step1 and step2.")
         let noteHidden = QueuedReviewNote(path: "foo.go", startLine: 999, endLine: 999, text: "Off-screen note.")
         let layout = GuidedDiffHelpers.noteInsertGroups(
@@ -317,16 +359,31 @@ final class GuidedReviewTests: XCTestCase {
           "sessionId": "claude:1",
           "reviewGuide": {
             "headline": "Replace sync webhook delivery with bounded retries",
+            "intent": "Stop slow webhook endpoints from blocking request workers.",
             "chapters": [
               {
                 "id": "ch-1",
                 "index": 1,
+                "role": "core",
                 "title": "Bounded 4s timeout",
                 "summary": "Outbound calls now abort after 4s and re-queue failed events.",
+                "mechanism": "dispatch.send wires an AbortController into fetch and drops timed-out deliveries onto retryQueue.",
+                "watchOut": {
+                  "text": "Timeout is hardcoded to 4000ms instead of reading WEBHOOK_TIMEOUT_MS.",
+                  "path": "src/webhooks/dispatch.ts",
+                  "startLine": 12,
+                  "endLine": 14,
+                  "code": "4000"
+                },
                 "links": [
                   {"text": "abort after 4s", "path": "src/webhooks/dispatch.ts", "startLine": 12, "endLine": 14, "highlight": "4000"}
                 ],
-                "files": ["src/webhooks/dispatch.ts"]
+                "files": ["src/webhooks/dispatch.ts"],
+                "fileHunks": {
+                  "src/webhooks/dispatch.ts": [
+                    {"startLine": 10, "endLine": 16, "label": "4s abort timeout"}
+                  ]
+                }
               }
             ],
             "scope": "uncommitted",
@@ -341,17 +398,23 @@ final class GuidedReviewTests: XCTestCase {
             "testAdded": 90,
             "testRemoved": 0,
             "genAdded": 120,
-            "genRemoved": 20
+            "genRemoved": 20,
+            "formattingHidden": 19
           }
         }
         """
         let event = try JSONDecoder().decode(DaemonEvent.self, from: Data(guideJSON.utf8))
         let guide = try XCTUnwrap(event.reviewGuide)
         XCTAssertEqual(guide.headline, "Replace sync webhook delivery with bounded retries")
+        XCTAssertEqual(guide.intent, "Stop slow webhook endpoints from blocking request workers.")
         XCTAssertEqual(guide.chapters.count, 1)
+        XCTAssertEqual(guide.chapters[0].role, "core")
+        XCTAssertEqual(guide.chapters[0].watchOut?.code, "4000")
+        XCTAssertEqual(guide.chapters[0].fileHunks?["src/webhooks/dispatch.ts"]?.first?.label, "4s abort timeout")
         XCTAssertEqual(guide.chapters[0].links?.first?.highlight, "4000")
         XCTAssertEqual(guide.hiddenNonCodeCount, 2)
         XCTAssertEqual(guide.totalAdded, 268)
+        XCTAssertEqual(guide.formattingHidden, 19)
 
         let settingsJSON = """
         {
@@ -469,27 +532,46 @@ final class GuidedReviewTests: XCTestCase {
         let link2 = ReviewLink(text: "4,000 tokens", path: "internal/daemon/handoff.go", startLine: 143, endLine: 151, highlight: "4000")
         let guide = ReviewGuide(
             headline: "Models now switch inside the same chat",
+            intent: "Switch between Claude and Codex mid-thread without spawning a second conversation.",
             summary: nil,
             chapters: [
                 ReviewChapter(
                     id: "ch-1",
                     index: 1,
+                    role: "core",
                     title: "Waits until you send to hand off",
                     summary: "Picking another model doesn't open a modal or start a new chat. On your next send, it sends only unseen turns and trims long threads to 4,000 tokens.",
+                    mechanism: "BuildDeltaHandoff reads the provider cursor from Session.RecordCursor and packs a bounded delta summary on send.",
+                    watchOut: ReviewWatchOut(
+                        text: "Token budget is hardcoded to 4000 in maxHandoffTokens instead of scaling with the target model.",
+                        path: "internal/daemon/handoff.go",
+                        startLine: 143,
+                        endLine: 145,
+                        code: "maxHandoffTokens"
+                    ),
                     links: [link1, link2],
-                    files: ["internal/daemon/handoff.go", "internal/daemon/session.go"]
+                    files: ["internal/daemon/handoff.go", "internal/daemon/session.go"],
+                    fileHunks: [
+                        "internal/daemon/handoff.go": [
+                            ReviewHunkRef(startLine: 91, endLine: 98, label: "delta cursor"),
+                            ReviewHunkRef(startLine: 143, endLine: 151, label: "token budget"),
+                        ]
+                    ]
                 ),
                 ReviewChapter(
                     id: "ch-2",
                     index: 2,
+                    role: "consequence",
                     title: "Moves model switching into the composer",
                     summary: "Replaces Switch Agent… with the composer menu so switching stays in one thread.",
+                    mechanism: "AgentThreadView writes the selected provider into pendingHandoff and renders an inline boundary via ThreadTimeline.",
                     links: nil,
                     files: ["desktop/Agentman/Views/AgentThreadView.swift", "desktop/Agentman/Views/ProviderHandoffViews.swift"]
                 ),
                 ReviewChapter(
                     id: "ch-3",
                     index: 3,
+                    role: "consequence",
                     title: "Marks the switch in the conversation",
                     summary: "Draws a quiet divider where one model hands off to the next.",
                     links: nil,
@@ -510,7 +592,8 @@ final class GuidedReviewTests: XCTestCase {
             testAdded: 154,
             testRemoved: 38,
             genAdded: 52,
-            genRemoved: 8
+            genRemoved: 8,
+            formattingHidden: 14
         )
 
         let handoffDiff = """
@@ -562,6 +645,8 @@ final class GuidedReviewTests: XCTestCase {
             "internal/daemon/handoff.go": handoffDiff,
             "internal/daemon/session.go": sessionDiff,
             "desktop/Agentman/Views/ThreadTimeline.swift": timelineDiff,
+        ], formattingHidden: [
+            "internal/daemon/handoff.go": 14,
         ])
 
         let git = GitState(sessionId: session.id, branch: "feat/model-handoff", defaultBranch: "main", ahead: 0, behind: 0, aheadOfDefault: 0, changes: changes.count)
@@ -734,6 +819,35 @@ final class GuidedReviewTests: XCTestCase {
             .environment(store)
             try renderView(rawDiff, size: CGSize(width: 1168, height: 830), dark: dark,
                            to: out.appendingPathComponent("raw-diff-\(suffix).png"))
+
+            // 6b. Review v2 · Diff tab with Comments filter active
+            let workCommentsFilter = TaskWork()
+            workCommentsFilter.show(
+                git: git,
+                changes: changes,
+                guide: guide,
+                notes: [
+                    QueuedReviewNote(path: "internal/daemon/handoff.go", startLine: 94, endLine: 96, text: "Skip empty system turns when computing the delta."),
+                    QueuedReviewNote(path: "desktop/Agentman/Views/ThreadTimeline.swift", startLine: 514, endLine: 515, text: "Hide provider icon when switching between models from the same vendor."),
+                ],
+                reviewed: []
+            )
+            workCommentsFilter.diffCommentsOnly = true
+            let rawCommentsDiff = TaskPanel(
+                session: session,
+                work: workCommentsFilter,
+                tab: .constant(.diff),
+                maximised: .constant(true),
+                route: .constant(nil),
+                commit: { _ in },
+                askForChanges: {},
+                initialReviewMode: .diff,
+                seededCache: cache,
+                close: {}
+            )
+            .environment(store)
+            try renderView(rawCommentsDiff, size: CGSize(width: 1168, height: 830), dark: dark,
+                           to: out.appendingPathComponent("raw-diff-comments-\(suffix).png"))
 
             // 7. Harness selector in Agentman Chat + Settings General + Scrolled Sticky Guide
             if !dark {

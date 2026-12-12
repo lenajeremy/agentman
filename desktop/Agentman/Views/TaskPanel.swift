@@ -272,10 +272,31 @@ struct TaskPanel: View {
                 }
             }
             if expandedGuidedReview {
-                HStack(spacing: 12) {
+                let formattingHiddenTotal = max(work.guide?.formattingHidden ?? 0, diffCache.totalFormattingHidden)
+                let watchOutCount = work.guide?.watchOuts.count ?? 0
+                let commentFilterCount = work.reviewNotes.count + watchOutCount
+                HStack(spacing: 8) {
                     if reviewMode == .guide {
+                        FormattingHiddenToggle(
+                            work: work,
+                            formattingCount: formattingHiddenTotal,
+                            showCount: false
+                        ) {
+                            diffCache.clearRawOverrides()
+                        }
                         LineCountBreakdownMenu(changes: shownChanges, work: work)
                     } else {
+                        DiffCommentFilterToggle(
+                            commentsOnly: Bindable(work).diffCommentsOnly,
+                            commentCount: commentFilterCount
+                        )
+                        FormattingHiddenToggle(
+                            work: work,
+                            formattingCount: formattingHiddenTotal,
+                            showCount: true
+                        ) {
+                            diffCache.clearRawOverrides()
+                        }
                         HStack(spacing: 0) {
                             inlineSplitPill("Inline", split: false)
                             inlineSplitPill("Split", split: true)
@@ -1256,8 +1277,12 @@ struct BranchButton: View {
                         ProgressView().controlSize(.mini)
                         Text(running).foregroundStyle(Palette.muted)
                     } else if !work.changes.isEmpty {
-                        Text("+\(work.added)").foregroundStyle(Palette.ok)
-                        Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                        let counts = work.headerDisplayCounts()
+                        if counts.approximate {
+                            Text("≈").foregroundStyle(Palette.muted)
+                        }
+                        Text("+\(counts.added)").foregroundStyle(Palette.ok)
+                        Text("−\(counts.removed)").foregroundStyle(Palette.errorText)
                     } else if state.ahead > 0 {
                         Text("↑\(state.ahead)").foregroundStyle(Palette.workingText)
                     }
@@ -1290,9 +1315,13 @@ struct BranchButton: View {
                         .foregroundStyle(Look.site ? Palette.prompt : Palette.textSecondary)
                 } trailing: {
                     if !work.changes.isEmpty {
+                        let counts = work.headerDisplayCounts()
                         HStack(spacing: 4) {
-                            Text("+\(work.added)").foregroundStyle(Palette.ok)
-                            Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                            if counts.approximate {
+                                Text("≈").foregroundStyle(Palette.muted)
+                            }
+                            Text("+\(counts.added)").foregroundStyle(Palette.ok)
+                            Text("−\(counts.removed)").foregroundStyle(Palette.errorText)
                         }
                         .font(Fonts.mono(10, .medium))
                         .padding(.horizontal, 7)
@@ -1384,9 +1413,13 @@ struct ReadyToReviewBar: View {
                 .frame(width: 18, height: 18)
                 .background(AskInk.chip, in: Circle())
             Text("Ready to review").font(Fonts.sans(13.5, .semibold)).foregroundStyle(Palette.text)
+            let counts = work.headerDisplayCounts()
             Text(changes == 1 ? "1 file" : "\(changes) files").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
-            Text("+\(work.added)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
-            Text("−\(work.removed)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
+            if counts.approximate {
+                Text("≈").font(Fonts.mono(12)).foregroundStyle(Palette.muted)
+            }
+            Text("+\(counts.added)").font(Fonts.mono(12)).foregroundStyle(Palette.ok)
+            Text("−\(counts.removed)").font(Fonts.mono(12)).foregroundStyle(Palette.errorText)
             if let check = store.manager.verifications[session.id], ["passed", "verified"].contains(check.state) {
                 Text("· checks pass").font(Fonts.sans(13)).foregroundStyle(Palette.muted)
             }
@@ -1417,10 +1450,14 @@ struct PanelReadyCard: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Ready to review").font(Fonts.sans(13, .semibold)).foregroundStyle(Palette.text)
+                let counts = work.headerDisplayCounts()
                 HStack(spacing: 4) {
                     Text(count == 1 ? "1 file ·" : "\(count) files ·").foregroundStyle(Palette.muted)
-                    Text("+\(work.added)").foregroundStyle(Palette.ok)
-                    Text("−\(work.removed)").foregroundStyle(Palette.errorText)
+                    if counts.approximate {
+                        Text("≈").foregroundStyle(Palette.muted)
+                    }
+                    Text("+\(counts.added)").foregroundStyle(Palette.ok)
+                    Text("−\(counts.removed)").foregroundStyle(Palette.errorText)
                 }
                 .font(Fonts.sans(12))
             }

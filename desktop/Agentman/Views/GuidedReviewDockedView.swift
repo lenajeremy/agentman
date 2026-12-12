@@ -56,6 +56,20 @@ struct GuidedReviewDockedView: View {
                             .foregroundStyle(GuideInk.ink)
                             .fixedSize(horizontal: false, vertical: true)
 
+                        if let intent = guide.intent?.trimmingCharacters(in: .whitespacesAndNewlines), !intent.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("Goal")
+                                    .font(Fonts.mono(10.5, .medium))
+                                    .foregroundStyle(GuideInk.faint)
+                                Text(intent)
+                                    .font(Fonts.sans(12.5))
+                                    .foregroundStyle(GuideInk.secondary)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.top, 1)
+                        }
+
                         GuidedVerificationBadge(
                             sessionID: session.id,
                             compact: true,
@@ -183,25 +197,88 @@ struct GuidedReviewDockedView: View {
     }
 
     private func dockedChapterBlock(chapter: ReviewChapter, totalChapters: Int, changeByPath: [String: WorkspaceChange]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(String(format: "%02d / %02d", chapter.index, max(totalChapters, chapter.index)))
-                .font(Fonts.mono(10.5))
-                .foregroundStyle(GuideInk.faint)
+        let chapterDone = work.isChapterReviewed(chapter)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(String(format: "%02d / %02d", chapter.index, max(totalChapters, chapter.index)))
+                    .font(Fonts.mono(10.5))
+                    .foregroundStyle(GuideInk.faint)
+                Spacer(minLength: 6)
+                if !chapter.files.isEmpty {
+                    Button { work.toggleChapterReviewed(chapter) } label: {
+                        HStack(spacing: 4) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(chapterDone ? GuideInk.green : GuideInk.canvas)
+                                if !chapterDone {
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                        .strokeBorder(GuideInk.checkboxEdge, lineWidth: 1.2)
+                                } else {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 7.5, weight: .heavy))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: 12, height: 12)
+                            Text("Reviewed")
+                                .font(Fonts.sans(11))
+                                .foregroundStyle(chapterDone ? GuideInk.greenText : GuideInk.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             Text(chapter.title)
                 .font(Fonts.heading(14, classic: Fonts.sans(14, .semibold)))
-                .foregroundStyle(GuideInk.ink)
+                .foregroundStyle(chapterDone ? GuideInk.muted : GuideInk.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
-            LinkedNarrativeText(
-                chapter: chapter,
-                activeLink: work.activeLink,
-                fontSize: 13,
-                lineSpacing: 3.5
-            ) { link in
-                let active = ActiveReviewLink(chapterID: chapter.id, link: link)
-                work.activeLink = active
-                onOpenFile(link.path, active)
+            if !chapterDone {
+                LinkedNarrativeText(
+                    chapter: chapter,
+                    text: chapter.summary,
+                    activeLink: work.activeLink,
+                    fontSize: 13.5,
+                    lineSpacing: 4.5,
+                    textColor: GuideInk.secondary
+                ) { link in
+                    let active = ActiveReviewLink(chapterID: chapter.id, link: link)
+                    work.activeLink = active
+                    onOpenFile(link.path, active)
+                }
+
+                if let mechanism = chapter.mechanism?.trimmingCharacters(in: .whitespacesAndNewlines), !mechanism.isEmpty {
+                    LinkedNarrativeText(
+                        chapter: chapter,
+                        text: mechanism,
+                        activeLink: work.activeLink,
+                        fontSize: 12.5,
+                        lineSpacing: 4,
+                        textColor: GuideInk.muted
+                    ) { link in
+                        let active = ActiveReviewLink(chapterID: chapter.id, link: link)
+                        work.activeLink = active
+                        onOpenFile(link.path, active)
+                    }
+                    .padding(.top, 4)
+                }
+
+                if let watchOut = chapter.watchOut {
+                    ChapterWatchOutCard(watchOut: watchOut, compact: true) {
+                        let jumpLink = ReviewLink(
+                            text: watchOut.code ?? "Worth checking",
+                            path: watchOut.path,
+                            startLine: watchOut.startLine,
+                            endLine: watchOut.endLine
+                        )
+                        let active = ActiveReviewLink(chapterID: chapter.id, link: jumpLink)
+                        work.activeLink = active
+                        onOpenFile(watchOut.path, active)
+                    }
+                    .padding(.top, 4)
+                }
             }
 
             // Inline file chips row matching jikq8j5fmz: unreviewed files in #F2EFEA pills,
@@ -406,12 +483,46 @@ struct GuidedDockedDrillInView: View {
                     }
 
                     if let diff = slot.diff {
+                        if work.hideFormatting && !cache.isRawOverride(path) && diff.formattingHidden > 0 {
+                            FormattingHiddenRibbon(hiddenCount: diff.formattingHidden, framed: false) {
+                                cache.setRawOverride(true, for: path)
+                                Task { _ = await cache.load(path: path, store: store, session: session.id, scope: scope, ignoreWhitespace: false) }
+                            }
+                        }
+
                         if diff.items.isEmpty {
-                            Text(diff.truncated ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
-                                .font(Fonts.sans(12.5))
-                                .foregroundStyle(GuideInk.muted)
+                            if diff.formattingHidden > 0 && work.hideFormatting && !cache.isRawOverride(path) {
+                                HStack(spacing: 10) {
+                                    Text("All \(diff.formattingHidden) changed lines in this file are formatting-only.")
+                                        .font(Fonts.sans(12.5))
+                                        .foregroundStyle(GuideInk.muted)
+                                    Spacer()
+                                    Button("Show raw diff") {
+                                        cache.setRawOverride(true, for: path)
+                                        Task { _ = await cache.load(path: path, store: store, session: session.id, scope: scope, ignoreWhitespace: false) }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(Fonts.sans(12, .medium))
+                                    .foregroundStyle(GuideInk.orangeText)
+                                }
                                 .padding(14)
+                            } else {
+                                Text(diff.truncated ? "This diff is too large to show." : "No line changes: a binary file, or only its mode changed.")
+                                    .font(Fonts.sans(12.5))
+                                    .foregroundStyle(GuideInk.muted)
+                                    .padding(14)
+                            }
                         } else {
+                            let watchOutLines: Set<Int> = {
+                                var lines: Set<Int> = []
+                                for (_, wo) in work.guide?.watchOuts ?? [] where wo.path == path {
+                                    if let s = wo.startLine, s > 0 {
+                                        let e = max(s, wo.endLine ?? s)
+                                        for l in s...e { lines.insert(l) }
+                                    }
+                                }
+                                return lines
+                            }()
                             let spotlightHunk = spotlight.flatMap { lnk in
                                 DiffHunk.matching(startLine: lnk.startLine, endLine: lnk.endLine, in: diff.hunks)
                             }
@@ -456,6 +567,7 @@ struct GuidedDockedDrillInView: View {
                                         askRange: askRange,
                                         askInsertAfterIndex: askInsertAfterIndex,
                                         commentedRanges: commentedRanges,
+                                        watchOutLines: watchOutLines,
                                         numWidth: numWidth,
                                         signWidth: 15,
                                         hPad: 22,
@@ -464,8 +576,8 @@ struct GuidedDockedDrillInView: View {
                                         onSelectLines: { startLine, endLine in
                                             askRange = (startLine, endLine)
                                         },
-                                        onExpandFold: { fold in
-                                            Task { _ = await cache.expandFold(fold, in: path, store: store, session: session.id) }
+                                        onExpandFold: { fold, direction in
+                                            Task { _ = await cache.expandFold(fold, direction: direction, in: path, store: store, session: session.id) }
                                         }
                                     )
                                 case .inlineNotes(_, let lineNotes):
@@ -538,11 +650,11 @@ struct GuidedDockedDrillInView: View {
             }
             .id(path)
             .background(GuideInk.canvas)
-            .task(id: "\(session.id)\0\(scope.rawValue)\0\(path)\0\(work.reread)") {
+            .task(id: "\(session.id)\0\(scope.rawValue)\0\(path)\0\(work.reread)\0\(work.hideFormatting)") {
                 askRange = nil
                 askText = ""
                 undoError = nil
-                _ = await cache.load(path: path, store: store, session: session.id, scope: scope)
+                _ = await cache.load(path: path, store: store, session: session.id, scope: scope, ignoreWhitespace: work.hideFormatting)
             }
 
             Rectangle().fill(GuideInk.hairline).frame(height: 1)
@@ -719,7 +831,7 @@ struct GuidedDockedDrillInView: View {
                 try await store.undoChange(session: session.id, path: path, undo: hunk.undoChange)
                 cache.invalidate(path)
                 work.bumpReread()
-                _ = await cache.load(path: path, store: store, session: session.id, scope: scope)
+                _ = await cache.load(path: path, store: store, session: session.id, scope: scope, ignoreWhitespace: work.hideFormatting)
             } catch {
                 undoError = error.localizedDescription
             }

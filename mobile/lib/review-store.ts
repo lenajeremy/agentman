@@ -7,6 +7,9 @@ interface SessionReviewState {
   notes: QueuedReviewNote[];
   showTests: boolean;
   showGenerated: boolean;
+  hideFormatting: boolean;
+  showTotalCounts: boolean;
+  diffCommentsOnly: boolean;
   guide?: { signature: string; guide: ReviewGuide };
 }
 
@@ -14,6 +17,9 @@ const EMPTY_STATE: SessionReviewState = {
   notes: [],
   showTests: false,
   showGenerated: false,
+  hideFormatting: true,
+  showTotalCounts: false,
+  diffCommentsOnly: false,
 };
 
 let storeState: Record<string, SessionReviewState> = {};
@@ -64,12 +70,21 @@ export function clearReviewNotes(sessionId: string): void {
 
 export function setReviewFilters(
   sessionId: string,
-  patch: { showTests?: boolean; showGenerated?: boolean },
+  patch: {
+    showTests?: boolean;
+    showGenerated?: boolean;
+    hideFormatting?: boolean;
+    showTotalCounts?: boolean;
+    diffCommentsOnly?: boolean;
+  },
 ): void {
   update(sessionId, (prev) => ({
     ...prev,
     showTests: patch.showTests ?? prev.showTests,
     showGenerated: patch.showGenerated ?? prev.showGenerated,
+    hideFormatting: patch.hideFormatting ?? prev.hideFormatting,
+    showTotalCounts: patch.showTotalCounts ?? prev.showTotalCounts,
+    diffCommentsOnly: patch.diffCommentsOnly ?? prev.diffCommentsOnly,
   }));
 }
 

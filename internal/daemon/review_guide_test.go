@@ -15,6 +15,9 @@ func TestClassifyChangePath(t *testing.T) {
 		"src/webhooks/dispatch.ts":                       protocol.ChangeCategoryCode,
 		"desktop/Agentman/Views/TaskPanel.swift":         protocol.ChangeCategoryCode,
 		"internal/daemon/workspace.go":                   protocol.ChangeCategoryCode,
+		"internal/protocol/review.go":                    protocol.ChangeCategoryCode,
+		"desktop/Agentman/Daemon/Protocol.swift":         protocol.ChangeCategoryCode,
+		"mobile/lib/protocol.ts":                         protocol.ChangeCategoryCode,
 		"internal/daemon/workspace_test.go":              protocol.ChangeCategoryTests,
 		"desktop/AgentmanTests/T3ParityFeaturesTests.swift": protocol.ChangeCategoryTests,
 		"src/webhooks/dispatch.test.ts":                  protocol.ChangeCategoryTests,
@@ -36,6 +39,7 @@ func TestClassifyChangePath(t *testing.T) {
 
 type fakeGuideManager struct {
 	called bool
+	lastIn protocol.ReviewGuideInput
 	guide  *protocol.ReviewGuide
 }
 
@@ -45,13 +49,17 @@ func (f *fakeGuideManager) TurnComplete(protocol.Session)                      {
 func (f *fakeGuideManager) NeedsAnswer(protocol.Session)                       {}
 func (f *fakeGuideManager) SessionsChanged([]protocol.Session)                 {}
 func (f *fakeGuideManager) On() bool                                           { return true }
-func (f *fakeGuideManager) WriteReviewGuide(_ context.Context, diffHash, scope, baseBranch string, files []protocol.ReviewGuideFile, _ bool) (*protocol.ReviewGuide, error) {
+func (f *fakeGuideManager) WriteReviewGuide(_ context.Context, in protocol.ReviewGuideInput) (*protocol.ReviewGuide, error) {
 	f.called = true
+	f.lastIn = in
 	if f.guide != nil {
 		cp := *f.guide
-		cp.DiffHash = diffHash
-		cp.Scope = scope
-		cp.BaseBranch = baseBranch
+		cp.DiffHash = in.DiffHash
+		cp.Scope = in.Scope
+		cp.BaseBranch = in.BaseBranch
+		if cp.Intent == "" {
+			cp.Intent = in.Intent
+		}
 		return &cp, nil
 	}
 	return nil, os.ErrInvalid
@@ -163,5 +171,62 @@ func TestListChangesClassifiesAndReviewGuideAndUndoFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "src", "app_test.go")); !os.IsNotExist(err) {
 		t.Fatalf("expected app_test.go to be removed, err=%v", err)
+	}
+}
+
+func TestFileDiffIgnoreWhitespaceReportsFormattingHidden(t *testing.T) {
+	dir := initTestRepo(t)
+	// Edit src/app.go with both a real change and pure whitespace/blank-line churn.
+	content := "package src\n\n\n\nfunc Hello() string {   return \"new\"   }\n"
+	if err := os.WriteFile(filepath.Join(dir, "src", "app.go"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Also write a second file with ONLY whitespace/indentation edits.
+	if err := os.WriteFile(filepath.Join(dir, "src", "indent.go"), []byte("package src\nfunc A() {\n\treturn\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGitCmd("add", "src/indent.go")
+	runGitCmd("commit", "-m", "add indent.go")
+	if err := os.WriteFile(filepath.Join(dir, "src", "indent.go"), []byte("package src\nfunc A() {\n        return\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &Daemon{
+		sessions: map[string]protocol.Session{
+			"claude:s1": {ID: "claude:s1", Cwd: dir, Name: "Clean up greeting"},
+		},
+	}
+
+	ev := d.Handle(context.Background(), protocol.Request{
+		Type:             protocol.ReqFileDiff,
+		SessionID:        "claude:s1",
+		Path:             "src/indent.go",
+		IgnoreWhitespace: true,
+	})
+	if ev.Type != protocol.EvtWorkspace || ev.Workspace == nil {
+		t.Fatalf("file_diff = %+v", ev)
+	}
+	if ev.Workspace.Diff != "" {
+		t.Fatalf("expected whitespace-only diff to be empty, got:\n%s", ev.Workspace.Diff)
+	}
+	if ev.Workspace.FormattingHidden < 2 {
+		t.Fatalf("FormattingHidden = %d, want >= 2", ev.Workspace.FormattingHidden)
+	}
+
+	// Verify in-memory formatting estimator matches whitespace-only churn.
+	sample := "@@ -1,3 +1,3 @@\n package src\n-\treturn\n+        return\n }\n"
+	if got := estimateFormattingOnlyLines(sample); got != 2 {
+		t.Fatalf("estimateFormattingOnlyLines = %d, want 2", got)
 	}
 }

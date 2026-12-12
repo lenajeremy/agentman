@@ -10,6 +10,7 @@ import type {
   ReviewChapter,
   ReviewGuide,
   ReviewLink,
+  ReviewWatchOut,
   Session,
   WorkspaceChange,
 } from "../../lib/protocol";
@@ -45,11 +46,16 @@ export function GuidedReviewBody({
   mode,
   showTests,
   showGenerated,
+  hideFormatting,
+  diffCommentsOnly,
   notes,
   onModeChange,
+  onToggleCommentsOnly,
+  onToggleFormatting,
   onOpenFilter,
   onOpenFile,
   onOpenLink,
+  onOpenWatchOut,
   onRemoveNote,
   onClearNotes,
 }: {
@@ -63,11 +69,16 @@ export function GuidedReviewBody({
   mode: ReviewMode;
   showTests: boolean;
   showGenerated: boolean;
+  hideFormatting: boolean;
+  diffCommentsOnly: boolean;
   notes: QueuedReviewNote[];
   onModeChange(mode: ReviewMode): void;
+  onToggleCommentsOnly(next: boolean): void;
+  onToggleFormatting(): void;
   onOpenFilter(): void;
   onOpenFile(change: WorkspaceChange, chapter?: ReviewChapter): void;
   onOpenLink(chapter: ReviewChapter, link: ReviewLink): void;
+  onOpenWatchOut(chapter: ReviewChapter, watchOut: ReviewWatchOut): void;
   onRemoveNote(noteId: string): void;
   onClearNotes(): void;
 }) {
@@ -77,6 +88,7 @@ export function GuidedReviewBody({
   const isLooked = useLooked(sessionId);
   const [diffQuery, setDiffQuery] = useState("");
   const [showFoldedReviewed, setShowFoldedReviewed] = useState(false);
+  const [showTestsGroup, setShowTestsGroup] = useState(false);
   const [showGeneratedGroup, setShowGeneratedGroup] = useState(false);
 
   const busy = session?.state === "busy";
@@ -84,6 +96,11 @@ export function GuidedReviewBody({
   const hiddenCount = hiddenCategoryFileCount(changes, showTests, showGenerated);
   const byPath = new Map(changes.map((c) => [c.path, c]));
   const notedPaths = new Set(notes.map((n) => n.path));
+  const watchOutsByPath = new Map<string, { chapter: ReviewChapter; watchOut: ReviewWatchOut }>();
+  for (const ch of guide?.chapters ?? []) {
+    if (ch.watchOut) watchOutsByPath.set(ch.watchOut.path, { chapter: ch, watchOut: ch.watchOut });
+  }
+  const commentFilterCount = notes.length + watchOutsByPath.size;
   const testsPassed = Boolean(
     brief?.done?.some((line) => /\b(test|tests|pass|passed|green|check)\b/i.test(line)),
   );
@@ -146,14 +163,21 @@ export function GuidedReviewBody({
     );
   }
 
-  // Mobile 6 · Raw Diff Tab (Grouped by Code / Tests / Generated).
+  // Mobile 6 · Raw Diff Tab (Grouped by Code / Tests / Generated + Comments filter).
   if (mode === "diff") {
     const grouped = groupChangesByCategory(changes, diffQuery);
+    const hasImpl = grouped.code.length > 0;
     const unreviewedCode = grouped.code.filter((c) => !isLooked(c));
     const reviewedCode = grouped.code.filter((c) => isLooked(c));
     const codeTotals = sumDeltas(grouped.code);
     const testTotals = sumDeltas(grouped.tests);
     const genTotals = sumDeltas(grouped.generated);
+    const commentedChanges = changes.filter(
+      (c) =>
+        (notedPaths.has(c.path) || watchOutsByPath.has(c.path)) &&
+        (!diffQuery.trim() || c.path.toLowerCase().includes(diffQuery.trim().toLowerCase())),
+    );
+    const formattingCount = guide?.formattingHidden ?? 0;
 
     return (
       <View style={styles.container}>
@@ -180,117 +204,233 @@ export function GuidedReviewBody({
           <ModePill mode={mode} onChange={onModeChange} styles={styles} />
         </View>
 
-        {grouped.code.length > 0 ? (
-          <View style={styles.groupBlock}>
-            <View style={styles.groupHead}>
-              <Text style={styles.groupLabel}>CODE · {grouped.code.length}</Text>
-              <FileDelta added={codeTotals.added} removed={codeTotals.removed} styles={styles} />
-            </View>
-            <View style={styles.card}>
-              {(showFoldedReviewed ? grouped.code : unreviewedCode).map((change, index) => (
-                <DiffFileRow
-                  key={change.path}
-                  change={change}
-                  checked={isLooked(change)}
-                  hasNote={notedPaths.has(change.path)}
-                  divided={index > 0}
-                  onToggle={() => session && setLooked(session.id, change, !isLooked(change))}
-                  onPress={() => onOpenFile(change)}
-                  styles={styles}
-                />
-              ))}
-              {reviewedCode.length > 0 ? (
-                <MotionPressable
-                  onPress={() => setShowFoldedReviewed((prev) => !prev)}
-                  style={[
-                    styles.foldedRow,
-                    (showFoldedReviewed || unreviewedCode.length > 0) && styles.divided,
-                  ]}
-                  pressedScale={0.99}
-                >
-                  <View style={[styles.checkBox, styles.checkBoxDone]}>
-                    <Feather name="check" size={12} color="#FFFFFF" />
-                  </View>
-                  <Text style={styles.foldedText}>
-                    {showFoldedReviewed
-                      ? `Hide ${reviewedCode.length} reviewed ${reviewedCode.length === 1 ? "file" : "files"}`
-                      : `${reviewedCode.length} reviewed ${reviewedCode.length === 1 ? "file" : "files"} folded`}
+        <View style={styles.diffToolRow}>
+          <View style={styles.modeTrack} accessibilityRole="tablist">
+            <MotionPressable
+              onPress={() => onToggleCommentsOnly(false)}
+              style={[styles.modeBtn, !diffCommentsOnly && styles.modeBtnActive]}
+              pressedScale={0.96}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: !diffCommentsOnly }}
+            >
+              <Text style={[styles.modeText, !diffCommentsOnly && styles.modeTextActive]}>All</Text>
+            </MotionPressable>
+            <MotionPressable
+              onPress={() => onToggleCommentsOnly(true)}
+              style={[styles.modeBtn, styles.commentsBtn, diffCommentsOnly && styles.modeBtnActive]}
+              pressedScale={0.96}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: diffCommentsOnly }}
+            >
+              <Text style={[styles.modeText, diffCommentsOnly && styles.modeTextActive]}>Comments</Text>
+              {commentFilterCount > 0 ? (
+                <View style={[styles.commentCountPill, diffCommentsOnly && styles.commentCountPillActive]}>
+                  <Text style={[styles.commentCountText, diffCommentsOnly && styles.commentCountTextActive]}>
+                    {commentFilterCount}
                   </Text>
-                  <Feather
-                    name={showFoldedReviewed ? "chevron-up" : "chevron-down"}
-                    size={15}
-                    color={color.faint}
-                  />
-                </MotionPressable>
+                </View>
               ) : null}
-            </View>
+            </MotionPressable>
           </View>
-        ) : null}
 
-        {grouped.tests.length > 0 ? (
+          <MotionPressable
+            onPress={onToggleFormatting}
+            style={[styles.formatPill, hideFormatting && styles.formatPillActive]}
+            pressedScale={0.96}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: hideFormatting }}
+          >
+            {hideFormatting ? <Feather name="check" size={12} color={color.ok} /> : null}
+            <Text style={[styles.formatPillText, hideFormatting && styles.formatPillTextActive]} numberOfLines={1}>
+              {hideFormatting
+                ? formattingCount > 0
+                  ? `Formatting · ${formattingCount}`
+                  : "Formatting hidden"
+                : "Hide formatting"}
+            </Text>
+          </MotionPressable>
+        </View>
+
+        {diffCommentsOnly ? (
           <View style={styles.groupBlock}>
             <View style={styles.groupHead}>
-              <Text style={styles.groupLabel}>TESTS · {grouped.tests.length}</Text>
-              <FileDelta added={testTotals.added} removed={testTotals.removed} styles={styles} />
-            </View>
-            <View style={styles.card}>
-              {grouped.tests.map((change, index) => (
-                <DiffFileRow
-                  key={change.path}
-                  change={change}
-                  checked={isLooked(change)}
-                  hasNote={notedPaths.has(change.path)}
-                  compact
-                  divided={index > 0}
-                  onToggle={() => session && setLooked(session.id, change, !isLooked(change))}
-                  onPress={() => onOpenFile(change)}
-                  styles={styles}
-                />
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        {grouped.generated.length > 0 ? (
-          <View style={styles.groupBlock}>
-            <View style={styles.card}>
-              <MotionPressable
-                onPress={() => setShowGeneratedGroup((prev) => !prev)}
-                style={styles.collapsedGroupRow}
-                pressedScale={0.99}
-              >
-                <Text style={styles.groupLabel}>GENERATED · {grouped.generated.length}</Text>
-                <View style={styles.collapsedRight}>
-                  <FileDelta added={genTotals.added} removed={genTotals.removed} styles={styles} muted />
-                  <Feather
-                    name={showGeneratedGroup ? "chevron-up" : "chevron-down"}
-                    size={15}
-                    color={color.faint}
-                  />
-                </View>
+              <Text style={styles.groupLabel}>
+                COMMENTED · {commentedChanges.length} OF {changes.length}
+              </Text>
+              <MotionPressable onPress={() => onToggleCommentsOnly(false)} hitSlop={8}>
+                <Text style={styles.showAllText}>Show all</Text>
               </MotionPressable>
-              {showGeneratedGroup
-                ? grouped.generated.map((change) => (
+            </View>
+            {commentedChanges.length > 0 ? (
+              <View style={styles.card}>
+                {commentedChanges.map((change, index) => {
+                  const fileNotes = notes.filter((n) => n.path === change.path);
+                  const wo = watchOutsByPath.get(change.path);
+                  const preview = fileNotes[0]
+                    ? `${fileNotes[0].startLine > 0 ? `L${fileNotes[0].startLine} · ` : ""}${fileNotes[0].text}`
+                    : wo
+                      ? `Watch-out · ${wo.watchOut.text}`
+                      : undefined;
+                  const count = fileNotes.length + (wo ? 1 : 0);
+                  const { name, shortDir } = splitChangePath(change.path);
+                  return (
+                    <MotionPressable
+                      key={change.path}
+                      onPress={() => onOpenFile(change)}
+                      style={[styles.commentFileRow, index > 0 && styles.divided]}
+                      pressedScale={0.99}
+                    >
+                      <View style={styles.commentFileTop}>
+                        <View style={styles.fileMain}>
+                          <Text style={styles.fileName} numberOfLines={1}>{name}</Text>
+                          {shortDir ? <Text style={styles.fileShortDir} numberOfLines={1}>{shortDir}</Text> : null}
+                        </View>
+                        <View style={styles.commentCountPill}>
+                          <Text style={styles.commentCountText}>{count}</Text>
+                        </View>
+                        <Feather name="chevron-right" size={14} color={color.faint} />
+                      </View>
+                      {preview ? (
+                        <Text style={styles.commentPreview} numberOfLines={1}>{preview}</Text>
+                      ) : null}
+                    </MotionPressable>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text style={styles.emptyBody}>No review notes or watch-outs yet.</Text>
+            )}
+          </View>
+        ) : (
+          <>
+            {grouped.code.length > 0 ? (
+              <View style={styles.groupBlock}>
+                <View style={styles.groupHead}>
+                  <Text style={styles.groupLabel}>CODE · {grouped.code.length}</Text>
+                  <FileDelta added={codeTotals.added} removed={codeTotals.removed} styles={styles} />
+                </View>
+                <View style={styles.card}>
+                  {(showFoldedReviewed ? grouped.code : unreviewedCode).map((change, index) => (
                     <DiffFileRow
                       key={change.path}
                       change={change}
                       checked={isLooked(change)}
-                      hasNote={notedPaths.has(change.path)}
-                      compact
-                      divided
+                      hasNote={notedPaths.has(change.path) || watchOutsByPath.has(change.path)}
+                      divided={index > 0}
                       onToggle={() => session && setLooked(session.id, change, !isLooked(change))}
                       onPress={() => onOpenFile(change)}
                       styles={styles}
                     />
-                  ))
-                : null}
-            </View>
-          </View>
-        ) : null}
+                  ))}
+                  {reviewedCode.length > 0 ? (
+                    <MotionPressable
+                      onPress={() => setShowFoldedReviewed((prev) => !prev)}
+                      style={[
+                        styles.foldedRow,
+                        (showFoldedReviewed || unreviewedCode.length > 0) && styles.divided,
+                      ]}
+                      pressedScale={0.99}
+                    >
+                      <View style={[styles.checkBox, styles.checkBoxDone]}>
+                        <Feather name="check" size={12} color="#FFFFFF" />
+                      </View>
+                      <Text style={styles.foldedText}>
+                        {showFoldedReviewed
+                          ? `Hide ${reviewedCode.length} reviewed ${reviewedCode.length === 1 ? "file" : "files"}`
+                          : `${reviewedCode.length} reviewed ${reviewedCode.length === 1 ? "file" : "files"} folded`}
+                      </Text>
+                      <Feather
+                        name={showFoldedReviewed ? "chevron-up" : "chevron-down"}
+                        size={15}
+                        color={color.faint}
+                      />
+                    </MotionPressable>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
 
-        {grouped.code.length === 0 && grouped.tests.length === 0 && grouped.generated.length === 0 ? (
-          <Text style={styles.emptyBody}>Nothing matches “{diffQuery.trim()}”.</Text>
-        ) : null}
+            {grouped.tests.length > 0 ? (
+              <View style={styles.groupBlock}>
+                <View style={styles.card}>
+                  <MotionPressable
+                    onPress={() => setShowTestsGroup((prev) => !prev)}
+                    style={styles.collapsedGroupRow}
+                    pressedScale={0.99}
+                  >
+                    <Text style={styles.groupLabel}>TESTS · {grouped.tests.length}</Text>
+                    <View style={styles.collapsedRight}>
+                      <FileDelta added={testTotals.added} removed={testTotals.removed} styles={styles} muted />
+                      <Feather
+                        name={showTestsGroup || !hasImpl ? "chevron-up" : "chevron-down"}
+                        size={15}
+                        color={color.faint}
+                      />
+                    </View>
+                  </MotionPressable>
+                  {showTestsGroup || !hasImpl
+                    ? grouped.tests.map((change) => (
+                        <DiffFileRow
+                          key={change.path}
+                          change={change}
+                          checked={isLooked(change)}
+                          hasNote={notedPaths.has(change.path) || watchOutsByPath.has(change.path)}
+                          compact
+                          divided
+                          onToggle={() => session && setLooked(session.id, change, !isLooked(change))}
+                          onPress={() => onOpenFile(change)}
+                          styles={styles}
+                        />
+                      ))
+                    : null}
+                </View>
+              </View>
+            ) : null}
+
+            {grouped.generated.length > 0 ? (
+              <View style={styles.groupBlock}>
+                <View style={styles.card}>
+                  <MotionPressable
+                    onPress={() => setShowGeneratedGroup((prev) => !prev)}
+                    style={styles.collapsedGroupRow}
+                    pressedScale={0.99}
+                  >
+                    <Text style={styles.groupLabel}>GENERATED · {grouped.generated.length}</Text>
+                    <View style={styles.collapsedRight}>
+                      <FileDelta added={genTotals.added} removed={genTotals.removed} styles={styles} muted />
+                      <Feather
+                        name={showGeneratedGroup || !hasImpl ? "chevron-up" : "chevron-down"}
+                        size={15}
+                        color={color.faint}
+                      />
+                    </View>
+                  </MotionPressable>
+                  {showGeneratedGroup || !hasImpl
+                    ? grouped.generated.map((change) => (
+                        <DiffFileRow
+                          key={change.path}
+                          change={change}
+                          checked={isLooked(change)}
+                          hasNote={notedPaths.has(change.path) || watchOutsByPath.has(change.path)}
+                          compact
+                          divided
+                          onToggle={() => session && setLooked(session.id, change, !isLooked(change))}
+                          onPress={() => onOpenFile(change)}
+                          styles={styles}
+                        />
+                      ))
+                    : null}
+                </View>
+              </View>
+            ) : null}
+
+            {grouped.code.length === 0 &&
+            grouped.tests.length === 0 &&
+            grouped.generated.length === 0 ? (
+              <Text style={styles.emptyBody}>Nothing matches “{diffQuery.trim()}”.</Text>
+            ) : null}
+          </>
+        )}
       </View>
     );
   }
@@ -304,6 +444,7 @@ export function GuidedReviewBody({
   const coveredPaths = new Set(chapters.flatMap((ch) => ch.files));
   const extraVisible = visible.filter((c) => !coveredPaths.has(c.path));
   const totalChapters = chapters.length + (extraVisible.length > 0 ? 1 : 0);
+  const intentText = guide?.intent?.trim();
 
   return (
     <View style={styles.container}>
@@ -345,6 +486,14 @@ export function GuidedReviewBody({
           <Text style={styles.headline}>
             {guide?.headline || (guideLoading ? "Preparing review guide…" : "Changes ready to review")}
           </Text>
+          {intentText ? (
+            <View style={styles.intentRow}>
+              <Text style={styles.intentTag}>Goal</Text>
+              <Text style={styles.intentText} numberOfLines={2}>
+                {intentText}
+              </Text>
+            </View>
+          ) : null}
           <View style={styles.metaBar}>
             <View style={styles.metaLeft}>
               {testsPassed ? (
@@ -383,76 +532,160 @@ export function GuidedReviewBody({
           .map((p) => byPath.get(p))
           .filter((c): c is WorkspaceChange => Boolean(c));
         const reviewedCount = chapterFiles.filter(isLooked).length;
-        const segments = splitNarrativeLinks(chapter.summary, chapter.links);
+        const chapterDone = chapterFiles.length > 0 && reviewedCount === chapterFiles.length;
+        const summarySegments = splitNarrativeLinks(chapter.summary, chapter.links);
+        const mechanismSegments = chapter.mechanism ? splitNarrativeLinks(chapter.mechanism, chapter.links) : [];
         const indexLabel = `${String(idx + 1).padStart(2, "0")} / ${String(Math.max(totalChapters, 1)).padStart(2, "0")}`;
+        const roleLabel = chapter.role === "core" ? "Main" : undefined;
+
+        const toggleChapterReviewed = () => {
+          if (!session || chapterFiles.length === 0) return;
+          const nextValue = !chapterDone;
+          for (const chFile of chapterFiles) {
+            setLooked(session.id, chFile, nextValue);
+          }
+        };
 
         return (
           <View key={chapter.id} style={styles.card}>
             <View style={styles.chapterBody}>
               <View style={styles.chapterTop}>
-                <Text style={styles.chapterIndex}>{indexLabel}</Text>
-                <Text style={styles.chapterReviewed}>
-                  {reviewedCount} of {chapterFiles.length} reviewed
-                </Text>
+                <View style={styles.chapterTopLeft}>
+                  <Text style={styles.chapterIndex}>{indexLabel}</Text>
+                  {roleLabel ? <Text style={styles.chapterRole}>· {roleLabel}</Text> : null}
+                </View>
+                {chapterFiles.length > 0 ? (
+                  <MotionPressable
+                    onPress={toggleChapterReviewed}
+                    hitSlop={8}
+                    pressedScale={0.94}
+                    style={styles.chapterReviewBtn}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: chapterDone }}
+                  >
+                    <View style={[styles.smallCheckBox, chapterDone && styles.checkBoxDone]}>
+                      {chapterDone ? <Feather name="check" size={10} color="#FFFFFF" /> : null}
+                    </View>
+                    <Text style={[styles.chapterReviewed, chapterDone && styles.chapterReviewedDone]}>
+                      {chapterDone ? "Reviewed" : `${reviewedCount}/${chapterFiles.length}`}
+                    </Text>
+                  </MotionPressable>
+                ) : null}
               </View>
-              <Text style={styles.chapterTitle}>{chapter.title}</Text>
-              {segments.length > 0 ? (
-                <Text style={styles.chapterSummary}>
-                  {segments.map((seg, segIdx) =>
-                    seg.kind === "text" ? (
-                      <Text key={segIdx}>{seg.text}</Text>
-                    ) : (
-                      <Text
-                        key={segIdx}
-                        onPress={() => onOpenLink(chapter, seg.link)}
-                        style={seg.primary ? styles.linkPrimary : styles.linkSecondary}
-                        accessibilityRole="link"
-                      >
-                        {seg.text}
-                      </Text>
-                    ),
-                  )}
-                </Text>
+
+              <Text style={[styles.chapterTitle, chapterDone && styles.fileNameDone]}>{chapter.title}</Text>
+
+              {!chapterDone ? (
+                <>
+                  {summarySegments.length > 0 ? (
+                    <Text style={styles.chapterSummary}>
+                      {summarySegments.map((seg, segIdx) =>
+                        seg.kind === "text" ? (
+                          <Text key={segIdx}>{seg.text}</Text>
+                        ) : (
+                          <Text
+                            key={segIdx}
+                            onPress={() => onOpenLink(chapter, seg.link)}
+                            style={seg.primary ? styles.linkPrimary : styles.linkSecondary}
+                            accessibilityRole="link"
+                          >
+                            {seg.text}
+                          </Text>
+                        ),
+                      )}
+                    </Text>
+                  ) : null}
+
+                  {mechanismSegments.length > 0 ? (
+                    <Text style={styles.chapterMechanism}>
+                      {mechanismSegments.map((seg, segIdx) =>
+                        seg.kind === "text" ? (
+                          <Text key={segIdx}>{seg.text}</Text>
+                        ) : (
+                          <Text
+                            key={segIdx}
+                            onPress={() => onOpenLink(chapter, seg.link)}
+                            style={seg.primary ? styles.linkPrimary : styles.linkSecondary}
+                            accessibilityRole="link"
+                          >
+                            {seg.text}
+                          </Text>
+                        ),
+                      )}
+                    </Text>
+                  ) : null}
+
+                  {chapter.watchOut ? (
+                    <MotionPressable
+                      onPress={() => onOpenWatchOut(chapter, chapter.watchOut!)}
+                      style={styles.watchOutCard}
+                      pressedScale={0.99}
+                      accessibilityRole="button"
+                    >
+                      <View style={styles.watchOutHead}>
+                        <View style={styles.watchOutHeadLeft}>
+                          <View style={styles.notesDot} />
+                          <Text style={styles.watchOutTitle}>Worth checking</Text>
+                        </View>
+                        <Text style={styles.watchOutLoc} numberOfLines={1}>
+                          {(() => {
+                            const file = splitChangePath(chapter.watchOut.path).name;
+                            const s = chapter.watchOut.startLine;
+                            const e = chapter.watchOut.endLine;
+                            if (!s || s <= 0) return file;
+                            return e && e > s ? `${file}:${s}–${e}` : `${file}:${s}`;
+                          })()}
+                        </Text>
+                      </View>
+                      <Text style={styles.watchOutText}>{chapter.watchOut.text}</Text>
+                    </MotionPressable>
+                  ) : null}
+                </>
               ) : null}
             </View>
 
-            {chapterFiles.map((change) => {
-              const checked = isLooked(change);
-              const hasNote = notedPaths.has(change.path);
-              const { name, shortDir } = splitChangePath(change.path);
-              return (
-                <View key={change.path} style={[styles.fileRow, styles.divided]}>
-                  <MotionPressable
-                    onPress={() => session && setLooked(session.id, change, !checked)}
-                    hitSlop={10}
-                    pressedScale={0.9}
-                    style={[styles.checkBox, checked && styles.checkBoxDone]}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked }}
-                    accessibilityLabel={`Mark ${name} as reviewed`}
-                  >
-                    {checked ? <Feather name="check" size={12} color="#FFFFFF" /> : null}
-                  </MotionPressable>
-                  <MotionPressable
-                    onPress={() => onOpenFile(change, chapter)}
-                    style={styles.fileOpen}
-                    pressedScale={0.99}
-                  >
-                    <View style={styles.fileMain}>
-                      <Text style={[styles.fileName, checked && styles.fileNameDone]} numberOfLines={1}>
-                        {name}
-                      </Text>
-                      {shortDir ? (
-                        <Text style={styles.fileShortDir} numberOfLines={1}>{shortDir}</Text>
-                      ) : null}
-                    </View>
-                    {hasNote ? <View style={styles.fileNoteDot} /> : null}
-                    <FileDelta added={change.added} removed={change.removed} styles={styles} />
-                    <Feather name="chevron-right" size={14} color={color.faint} />
-                  </MotionPressable>
-                </View>
-              );
-            })}
+            {!chapterDone
+              ? chapterFiles.map((change) => {
+                const checked = isLooked(change);
+                const hasNote = notedPaths.has(change.path);
+                const { name, shortDir } = splitChangePath(change.path);
+                const hunkCount = chapter.fileHunks?.[change.path]?.length ?? 0;
+                return (
+                  <View key={change.path} style={[styles.fileRow, styles.divided]}>
+                    <MotionPressable
+                      onPress={() => session && setLooked(session.id, change, !checked)}
+                      hitSlop={10}
+                      pressedScale={0.9}
+                      style={[styles.checkBox, checked && styles.checkBoxDone]}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                      accessibilityLabel={`Mark ${name} as reviewed`}
+                    >
+                      {checked ? <Feather name="check" size={12} color="#FFFFFF" /> : null}
+                    </MotionPressable>
+                    <MotionPressable
+                      onPress={() => onOpenFile(change, chapter)}
+                      style={styles.fileOpen}
+                      pressedScale={0.99}
+                    >
+                      <View style={styles.fileMain}>
+                        <Text style={[styles.fileName, checked && styles.fileNameDone]} numberOfLines={1}>
+                          {name}
+                        </Text>
+                        {hunkCount > 1 ? (
+                          <Text style={styles.fileShortDir} numberOfLines={1}>{hunkCount} hunks</Text>
+                        ) : shortDir ? (
+                          <Text style={styles.fileShortDir} numberOfLines={1}>{shortDir}</Text>
+                        ) : null}
+                      </View>
+                      {hasNote ? <View style={styles.fileNoteDot} /> : null}
+                      <FileDelta added={change.added} removed={change.removed} styles={styles} />
+                      <Feather name="chevron-right" size={14} color={color.faint} />
+                    </MotionPressable>
+                  </View>
+                );
+              })
+              : null}
           </View>
         );
       })}
@@ -784,6 +1017,31 @@ const makeStyles = (c: Palette) =>
       color: c.text,
       paddingHorizontal: 2,
     },
+    intentRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: 7,
+      paddingHorizontal: 2,
+      marginTop: -6,
+    },
+    intentTag: {
+      ...font.monoMedium,
+      fontSize: scaled(10.5),
+      color: c.faint,
+      backgroundColor: c.fill,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+      overflow: "hidden",
+      marginTop: 1,
+    },
+    intentText: {
+      flex: 1,
+      ...font.sans,
+      fontSize: scaled(13),
+      lineHeight: scaled(18),
+      color: c.muted,
+    },
     metaBar: {
       flexDirection: "row",
       alignItems: "center",
@@ -866,11 +1124,46 @@ const makeStyles = (c: Palette) =>
       overflow: "hidden",
     },
     chapterBody: { paddingHorizontal: 16, paddingVertical: 14, gap: 6 },
-    chapterTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    chapterTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+    chapterTopLeft: { flexDirection: "row", alignItems: "center", gap: 6 },
     chapterIndex: { ...font.mono, fontSize: scaled(11.5), color: c.faint, letterSpacing: 0.4 },
+    chapterRole: { ...font.sansMedium, fontSize: scaled(11.5), color: c.muted },
+    chapterReviewBtn: { flexDirection: "row", alignItems: "center", gap: 6 },
+    smallCheckBox: {
+      width: 16,
+      height: 16,
+      borderRadius: 5,
+      borderWidth: 1.4,
+      borderColor: c.outline,
+      alignItems: "center",
+      justifyContent: "center",
+    },
     chapterReviewed: { ...font.sans, fontSize: scaled(12), color: c.muted },
+    chapterReviewedDone: { color: c.ok },
     chapterTitle: { ...font.sansBold, fontSize: scaled(16), lineHeight: scaled(21), letterSpacing: -0.2, color: c.text },
     chapterSummary: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(21), color: c.textSecondary, marginTop: 2 },
+    chapterMechanism: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(20), color: c.muted, marginTop: 2 },
+    watchOutCard: {
+      marginTop: 6,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: c.needsYouEdge,
+      backgroundColor: c.needsYouWash,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 4,
+    },
+    watchOutHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+    watchOutHeadLeft: { flexDirection: "row", alignItems: "center", gap: 6 },
+    watchOutTitle: { ...font.sansBold, fontSize: scaled(12.5), color: c.needsYouText },
+    watchOutLoc: {
+      ...font.mono,
+      fontSize: scaled(11),
+      color: c.needsYouText,
+      textDecorationLine: "underline",
+      textDecorationColor: c.needsYouEdge,
+    },
+    watchOutText: { ...font.sans, fontSize: scaled(13), lineHeight: scaled(18.5), color: c.text },
     linkPrimary: {
       color: c.text,
       textDecorationLine: "underline",
@@ -916,6 +1209,39 @@ const makeStyles = (c: Palette) =>
     fileNoteDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: c.needsYou },
     delta: { ...font.mono, fontSize: scaled(12.5) },
     diffControls: { flexDirection: "row", alignItems: "center", gap: 10 },
+    diffToolRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+    commentsBtn: { flexDirection: "row", alignItems: "center", gap: 5 },
+    commentCountPill: {
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      paddingHorizontal: 5,
+      backgroundColor: c.needsYouWash,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    commentCountPillActive: { backgroundColor: c.needsYou },
+    commentCountText: { ...font.sansBold, fontSize: scaled(10.5), color: c.needsYouText },
+    commentCountTextActive: { color: "#FFFFFF" },
+    formatPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      height: 32,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+      backgroundColor: c.card,
+      flexShrink: 1,
+    },
+    formatPillActive: { backgroundColor: c.fill },
+    formatPillText: { ...font.sans, fontSize: scaled(12), color: c.muted },
+    formatPillTextActive: { color: c.textSecondary },
+    showAllText: { ...font.sansMedium, fontSize: scaled(12), color: c.needsYouText },
+    commentFileRow: { paddingHorizontal: 14, paddingVertical: 12, gap: 5 },
+    commentFileTop: { flexDirection: "row", alignItems: "center", gap: 8 },
+    commentPreview: { ...font.sans, fontSize: scaled(12.5), color: c.muted },
     diffSearch: {
       flex: 1,
       flexDirection: "row",

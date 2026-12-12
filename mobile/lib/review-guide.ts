@@ -48,7 +48,11 @@ const GENERATED_NAMES = new Set([
 
 /** Resolves a change's category, falling back to deterministic path rules for older daemons. */
 export function resolveChangeCategory(change: WorkspaceChange): ChangeCategory {
-  if (change.category === "code" || change.category === "tests" || change.category === "generated") {
+  if (
+    change.category === "code" ||
+    change.category === "tests" ||
+    change.category === "generated"
+  ) {
     return change.category;
   }
   const lower = change.path.toLowerCase();
@@ -121,6 +125,18 @@ export function computeReviewBreakdown(changes: WorkspaceChange[]): ReviewBreakd
   return breakdown;
 }
 
+/** Meaningful (Code-only with ≈) counts by default when non-code files exist, or exact totals. */
+export function headerDisplayCounts(
+  changes: WorkspaceChange[],
+  showTotalCounts = false,
+): { added: number; removed: number; approximate: boolean } {
+  const breakdown = computeReviewBreakdown(changes);
+  if (!showTotalCounts && breakdown.code.files > 0 && breakdown.code.files < breakdown.total.files) {
+    return { added: breakdown.code.added, removed: breakdown.code.removed, approximate: true };
+  }
+  return { added: breakdown.total.added, removed: breakdown.total.removed, approximate: false };
+}
+
 /** Filters changes shown in Guide view based on Tests and Generated toggles. */
 export function visibleGuideChanges(
   changes: WorkspaceChange[],
@@ -145,14 +161,21 @@ export function hiddenCategoryFileCount(
 ): number {
   const breakdown = computeReviewBreakdown(changes);
   if (breakdown.code.files === 0) return 0;
-  return (showTests ? 0 : breakdown.tests.files) + (showGenerated ? 0 : breakdown.generated.files);
+  return (
+    (showTests ? 0 : breakdown.tests.files) +
+    (showGenerated ? 0 : breakdown.generated.files)
+  );
 }
 
 /** Groups changes into Code / Tests / Generated for the Raw Diff tab, with optional query filter. */
 export function groupChangesByCategory(
   changes: WorkspaceChange[],
   query = "",
-): { code: WorkspaceChange[]; tests: WorkspaceChange[]; generated: WorkspaceChange[] } {
+): {
+  code: WorkspaceChange[];
+  tests: WorkspaceChange[];
+  generated: WorkspaceChange[];
+} {
   const needle = query.trim().toLowerCase();
   const code: WorkspaceChange[] = [];
   const tests: WorkspaceChange[] = [];
@@ -269,6 +292,7 @@ export function localFallbackGuide(
     return {
       id: `ch-${index + 1}`,
       index: index + 1,
+      role: index === 0 ? "core" : "consequence",
       title: dir === "Root files" ? "Root files" : `Changes in ${dir}`,
       summary,
       links,

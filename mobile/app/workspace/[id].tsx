@@ -38,8 +38,8 @@ import {
   changeListSignature,
   composeReviewNotesPrompt,
   computeReviewBreakdown,
+  headerDisplayCounts,
   localFallbackGuide,
-  visibleGuideChanges,
 } from "../../lib/review-guide";
 import {
   clearReviewNotes,
@@ -474,12 +474,13 @@ export default function WorkspaceScreen() {
   // Raw Diff mode has its own inline filter bar; Guide mode uses chapters + FilterSheet.
   const showFilter = tab !== "review" && !loading && !error && total >= FILTER_FROM_ENTRIES;
   const breakdown = useMemo(() => computeReviewBreakdown(reviewed), [reviewed]);
-  const visibleReview = useMemo(
-    () => visibleGuideChanges(reviewed, sessionReview.showTests, sessionReview.showGenerated),
-    [reviewed, sessionReview.showTests, sessionReview.showGenerated],
+  const pillCounts = useMemo(
+    () => headerDisplayCounts(reviewed, sessionReview.showTotalCounts),
+    [reviewed, sessionReview.showTotalCounts],
   );
-  const pillAdded = visibleReview.reduce((sum, item) => sum + (item.added ?? 0), 0);
-  const pillRemoved = visibleReview.reduce((sum, item) => sum + (item.removed ?? 0), 0);
+  const pillAdded = pillCounts.added;
+  const pillRemoved = pillCounts.removed;
+  const pillApprox = pillCounts.approximate;
   const testsPassed = Boolean(
     brief?.done?.some((line) => /\b(test|tests|pass|passed|green|check)\b/i.test(line)),
   );
@@ -537,6 +538,7 @@ export default function WorkspaceScreen() {
                 accessibilityLabel="Filter review file groups"
               >
                 <Feather name="sliders" size={11} color={filterOpen ? color.needsYou : color.muted} />
+                {pillApprox ? <Text style={[styles.filterPillNum, { color: color.muted }]}>≈</Text> : null}
                 {pillAdded > 0 ? <Text style={[styles.filterPillNum, { color: color.added }]}>+{pillAdded}</Text> : null}
                 {pillRemoved > 0 ? <Text style={[styles.filterPillNum, { color: color.removed }]}>−{pillRemoved}</Text> : null}
               </MotionPressable>
@@ -851,8 +853,16 @@ export default function WorkspaceScreen() {
               mode={reviewMode}
               showTests={sessionReview.showTests}
               showGenerated={sessionReview.showGenerated}
+              hideFormatting={sessionReview.hideFormatting}
+              diffCommentsOnly={sessionReview.diffCommentsOnly}
               notes={sessionReview.notes}
               onModeChange={setReviewMode}
+              onToggleCommentsOnly={(next) =>
+                setReviewFilters(sessionId, { diffCommentsOnly: next })
+              }
+              onToggleFormatting={() =>
+                setReviewFilters(sessionId, { hideFormatting: !sessionReview.hideFormatting })
+              }
               onOpenFilter={() => setFilterOpen(true)}
               onOpenFile={(change, chapter) => openChange(change, chapter)}
               onOpenLink={(chapter, link) => {
@@ -861,6 +871,19 @@ export default function WorkspaceScreen() {
                   status: "M",
                 };
                 openChange(target, chapter, link);
+              }}
+              onOpenWatchOut={(chapter, watchOut) => {
+                const target = reviewed.find((c) => c.path === watchOut.path) ?? {
+                  path: watchOut.path,
+                  status: "M",
+                };
+                openChange(target, chapter, {
+                  text: watchOut.code ?? "Worth checking",
+                  path: watchOut.path,
+                  startLine: watchOut.startLine,
+                  endLine: watchOut.endLine,
+                  highlight: watchOut.code,
+                });
               }}
               onRemoveNote={(noteId) => removeReviewNote(sessionId, noteId)}
               onClearNotes={() => clearReviewNotes(sessionId)}
@@ -949,6 +972,8 @@ export default function WorkspaceScreen() {
         breakdown={breakdown}
         showTests={sessionReview.showTests}
         showGenerated={sessionReview.showGenerated}
+        hideFormatting={sessionReview.hideFormatting}
+        showTotalCounts={sessionReview.showTotalCounts}
         testsPassed={testsPassed}
         scopeLabel={diffScope === "branch" ? "branch" : undefined}
         onToggleTests={() =>
@@ -956,6 +981,12 @@ export default function WorkspaceScreen() {
         }
         onToggleGenerated={() =>
           setReviewFilters(sessionId, { showGenerated: !sessionReview.showGenerated })
+        }
+        onToggleFormatting={() =>
+          setReviewFilters(sessionId, { hideFormatting: !sessionReview.hideFormatting })
+        }
+        onToggleTotalCounts={() =>
+          setReviewFilters(sessionId, { showTotalCounts: !sessionReview.showTotalCounts })
         }
         onClose={() => setFilterOpen(false)}
       />

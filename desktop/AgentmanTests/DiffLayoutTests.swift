@@ -109,4 +109,51 @@ final class DiffLayoutTests: XCTestCase {
         let paths = ["main.go", "docs/z.md", "a.txt", "docs/api/x.md", "docs/b.md"]
         XCTAssertEqual(paths.sorted(by: ChangeStatus.treeOrder), ["docs/api/x.md", "docs/b.md", "docs/z.md", "a.txt", "main.go"])
     }
+
+    func testDirectionalFoldExpansionExpandsTopAndBottomIncrementally() {
+        let diff = """
+        diff --git a/app.go b/app.go
+        --- a/app.go
+        +++ b/app.go
+        @@ -1,2 +1,2 @@
+        -old1
+        +new1
+         line2
+        @@ -40,2 +40,2 @@
+        -old40
+        +new40
+         line41
+        """
+        let file = (1...50).map { "line \($0)" }
+        let rows = DiffRow.parse(diff)
+        let base = DiffLayout.items(rows)
+        let folds = base.compactMap { if case .fold(let f) = $0 { return f } else { return nil } }
+        XCTAssertEqual(folds.count, 1)
+        XCTAssertEqual(folds[0].count, 37) // lines 3...39
+
+        // Expand 5 lines downward from top of fold (lines 3..7) and 4 upward from bottom (lines 36..39).
+        let partial = DiffLayout.items(
+            rows,
+            foldExpansions: [folds[0].id: DiffLayout.FoldExpansion(top: 5, bottom: 4, all: false)],
+            file: file
+        )
+        let partialFolds = partial.compactMap { if case .fold(let f) = $0 { return f } else { return nil } }
+        XCTAssertEqual(partialFolds.count, 1)
+        XCTAssertEqual(partialFolds[0].count, 28) // 37 - 5 - 4
+        XCTAssertEqual(partialFolds[0].newStart, 8)
+        let texts = lines(partial).map(\.row.text)
+        XCTAssertTrue(texts.contains("line 3"))
+        XCTAssertTrue(texts.contains("line 7"))
+        XCTAssertFalse(texts.contains("line 8"))
+        XCTAssertTrue(texts.contains("line 36"))
+        XCTAssertTrue(texts.contains("line 39"))
+
+        // Expanding past the gap removes the fold completely.
+        let fully = DiffLayout.items(
+            rows,
+            foldExpansions: [folds[0].id: DiffLayout.FoldExpansion(top: 20, bottom: 20, all: false)],
+            file: file
+        )
+        XCTAssertFalse(fully.contains { if case .fold = $0 { return true } else { return false } })
+    }
 }

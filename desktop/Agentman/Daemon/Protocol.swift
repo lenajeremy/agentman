@@ -400,6 +400,7 @@ enum ChangeCategory: String, Codable, Sendable, CaseIterable, Hashable {
 /// Structured Guided Review walkthrough for a session's changes.
 struct ReviewGuide: Codable, Sendable, Equatable, Hashable {
     var headline: String
+    var intent: String?
     var summary: String?
     var chapters: [ReviewChapter]
     var scope: String?
@@ -417,21 +418,54 @@ struct ReviewGuide: Codable, Sendable, Equatable, Hashable {
     var testRemoved: Int
     var genAdded: Int
     var genRemoved: Int
+    var formattingHidden: Int? = nil
 
     var hiddenNonCodeCount: Int { testFiles + generatedFiles }
     var totalFiles: Int { codeFiles + testFiles + generatedFiles }
     var totalAdded: Int { codeAdded + testAdded + genAdded }
     var totalRemoved: Int { codeRemoved + testRemoved + genRemoved }
+    var watchOuts: [(chapter: ReviewChapter, watchOut: ReviewWatchOut)] {
+        chapters.compactMap { ch in ch.watchOut.map { (ch, $0) } }
+    }
 }
 
-/// One narrative chapter grouping related file changes.
+/// One narrative chapter grouping related file changes behind 3 beats:
+/// what/why (`summary`), core mechanism with links (`mechanism`), and an
+/// optional subtlety worth checking (`watchOut`).
 struct ReviewChapter: Codable, Sendable, Equatable, Hashable, Identifiable {
     var id: String
     var index: Int
+    var role: String? = nil
     var title: String
     var summary: String
+    var mechanism: String? = nil
+    var watchOut: ReviewWatchOut? = nil
     var links: [ReviewLink]?
     var files: [String]
+    var fileHunks: [String: [ReviewHunkRef]]? = nil
+
+    var roleLabel: String? {
+        switch role {
+        case "core": "Main"
+        default: nil
+        }
+    }
+}
+
+/// A subtle behavior, edge case, or assumption flagged by the guide.
+struct ReviewWatchOut: Codable, Sendable, Equatable, Hashable {
+    var text: String
+    var path: String
+    var startLine: Int?
+    var endLine: Int?
+    var code: String?
+}
+
+/// A specific hunk line range within a file referenced by a chapter.
+struct ReviewHunkRef: Codable, Sendable, Equatable, Hashable {
+    var startLine: Int
+    var endLine: Int?
+    var label: String?
 }
 
 /// An inline clickable phrase inside a chapter summary anchored to a diff hunk.
@@ -929,6 +963,8 @@ struct WorkspaceResult: Codable, Sendable {
     var mime: String?
     var diff: String?
     var truncated: Bool?
+    /// Formatting-only changed lines hidden when ignoreWhitespace is enabled.
+    var formattingHidden: Int?
     /// Entries withheld because they hold secrets.
     var hidden: Int?
     var commits: [WorkspaceCommit]?

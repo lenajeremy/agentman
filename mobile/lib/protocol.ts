@@ -412,6 +412,8 @@ export interface Request {
   ref?: string;
   /** Which changes list_changes / file_diff show: "uncommitted" (default) or "branch". */
   scope?: "uncommitted" | "branch";
+  /** On file_diff, hides whitespace and blank-line formatting churn. */
+  ignoreWhitespace?: boolean;
   /** The card a manager_card_reply or manager_card_dismiss is about. */
   cardId?: string;
   /** The conversation entry a manager_entry_close takes out. */
@@ -575,19 +577,40 @@ export interface ReviewLink {
   highlight?: string;
 }
 
+/** A subtle behavior, edge case, or assumption flagged by the guide. */
+export interface ReviewWatchOut {
+  text: string;
+  path: string;
+  startLine?: number;
+  endLine?: number;
+  code?: string;
+}
+
+/** A specific hunk line range within a file referenced by a chapter. */
+export interface ReviewHunkRef {
+  startLine: number;
+  endLine?: number;
+  label?: string;
+}
+
 /** One logical chapter of a Guided Review walkthrough. */
 export interface ReviewChapter {
   id: string;
   index: number;
+  role?: "core" | "consequence" | string;
   title: string;
   summary: string;
+  mechanism?: string;
+  watchOut?: ReviewWatchOut;
   links?: ReviewLink[];
   files: string[];
+  fileHunks?: Record<string, ReviewHunkRef[]>;
 }
 
 /** Structured Guided Review walkthrough for a session's diff. */
 export interface ReviewGuide {
   headline: string;
+  intent?: string;
   summary?: string;
   chapters: ReviewChapter[];
   scope?: "uncommitted" | "branch" | string;
@@ -605,6 +628,7 @@ export interface ReviewGuide {
   testRemoved: number;
   genAdded: number;
   genRemoved: number;
+  formattingHidden?: number;
 }
 /**
  * The file an image preview was made from. A preview too large for a phone or
@@ -665,6 +689,8 @@ export interface WorkspaceResult {
   image?: string;
   mime?: string;
   diff?: string;
+  /** Formatting-only lines stripped when ignoreWhitespace is true on file_diff. */
+  formattingHidden?: number;
   truncated?: boolean;
   /** How many entries the daemon withheld as private. */
   hidden?: number;
@@ -1825,7 +1851,8 @@ function isWorkspaceResult(value: unknown): value is WorkspaceResult {
       !optionalBoundedString(value.diff, 256 * 1024) ||
       !optionalBoundedString(value.mime, 128) ||
       (value.truncated !== undefined && typeof value.truncated !== "boolean") ||
-      !optionalFiniteNumber(value.hidden)) return false;
+      !optionalFiniteNumber(value.hidden) ||
+      !optionalFiniteNumber(value.formattingHidden)) return false;
   if (value.entries !== undefined && !boundedArray(value.entries, 500, (entry): entry is WorkspaceEntry =>
       isRecord(entry) && boundedString(entry.name, 4096, true) &&
       typeof entry.directory === "boolean" && optionalFiniteNumber(entry.size))) return false;
@@ -2154,6 +2181,22 @@ function isReviewLink(value: unknown): value is ReviewLink {
     optionalBoundedString(value.highlight, 512);
 }
 
+function isReviewWatchOut(value: unknown): value is ReviewWatchOut {
+  return isRecord(value) &&
+    boundedString(value.text, 2048, true) &&
+    boundedString(value.path, 4096, true) &&
+    optionalFiniteNumber(value.startLine) &&
+    optionalFiniteNumber(value.endLine) &&
+    optionalBoundedString(value.code, 512);
+}
+
+function isReviewHunkRef(value: unknown): value is ReviewHunkRef {
+  return isRecord(value) &&
+    finiteNumber(value.startLine) &&
+    optionalFiniteNumber(value.endLine) &&
+    optionalBoundedString(value.label, 512);
+}
+
 function isReviewChapter(value: unknown): value is ReviewChapter {
   if (!isRecord(value) ||
       !boundedString(value.id, 128, true) ||
@@ -2163,8 +2206,30 @@ function isReviewChapter(value: unknown): value is ReviewChapter {
       !boundedArray(value.files, 200, (file): file is string => boundedString(file, 4096, true))) {
     return false;
   }
+  if (value.role !== undefined && !boundedString(value.role, 32)) {
+    delete value.role;
+  }
+  if (value.mechanism !== undefined && !boundedString(value.mechanism, 16 * 1024)) {
+    delete value.mechanism;
+  }
+  if (value.watchOut !== undefined && !isReviewWatchOut(value.watchOut)) {
+    delete value.watchOut;
+  }
   if (value.links !== undefined && !boundedArray(value.links, 64, isReviewLink)) {
     delete value.links;
+  }
+  if (value.fileHunks !== undefined) {
+    if (!isRecord(value.fileHunks)) {
+      delete value.fileHunks;
+    } else {
+      const cleaned: Record<string, ReviewHunkRef[]> = {};
+      for (const [k, v] of Object.entries(value.fileHunks)) {
+        if (boundedString(k, 4096, true) && boundedArray(v, 32, isReviewHunkRef)) {
+          cleaned[k] = v;
+        }
+      }
+      value.fileHunks = cleaned;
+    }
   }
   return true;
 }
@@ -2172,6 +2237,7 @@ function isReviewChapter(value: unknown): value is ReviewChapter {
 function isReviewGuide(value: unknown): value is ReviewGuide {
   if (!isRecord(value) ||
       !boundedString(value.headline, 2048) ||
+      !optionalBoundedString(value.intent, 2048) ||
       !optionalBoundedString(value.summary, 16 * 1024) ||
       !optionalBoundedString(value.scope, 32) ||
       !optionalBoundedString(value.baseBranch, 512) ||
@@ -2186,7 +2252,9 @@ function isReviewGuide(value: unknown): value is ReviewGuide {
   value.chapters = value.chapters.filter(isReviewChapter);
   for (const key of [
     "codeFiles", "testFiles", "generatedFiles",
-    "codeAdded", "codeRemoved", "testAdded", "testRemoved", "genAdded", "genRemoved",
+    "codeAdded", "codeRemoved",
+    "testAdded", "testRemoved", "genAdded", "genRemoved",
+    "formattingHidden",
   ] as const) {
     if (!finiteNumber(value[key])) value[key] = 0;
   }

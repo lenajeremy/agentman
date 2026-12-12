@@ -13,20 +13,28 @@ export function FilterSheet({
   breakdown,
   showTests,
   showGenerated,
+  hideFormatting,
+  showTotalCounts,
   testsPassed,
   scopeLabel,
   onToggleTests,
   onToggleGenerated,
+  onToggleFormatting,
+  onToggleTotalCounts,
   onClose,
 }: {
   visible: boolean;
   breakdown: ReviewBreakdown;
   showTests: boolean;
   showGenerated: boolean;
+  hideFormatting: boolean;
+  showTotalCounts: boolean;
   testsPassed?: boolean;
   scopeLabel?: string;
   onToggleTests(): void;
   onToggleGenerated(): void;
+  onToggleFormatting(): void;
+  onToggleTotalCounts(): void;
   onClose(): void;
 }) {
   const styles = useStyles(makeStyles);
@@ -110,7 +118,7 @@ export function FilterSheet({
                 <View style={styles.rowBody}>
                   <Text style={styles.rowTitle}>Generated</Text>
                   <Text style={styles.rowMeta}>
-                    {fileWord(breakdown.generated.files)} · {showGenerated ? "shown" : "protocol & fixtures"}
+                    {fileWord(breakdown.generated.files)} · {showGenerated ? "shown" : "lockfiles & fixtures"}
                   </Text>
                 </View>
                 <LineCounts added={breakdown.generated.added} removed={breakdown.generated.removed} styles={styles} />
@@ -118,12 +126,44 @@ export function FilterSheet({
             ) : null}
           </View>
 
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>
-              {scopeLabel ? `Total across ${scopeLabel}` : "Total"} · {fileWord(breakdown.total.files)}
-            </Text>
-            <LineCounts added={breakdown.total.added} removed={breakdown.total.removed} styles={styles} muted />
+          <View style={styles.card}>
+            <MotionPressable
+              onPress={onToggleFormatting}
+              style={styles.row}
+              pressedScale={0.99}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: hideFormatting }}
+            >
+              <View style={[styles.checkbox, hideFormatting && styles.checkboxActive]}>
+                {hideFormatting ? <Feather name="check" size={13} color="#FFFFFF" /> : null}
+              </View>
+              <View style={styles.rowBody}>
+                <Text style={styles.rowTitle}>Hide formatting noise</Text>
+                <Text style={styles.rowMeta}>
+                  Strips whitespace &amp; blank-line churn in diffs
+                </Text>
+              </View>
+            </MotionPressable>
           </View>
+
+          <MotionPressable
+            onPress={onToggleTotalCounts}
+            style={styles.totalRow}
+            pressedScale={0.98}
+            accessibilityRole="button"
+          >
+            <View style={styles.totalLeft}>
+              <Text style={styles.totalLabel}>
+                {scopeLabel ? `Total across ${scopeLabel}` : "Total"} · {fileWord(breakdown.total.files)}
+              </Text>
+              <Text style={styles.totalHint}>
+                {showTotalCounts
+                  ? "Header shows Total · tap for Code only"
+                  : "Header shows Code (≈) · tap for Total"}
+              </Text>
+            </View>
+            <LineCounts added={breakdown.total.added} removed={breakdown.total.removed} styles={styles} muted />
+          </MotionPressable>
 
           <MotionPressable
             onPress={onClose}
@@ -256,8 +296,11 @@ const makeStyles = (c: Palette) =>
       alignItems: "center",
       justifyContent: "space-between",
       paddingHorizontal: 4,
+      gap: 10,
     },
+    totalLeft: { flex: 1, gap: 2 },
     totalLabel: { ...font.sans, fontSize: scaled(13), color: c.muted },
+    totalHint: { ...font.sans, fontSize: scaled(11.5), color: c.faint },
     doneBtn: {
       height: 50,
       borderRadius: 25,

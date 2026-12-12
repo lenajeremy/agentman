@@ -115,9 +115,9 @@ func (d *Daemon) workspace(ctx context.Context, req protocol.Request) protocol.E
 	case protocol.ReqFileDiff:
 		result.Kind = "diff"
 		if req.Scope == "branch" {
-			result.Diff, result.Truncated, result.BaseBranch, err = branchFileDiff(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
+			result.Diff, result.Truncated, result.BaseBranch, result.FormattingHidden, err = branchFileDiffWithStats(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
 		} else {
-			result.Diff, result.Truncated, err = fileDiff(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
+			result.Diff, result.Truncated, result.FormattingHidden, err = fileDiffWithStats(ctx, session.Cwd, root, rel, req.IgnoreWhitespace)
 		}
 	}
 	if err != nil {
@@ -444,12 +444,18 @@ func countLines(root *os.Root, rel string) int {
 }
 
 func fileDiff(ctx context.Context, cwd string, root *os.Root, rel string, ignoreWhitespace bool) (string, bool, error) {
+	diff, truncated, _, err := fileDiffWithStats(ctx, cwd, root, rel, ignoreWhitespace)
+	return diff, truncated, err
+}
+
+func fileDiffWithStats(ctx context.Context, cwd string, root *os.Root, rel string, ignoreWhitespace bool) (string, bool, int, error) {
 	status, _, err := runGit(ctx, cwd, "status", "--porcelain=v1", "--no-renames", "--", rel)
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
 	if strings.HasPrefix(status, "?? ") {
-		return untrackedFileDiff(root, rel)
+		diff, truncated, err := untrackedFileDiff(root, rel)
+		return diff, truncated, 0, err
 	}
 	base := "HEAD"
 	if _, _, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD"); err != nil {
@@ -457,19 +463,69 @@ func fileDiff(ctx context.Context, cwd string, root *os.Root, rel string, ignore
 		// includes edits made after a file was staged.
 		emptyTree, _, hashErr := runGit(ctx, cwd, "hash-object", "-t", "tree", "--stdin")
 		if hashErr != nil {
-			return "", false, hashErr
+			return "", false, 0, hashErr
 		}
 		base = strings.TrimSpace(emptyTree)
 	}
 	args := []string{"diff", "--no-ext-diff", "--no-textconv"}
 	if ignoreWhitespace {
-		args = append(args, "-w")
+		args = append(args, "-w", "--ignore-blank-lines")
 	}
 	text, truncated, err := runGit(ctx, cwd, append(args, base, "--", rel)...)
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
-	return text, truncated, nil
+	var hidden int
+	if ignoreWhitespace && !truncated {
+		hidden = hiddenFormattingDelta(ctx, cwd, base, rel, text)
+	}
+	return text, truncated, hidden, nil
+}
+
+// countDiffChangedLines counts added and removed lines inside unified diff hunks.
+func countDiffChangedLines(diff string) int {
+	inHunk := false
+	total := 0
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+			continue
+		}
+		if !inHunk || len(line) == 0 {
+			continue
+		}
+		if (line[0] == '+' && !strings.HasPrefix(line, "+++")) ||
+			(line[0] == '-' && !strings.HasPrefix(line, "---")) {
+			total++
+		}
+	}
+	return total
+}
+
+// hiddenFormattingDelta computes how many changed lines were hidden by
+// whitespace/blank-line filtering compared to the raw git numstat for rel.
+func hiddenFormattingDelta(ctx context.Context, cwd, base, rel, filteredDiff string) int {
+	out, _, err := runGit(ctx, cwd, "diff", "--numstat", "--no-ext-diff", "--no-textconv", base, "--", rel)
+	if err != nil {
+		return 0
+	}
+	rawChanged := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 3 {
+			continue
+		}
+		a, errA := strconv.Atoi(fields[0])
+		r, errR := strconv.Atoi(fields[1])
+		if errA == nil && errR == nil {
+			rawChanged += a + r
+		}
+	}
+	delta := rawChanged - countDiffChangedLines(filteredDiff)
+	if delta < 0 {
+		return 0
+	}
+	return delta
 }
 
 func untrackedFileDiff(root *os.Root, rel string) (string, bool, error) {
@@ -721,29 +777,38 @@ func listBranchChanges(ctx context.Context, cwd string, root *os.Root, rel strin
 // branchFileDiff returns the unified diff for rel between the branch's
 // merge-base and the current working tree (or a synthetic add diff if untracked).
 func branchFileDiff(ctx context.Context, cwd string, root *os.Root, rel string, ignoreWhitespace bool) (string, bool, string, error) {
+	diff, truncated, baseBranch, _, err := branchFileDiffWithStats(ctx, cwd, root, rel, ignoreWhitespace)
+	return diff, truncated, baseBranch, err
+}
+
+func branchFileDiffWithStats(ctx context.Context, cwd string, root *os.Root, rel string, ignoreWhitespace bool) (string, bool, string, int, error) {
 	mergeBase, baseBranch, err := resolveBranchBase(ctx, cwd)
 	if err != nil {
-		return "", false, "", err
+		return "", false, "", 0, err
 	}
 	if mergeBase == "" {
-		diff, truncated, diffErr := fileDiff(ctx, cwd, root, rel, ignoreWhitespace)
-		return diff, truncated, baseBranch, diffErr
+		diff, truncated, hidden, diffErr := fileDiffWithStats(ctx, cwd, root, rel, ignoreWhitespace)
+		return diff, truncated, baseBranch, hidden, diffErr
 	}
 	status, _, err := runGit(ctx, cwd, "status", "--porcelain=v1", "--no-renames", "--", rel)
 	if err != nil {
-		return "", false, baseBranch, err
+		return "", false, baseBranch, 0, err
 	}
 	if strings.HasPrefix(status, "?? ") {
 		diff, truncated, diffErr := untrackedFileDiff(root, rel)
-		return diff, truncated, baseBranch, diffErr
+		return diff, truncated, baseBranch, 0, diffErr
 	}
 	args := []string{"diff", "--no-ext-diff", "--no-textconv"}
 	if ignoreWhitespace {
-		args = append(args, "-w")
+		args = append(args, "-w", "--ignore-blank-lines")
 	}
 	text, truncated, err := runGit(ctx, cwd, append(args, mergeBase, "--", rel)...)
 	if err != nil {
-		return "", false, baseBranch, err
+		return "", false, baseBranch, 0, err
 	}
-	return text, truncated, baseBranch, nil
+	var hidden int
+	if ignoreWhitespace && !truncated {
+		hidden = hiddenFormattingDelta(ctx, cwd, mergeBase, rel, text)
+	}
+	return text, truncated, baseBranch, hidden, nil
 }

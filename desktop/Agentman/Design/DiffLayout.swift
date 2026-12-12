@@ -5,6 +5,22 @@ import Foundation
 /// is, and the words that changed inside a changed line marked. Stacked, it
 /// is one column; split, what the file was beside what it became.
 enum DiffLayout {
+    /// Direction to expand an unchanged-lines fold (20 lines up, 20 lines down, or all).
+    enum FoldExpandDirection: Sendable {
+        case up
+        case down
+        case all
+    }
+
+    /// Tracks how many lines have been revealed from the top and bottom of a fold.
+    struct FoldExpansion: Hashable, Sendable {
+        var top: Int = 0
+        var bottom: Int = 0
+        var all: Bool = false
+
+        static let stepLines = 20
+    }
+
     /// Unchanged lines the diff leaves out before a hunk: where they start on
     /// each side and how many there are.
     struct Fold: Hashable {
@@ -60,6 +76,15 @@ enum DiffLayout {
     /// The diff's rows as items. A fold in `expanded` is shown as its lines,
     /// read from `file` (the file as it is now, a line each), when given.
     static func items(_ rows: [DiffRow], expanded: Set<Int> = [], file: [String]? = nil) -> [Item] {
+        var map: [Int: FoldExpansion] = [:]
+        for id in expanded { map[id] = FoldExpansion(all: true) }
+        return items(rows, foldExpansions: map, file: file)
+    }
+
+    /// The diff's rows as items supporting incremental top/bottom fold reveals
+    /// (`↑` reveals `top` lines downward from the fold's top; `↓` reveals `bottom`
+    /// lines upward from the fold's bottom) as well as full expansion.
+    static func items(_ rows: [DiffRow], foldExpansions: [Int: FoldExpansion], file: [String]? = nil) -> [Item] {
         var items: [Item] = []
         var nextOld = 1, nextNew = 1
         var folds = 0
@@ -77,8 +102,35 @@ enum DiffLayout {
                 if hidden > 0 {
                     let fold = Fold(id: folds, oldStart: nextOld, newStart: nextNew, count: hidden)
                     folds += 1
-                    if expanded.contains(fold.id), let file {
+                    let exp = foldExpansions[fold.id] ?? FoldExpansion()
+                    if let file, (exp.all || exp.top + exp.bottom >= hidden) {
                         for offset in 0..<hidden {
+                            let number = fold.newStart + offset
+                            let text = number - 1 < file.count ? file[number - 1] : ""
+                            let context = DiffRow(id: -1, kind: .context, text: text,
+                                                  oldNumber: fold.oldStart + offset, newNumber: number)
+                            items.append(.line(Line(key: "x\(fold.id).\(offset)", row: context)))
+                        }
+                    } else if let file, (exp.top > 0 || exp.bottom > 0) {
+                        let revealTop = min(exp.top, hidden)
+                        let revealBottom = min(exp.bottom, max(0, hidden - revealTop))
+                        for offset in 0..<revealTop {
+                            let number = fold.newStart + offset
+                            let text = number - 1 < file.count ? file[number - 1] : ""
+                            let context = DiffRow(id: -1, kind: .context, text: text,
+                                                  oldNumber: fold.oldStart + offset, newNumber: number)
+                            items.append(.line(Line(key: "x\(fold.id).\(offset)", row: context)))
+                        }
+                        let remain = hidden - revealTop - revealBottom
+                        if remain > 0 {
+                            items.append(.fold(Fold(
+                                id: fold.id,
+                                oldStart: fold.oldStart + revealTop,
+                                newStart: fold.newStart + revealTop,
+                                count: remain
+                            )))
+                        }
+                        for offset in (hidden - revealBottom)..<hidden {
                             let number = fold.newStart + offset
                             let text = number - 1 < file.count ? file[number - 1] : ""
                             let context = DiffRow(id: -1, kind: .context, text: text,

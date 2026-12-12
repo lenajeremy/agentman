@@ -104,6 +104,9 @@ export default function ChangeScreen() {
   const highlightToken = highlightParam ?? "";
 
   const [diff, setDiff] = useState<string | null>(null);
+  const [formattingHidden, setFormattingHidden] = useState(0);
+  const [showRawDiff, setShowRawDiff] = useState(false);
+  const [showWholeFile, setShowWholeFile] = useState(false);
   const [error, setError] = useState("");
   const [list, setList] = useState<WorkspaceChange[]>([]);
   const [titles, setTitles] = useState<string[]>([]);
@@ -120,6 +123,13 @@ export default function ChangeScreen() {
   const hunkOffsets = useRef<Record<number, number>>({});
   const scrolledToSpotlight = useRef(false);
 
+  const effectiveIgnoreWhitespace = sessionReview.hideFormatting && !showRawDiff;
+
+  useEffect(() => {
+    setShowRawDiff(false);
+    setShowWholeFile(false);
+  }, [path, sessionId, scope]);
+
   useEffect(() => {
     if (!sessionId || !path) return;
     let current = true;
@@ -127,11 +137,17 @@ export default function ChangeScreen() {
     setSelectedLines(null);
     scrolledToSpotlight.current = false;
     hunkOffsets.current = {};
+    const diffOpt = {
+      ...(scope === "branch" ? { scope: "branch" as const } : {}),
+      ...(effectiveIgnoreWhitespace ? { ignoreWhitespace: true } : {}),
+    };
     const scopeOpt = scope === "branch" ? { scope: "branch" as const } : undefined;
     store
-      .workspace(sessionId, "file_diff", path, undefined, scopeOpt)
+      .workspace(sessionId, "file_diff", path, undefined, diffOpt)
       .then((result) => {
-        if (current) setDiff(result.diff ?? "");
+        if (!current) return;
+        setDiff(result.diff ?? "");
+        setFormattingHidden(result.formattingHidden ?? 0);
       })
       .catch((reason: Error) => {
         if (current) setError(reason.message.charAt(0).toUpperCase() + reason.message.slice(1));
@@ -148,7 +164,7 @@ export default function ChangeScreen() {
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, sessionCwd, path, scope, reread, store.daemonOnline]);
+  }, [sessionId, sessionCwd, path, scope, reread, effectiveIgnoreWhitespace, store.daemonOnline]);
 
   const changes = useMemo(() => (diff ? fileChanges(diff) : []), [diff]);
   const binary = Boolean(diff && /^Binary files .* differ$/m.test(diff));
@@ -160,6 +176,38 @@ export default function ChangeScreen() {
     () => sessionReview.notes.filter((note) => note.path === path),
     [sessionReview.notes, path],
   );
+  const watchOutLines = useMemo(() => {
+    const lines = new Set<number>();
+    const guide = sessionReview.guide?.guide;
+    for (const ch of guide?.chapters ?? []) {
+      const wo = ch.watchOut;
+      if (wo && wo.path === path && wo.startLine && wo.startLine > 0) {
+        const end = Math.max(wo.startLine, wo.endLine ?? wo.startLine);
+        for (let l = wo.startLine; l <= end; l += 1) lines.add(l);
+      }
+    }
+    return lines;
+  }, [sessionReview.guide?.guide, path]);
+  const narrowToComments =
+    sessionReview.diffCommentsOnly &&
+    !showWholeFile &&
+    (fileNotes.length > 0 || watchOutLines.size > 0);
+  const visibleHunkIndices = useMemo(() => {
+    if (!narrowToComments) return changes.map((_, idx) => idx);
+    const matched: number[] = [];
+    for (let i = 0; i < changes.length; i += 1) {
+      const hits = changes[i].rows.some((row) => {
+        const num = lineNumber(row);
+        if (!num) return false;
+        if (watchOutLines.has(num)) return true;
+        return fileNotes.some(
+          (n) => n.startLine > 0 && num >= n.startLine && num <= Math.max(n.startLine, n.endLine),
+        );
+      });
+      if (hits) matched.push(i);
+    }
+    return matched.length > 0 ? matched : changes.map((_, idx) => idx);
+  }, [narrowToComments, changes, watchOutLines, fileNotes]);
   const hunkWordDiffs = useMemo(
     () => changes.map((change) => pairHunkChangedWords(change.rows, untab)),
     [changes],
@@ -383,6 +431,28 @@ export default function ChangeScreen() {
         </View>
       ) : null}
 
+      {effectiveIgnoreWhitespace && formattingHidden > 0 ? (
+        <View style={styles.formatRibbon}>
+          <Text style={styles.formatRibbonText} numberOfLines={1}>
+            {formattingHidden} formatting-only {formattingHidden === 1 ? "line" : "lines"} hidden
+          </Text>
+          <MotionPressable onPress={() => setShowRawDiff(true)} hitSlop={8}>
+            <Text style={styles.formatRibbonBtn}>Show raw</Text>
+          </MotionPressable>
+        </View>
+      ) : null}
+
+      {narrowToComments && visibleHunkIndices.length < changes.length ? (
+        <View style={styles.formatRibbon}>
+          <Text style={styles.formatRibbonText} numberOfLines={1}>
+            Showing {visibleHunkIndices.length} of {changes.length} hunks (commented)
+          </Text>
+          <MotionPressable onPress={() => setShowWholeFile(true)} hitSlop={8}>
+            <Text style={styles.formatRibbonBtn}>Show whole file</Text>
+          </MotionPressable>
+        </View>
+      ) : null}
+
       <ScrollView
         ref={scrollRef}
         contentContainerStyle={{ paddingBottom: footHeight + (selectedLines ? 76 : 28) }}
@@ -397,9 +467,25 @@ export default function ChangeScreen() {
         ) : binary ? (
           <Text style={styles.note}>Binary file — changes can't be shown here.</Text>
         ) : changes.length === 0 ? (
-          <Text style={styles.note}>Nothing in this file has changed since its last commit.</Text>
+          effectiveIgnoreWhitespace && formattingHidden > 0 ? (
+            <View style={styles.formattingOnlyEmpty}>
+              <Text style={styles.note}>
+                All {formattingHidden} changed lines in this file are formatting-only.
+              </Text>
+              <MotionPressable
+                onPress={() => setShowRawDiff(true)}
+                style={styles.showRawEmptyBtn}
+                pressedScale={0.96}
+              >
+                <Text style={styles.showRawEmptyText}>Show raw diff</Text>
+              </MotionPressable>
+            </View>
+          ) : (
+            <Text style={styles.note}>Nothing in this file has changed since its last commit.</Text>
+          )
         ) : (
-          changes.map((change, at) => {
+          visibleHunkIndices.map((at) => {
+            const change = changes[at];
             const isSpotlight = at === spotlightIndex && Boolean(linkText);
             return (
               <View
@@ -415,7 +501,7 @@ export default function ChangeScreen() {
                   }
                 }}
               >
-                {at > 0 && before[at] > 0 ? (
+                {!narrowToComments && at > 0 && before[at] > 0 ? (
                   opened.has(at) ? (
                     <Unchanged
                       path={path}
@@ -461,6 +547,10 @@ export default function ChangeScreen() {
                     selectedLines && num && num >= selectedLines.start && num <= selectedLines.end,
                   );
                   const isCommented = isLineCommented(num);
+                  const isWatchOut = Boolean(num && watchOutLines.has(num));
+                  const showWatchOutBadge = Boolean(
+                    isWatchOut && num && !watchOutLines.has(num - 1),
+                  );
                   const lineNotes = notePlacement.byKey.get(`${at}:${lineIdx}`);
                   const changedRange = hunkWordDiffs[at]?.get(lineIdx);
                   return (
@@ -470,6 +560,8 @@ export default function ChangeScreen() {
                         row={row}
                         selected={isSelected}
                         commented={isCommented}
+                        watchOut={isWatchOut}
+                        showWatchOutBadge={showWatchOutBadge}
                         changedRange={changedRange}
                         highlight={isSpotlight ? highlightToken : undefined}
                         onPress={() => handleTapLine(num)}
@@ -750,6 +842,8 @@ function Line({
   row,
   selected,
   commented,
+  watchOut,
+  showWatchOutBadge,
   changedRange,
   highlight,
   onPress,
@@ -758,6 +852,8 @@ function Line({
   row: DiffRow;
   selected?: boolean;
   commented?: boolean;
+  watchOut?: boolean;
+  showWatchOutBadge?: boolean;
   changedRange?: { start: number; end: number };
   highlight?: string;
   onPress?(): void;
@@ -782,6 +878,7 @@ function Line({
         styles.line,
         add && styles.lineAdd,
         remove && styles.lineRemove,
+        watchOut && !selected && styles.lineWatchOut,
         commented && !selected && styles.lineCommented,
         selected && styles.lineSelected,
       ]}
@@ -791,7 +888,7 @@ function Line({
           styles.number,
           add && styles.numberAdd,
           remove && styles.numberRemove,
-          commented && !selected && styles.numberCommented,
+          (commented || watchOut) && !selected && styles.numberCommented,
           selected && styles.numberSelected,
         ]}
       >
@@ -819,6 +916,11 @@ function Line({
               </Text>
             ))}
       </Text>
+      {showWatchOutBadge ? (
+        <View style={styles.watchOutPill}>
+          <Text style={styles.watchOutPillText}>Watch-out</Text>
+        </View>
+      ) : null}
     </MotionPressable>
   );
 }
@@ -963,6 +1065,32 @@ const makeStyles = (c: Palette) =>
     },
     chapterStripIndex: { ...font.mono, fontSize: scaled(11.5), color: c.faint },
     chapterStripTitle: { ...font.sansMedium, fontSize: scaled(13), color: c.text, flex: 1 },
+    formatRibbon: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+      marginHorizontal: 16,
+      marginBottom: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: c.divider,
+      backgroundColor: c.surface,
+    },
+    formatRibbonText: { ...font.sans, fontSize: scaled(12), color: c.muted, flex: 1 },
+    formatRibbonBtn: { ...font.sansMedium, fontSize: scaled(12), color: c.needsYouText },
+    formattingOnlyEmpty: { paddingHorizontal: 16, paddingVertical: 20, gap: 12, alignItems: "flex-start" },
+    showRawEmptyBtn: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: c.needsYouEdge,
+      backgroundColor: c.needsYouWash,
+    },
+    showRawEmptyText: { ...font.sansMedium, fontSize: scaled(13), color: c.needsYouText },
     head: {
       paddingHorizontal: 16,
       paddingTop: 14,
@@ -1030,6 +1158,23 @@ const makeStyles = (c: Palette) =>
     },
     lineAdd: { backgroundColor: c.okWash },
     lineRemove: { backgroundColor: c.errorWash },
+    lineWatchOut: {
+      backgroundColor: c.needsYouWash,
+      borderLeftWidth: 2.5,
+      borderLeftColor: c.needsYou,
+      paddingLeft: 9.5,
+    },
+    watchOutPill: {
+      paddingHorizontal: 6,
+      paddingVertical: 1.5,
+      borderRadius: 5,
+      backgroundColor: c.needsYouWash,
+      borderWidth: 1,
+      borderColor: c.needsYouEdge,
+      marginLeft: 6,
+      alignSelf: "center",
+    },
+    watchOutPillText: { ...font.sansMedium, fontSize: scaled(10), color: c.needsYouText },
     lineCommented: {
       borderLeftWidth: 2.5,
       borderLeftColor: c.needsYou,

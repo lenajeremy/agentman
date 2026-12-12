@@ -80,14 +80,60 @@ final class TaskWork {
     var reviewedFiles: Set<String> = []
     /// Queued inline review notes waiting to be batch-sent to the agent.
     var reviewNotes: [QueuedReviewNote] = []
-    /// Whether non-code groups are shown in Guide view (off by default, toggled from count popover).
+    /// Whether secondary groups are shown in Guide view (off by default, toggled from count popover).
     var showTests = false
     var showGenerated = false
+    /// When true, whitespace and blank-line formatting churn is stripped from diffs.
+    var hideFormatting = true
+    /// Toggles the task-bar badge between code-only (≈) and total counts.
+    var showTotalCounts = false
+    /// When true in Diff view, narrows files and hunks to only those with review notes or watch-outs.
+    var diffCommentsOnly = false
     /// Active spotlighted link jump target.
     var activeLink: ActiveReviewLink?
 
     var added: Int { changes.reduce(0) { $0 + ($1.added ?? 0) } }
     var removed: Int { changes.reduce(0) { $0 + ($1.removed ?? 0) } }
+
+    func implementationCounts(for scope: DiffScope = .uncommitted) -> (files: Int, added: Int, removed: Int) {
+        let impl = changes(for: scope).filter { $0.resolvedCategory == .code }
+        return (
+            impl.count,
+            impl.reduce(0) { $0 + ($1.added ?? 0) },
+            impl.reduce(0) { $0 + ($1.removed ?? 0) }
+        )
+    }
+
+    func hasNonImplementation(for scope: DiffScope = .uncommitted) -> Bool {
+        changes(for: scope).contains { $0.resolvedCategory != .code }
+    }
+
+    /// Returns the meaningful (code-only, `approximate: true`) counts by default
+    /// when tests or generated files are present, or total counts when toggled.
+    func headerDisplayCounts(for scope: DiffScope = .uncommitted) -> (added: Int, removed: Int, approximate: Bool) {
+        let list = changes(for: scope)
+        let impl = implementationCounts(for: scope)
+        if !showTotalCounts && impl.files > 0 && impl.files < list.count {
+            return (impl.added, impl.removed, true)
+        }
+        return (
+            list.reduce(0) { $0 + ($1.added ?? 0) },
+            list.reduce(0) { $0 + ($1.removed ?? 0) },
+            false
+        )
+    }
+
+    func isChapterReviewed(_ chapter: ReviewChapter) -> Bool {
+        !chapter.files.isEmpty && chapter.files.allSatisfy { reviewedFiles.contains($0) }
+    }
+
+    func toggleChapterReviewed(_ chapter: ReviewChapter) {
+        if isChapterReviewed(chapter) {
+            for path in chapter.files { reviewedFiles.remove(path) }
+        } else {
+            for path in chapter.files { reviewedFiles.insert(path) }
+        }
+    }
 
     /// The git state with the changes as last listed, which are read more
     /// often than the branch.
@@ -262,7 +308,7 @@ final class TaskWork {
             case .generated: gen.append(ch)
             }
         }
-        let primary = code.isEmpty ? changes : code
+        let primary = !code.isEmpty ? code : changes
         var grouped: [String: [WorkspaceChange]] = [:]
         var order: [String] = []
         for ch in primary {
@@ -287,6 +333,7 @@ final class TaskWork {
             return ReviewChapter(
                 id: "ch-\(idx + 1)",
                 index: idx + 1,
+                role: idx == 0 ? "core" : "consequence",
                 title: dir == "Root files" ? "Root files" : "Changes in \(dir)",
                 summary: summary,
                 links: links,
@@ -302,6 +349,7 @@ final class TaskWork {
         }
         return ReviewGuide(
             headline: headline,
+            intent: nil,
             summary: nil,
             chapters: chapters,
             scope: scope.rawValue,

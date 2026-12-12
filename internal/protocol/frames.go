@@ -698,8 +698,9 @@ type WorkspaceResult struct {
 	Text      string            `json:"text,omitempty"`
 	Image     string            `json:"image,omitempty"` // base64, only for supported small images
 	MIME      string            `json:"mime,omitempty"`
-	Diff      string            `json:"diff,omitempty"`
-	Truncated bool              `json:"truncated,omitempty"`
+	Diff             string `json:"diff,omitempty"`
+	Truncated        bool   `json:"truncated,omitempty"`
+	FormattingHidden int    `json:"formattingHidden,omitempty"`
 	// Hidden counts entries withheld by privatePart. A listing that quietly
 	// drops things is worse than one that refuses: the app said "no changes"
 	// while twenty files were waiting, and nothing on screen could have told
