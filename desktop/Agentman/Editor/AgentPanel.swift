@@ -390,32 +390,48 @@ private struct PanelGone: View {
     }
 }
 
-/// The edge between the editor and the panel: drag it to resize the panel.
+/// The edge between the editor and the panel: drag it to resize the panel, or
+/// double-click to reset to its default width. Backed by an AppKit NSView in
+/// its own 5pt strip so Monaco's WKWebView never steals hover or drag events.
 struct ColumnDivider: View {
     @Binding var width: Double
     let maximum: Double
+    var defaultWidth: Double = 400
     @State private var start: Double?
+    @State private var hovering = false
+    @State private var dragging = false
 
     static let minimum = 300.0
 
+    static func clamped(_ value: Double, maximum: Double) -> Double {
+        min(max(value, Self.minimum), max(maximum, Self.minimum))
+    }
+
     var body: some View {
-        Rectangle()
-            .fill(Palette.line)
-            .frame(width: 1)
-            .padding(.horizontal, 3)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { drag in
-                        let from = start ?? width
-                        start = from
-                        width = min(max(from - drag.translation.width, Self.minimum), max(maximum, Self.minimum))
-                    }
-                    .onEnded { _ in start = nil }
+        ZStack {
+            Color.clear
+            Rectangle()
+                .fill(dragging ? EditorInk.accent.opacity(0.6) : hovering ? Palette.muted.opacity(0.45) : Palette.line)
+                .frame(width: dragging || hovering ? 2 : 1)
+            ResizeDragHandle(
+                axis: .horizontal,
+                onStart: {
+                    start = Self.clamped(width, maximum: maximum)
+                },
+                onDelta: { delta in
+                    let from = start ?? Self.clamped(width, maximum: maximum)
+                    start = from
+                    width = Self.clamped(from + Double(delta), maximum: maximum)
+                },
+                onEnd: { start = nil },
+                onDoubleClick: {
+                    width = Self.clamped(defaultWidth, maximum: maximum)
+                },
+                onHover: { hovering = $0 },
+                onDragging: { dragging = $0 }
             )
-            .padding(.horizontal, -3)
+        }
+        .frame(width: 5)
+        .accessibilityHidden(true)
     }
 }

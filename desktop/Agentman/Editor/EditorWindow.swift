@@ -129,10 +129,20 @@ struct EditorWindow: View {
         return max(CGFloat(ColumnDivider.minimum), min(CGFloat(dragged), window * panelShare, room))
     }
 
-    /// The terminal as dragged, but no more than 40% of a short window, so
-    /// the code keeps some lines above it.
+    /// The least and default heights for the editor's bottom terminal.
+    static let minimumTerminalHeight: CGFloat = 120
+    static let defaultTerminalHeight: Double = 260
+
+    /// The tallest the terminal may grow in a window this tall: up to 75% of
+    /// the window, while leaving room above for the header, tabs, code, and
+    /// status bar.
+    static func maxTerminalHeight(window: CGFloat) -> CGFloat {
+        max(minimumTerminalHeight, min(window * 0.75, window - 220))
+    }
+
+    /// The terminal as dragged, kept between its minimum and `maxTerminalHeight`.
     static func terminalHeight(dragged: Double, window: CGFloat) -> CGFloat {
-        min(CGFloat(dragged), max(120, window * 0.4))
+        min(max(CGFloat(dragged), minimumTerminalHeight), maxTerminalHeight(window: window))
     }
 
     init(folder: String, client: DaemonClient) {
@@ -186,11 +196,15 @@ struct EditorWindow: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         if store.showTerminal {
-                            PanelDivider(height: $terminalHeight, maximum: size.height * 0.75)
-                                .padding(.vertical, -3)
-                                .zIndex(1)
-                                .transition(.opacity)
-                            TerminalPanel(store: store, hide: { store.showTerminal = false })
+                            let tallest = Self.maxTerminalHeight(window: size.height)
+                            PanelDivider(
+                                height: $terminalHeight,
+                                maximum: Double(tallest),
+                                minimum: Double(Self.minimumTerminalHeight),
+                                defaultHeight: Self.defaultTerminalHeight
+                            )
+                            .transition(.opacity)
+                            TerminalPanel(store: store, hide: { store.showTerminal = false }, topLine: false)
                                 .frame(height: Self.terminalHeight(dragged: terminalHeight, window: size.height))
                                 .transition(.move(edge: .bottom))
                         }

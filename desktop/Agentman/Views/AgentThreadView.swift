@@ -155,10 +155,8 @@ struct AgentThreadView: View {
                                 if bottomTerminalShows {
                                     let tallest = max(geometry.size.height - 260, 160)
                                     PanelDivider(height: $bottomTerminalHeight, maximum: tallest)
-                                        .padding(.vertical, -3)
-                                        .zIndex(1)
                                         .transition(.opacity)
-                                    FolderTerminal(folder: session.cwd, hide: { bottomTerminal = false }, move: .toSide)
+                                    FolderTerminal(folder: session.cwd, hide: { bottomTerminal = false }, move: .toSide, topLine: false)
                                         .equatable()
                                         .id(session.cwd)
                                         .frame(height: min(max(bottomTerminalHeight, 120), tallest))

@@ -385,28 +385,208 @@ final class TerminalContainer: NSView {
     }
 }
 
-/// The line over the terminal, dragged to make it taller or shorter.
+/// The horizontal seam over the terminal, dragged vertically to resize it and
+/// double-clicked to restore its default height. Backed by an AppKit NSView
+/// in its own 6pt layout strip (no negative padding) so adjacent NSViews such
+/// as Monaco's WKWebView and SwiftTerm never swallow hover or drag events, and
+/// tracked in screen coordinates so moving the divider never fights itself.
 struct PanelDivider: View {
     @Binding var height: Double
     let maximum: Double
+    var minimum: Double = 120
+    var defaultHeight: Double = 260
     @State private var start: Double?
+    @State private var hovering = false
+    @State private var dragging = false
+
+    static func clamped(_ value: Double, minimum: Double = 120, maximum: Double) -> Double {
+        min(max(value, minimum), max(maximum, minimum))
+    }
+
+    static func dragged(from start: Double, delta: CGFloat, minimum: Double = 120, maximum: Double) -> Double {
+        clamped(start + Double(delta), minimum: minimum, maximum: maximum)
+    }
 
     var body: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(height: 6)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+        ZStack {
+            VStack(spacing: 0) {
+                Color.clear
+                EditorInk.side
             }
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { drag in
-                        let from = start ?? height
-                        start = from
-                        height = min(max(from - drag.translation.height, 120), max(maximum, 160))
-                    }
-                    .onEnded { _ in start = nil }
+            Rectangle()
+                .fill(dragging ? EditorInk.accent.opacity(0.6) : hovering ? Palette.muted.opacity(0.45) : EditorInk.line)
+                .frame(height: dragging || hovering ? 2 : 1)
+            ResizeDragHandle(
+                axis: .vertical,
+                onStart: {
+                    start = Self.clamped(height, minimum: minimum, maximum: maximum)
+                },
+                onDelta: { delta in
+                    let from = start ?? Self.clamped(height, minimum: minimum, maximum: maximum)
+                    start = from
+                    height = Self.dragged(from: from, delta: delta, minimum: minimum, maximum: maximum)
+                },
+                onEnd: { start = nil },
+                onDoubleClick: {
+                    height = Self.clamped(defaultHeight, minimum: minimum, maximum: maximum)
+                },
+                onHover: { hovering = $0 },
+                onDragging: { dragging = $0 }
             )
+        }
+        .frame(height: 6)
+        .accessibilityHidden(true)
+    }
+}
+
+/// AppKit drag handle used by PanelDivider and ColumnDivider so mouse tracking
+/// uses global screen coordinates (`NSEvent.mouseLocation`) and stays reliable
+/// beside WKWebView (Monaco) and SwiftTerm views inside HSplitView.
+enum ResizeDragAxis {
+    case vertical
+    case horizontal
+
+    var cursor: NSCursor {
+        switch self {
+        case .vertical: .resizeUpDown
+        case .horizontal: .resizeLeftRight
+        }
+    }
+}
+
+struct ResizeDragHandle: NSViewRepresentable {
+    let axis: ResizeDragAxis
+    let onStart: () -> Void
+    let onDelta: (CGFloat) -> Void
+    let onEnd: () -> Void
+    let onDoubleClick: () -> Void
+    let onHover: (Bool) -> Void
+    let onDragging: (Bool) -> Void
+
+    func makeNSView(context: Context) -> ResizeDragNSView {
+        let view = ResizeDragNSView(axis: axis)
+        sync(view)
+        return view
+    }
+
+    func updateNSView(_ view: ResizeDragNSView, context: Context) {
+        sync(view)
+    }
+
+    private func sync(_ view: ResizeDragNSView) {
+        view.axis = axis
+        view.onStart = onStart
+        view.onDelta = onDelta
+        view.onEnd = onEnd
+        view.onDoubleClick = onDoubleClick
+        view.onHover = onHover
+        view.onDragging = onDragging
+    }
+}
+
+final class ResizeDragNSView: NSView {
+    var axis: ResizeDragAxis {
+        didSet {
+            if axis != oldValue { window?.invalidateCursorRects(for: self) }
+        }
+    }
+    var onStart: () -> Void = {}
+    var onDelta: (CGFloat) -> Void = { _ in }
+    var onEnd: () -> Void = {}
+    var onDoubleClick: () -> Void = {}
+    var onHover: (Bool) -> Void = { _ in }
+    var onDragging: (Bool) -> Void = { _ in }
+
+    private var dragOrigin: NSPoint?
+    private var dragging = false
+    private var tracking: NSTrackingArea?
+
+    init(axis: ResizeDragAxis) {
+        self.axis = axis
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: axis.cursor)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHover(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHover(false)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick()
+            return
+        }
+        beginDrag(at: NSEvent.mouseLocation)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        continueDrag(at: NSEvent.mouseLocation)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        finishDrag()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, dragging {
+            finishDrag()
+        }
+    }
+
+    /// Exposed for unit tests to simulate screen-coordinate drags directly.
+    func beginDrag(at screenPoint: NSPoint) {
+        dragOrigin = screenPoint
+        dragging = true
+        onDragging(true)
+        onStart()
+        axis.cursor.set()
+    }
+
+    func continueDrag(at screenPoint: NSPoint) {
+        guard dragging, let origin = dragOrigin else { return }
+        let delta: CGFloat = switch axis {
+        case .vertical: screenPoint.y - origin.y
+        case .horizontal: origin.x - screenPoint.x
+        }
+        axis.cursor.set()
+        onDelta(delta)
+    }
+
+    func finishDrag() {
+        guard dragging else { return }
+        dragging = false
+        dragOrigin = nil
+        onDragging(false)
+        onEnd()
+        window?.invalidateCursorRects(for: self)
     }
 }
