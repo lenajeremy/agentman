@@ -3,7 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +55,40 @@ type handoffThread struct {
 	UpdatedAt       int64            `json:"updatedAt"`
 }
 
+// follow keeps the thread's segments pointing at session: it fills in the
+// conversation's key once the agent has one, and moves the segments of that
+// conversation to the session's current ID, which changes when it is resumed
+// in another window. It reports whether anything changed.
+func (t *handoffThread) follow(session protocol.Session, key string) bool {
+	if key == "" || session.State == protocol.StateEnded {
+		return false
+	}
+	changed := false
+	for i := range t.Segments {
+		seg := &t.Segments[i]
+		switch {
+		case seg.SessionID == session.ID:
+			if key != session.ID && (seg.NativeKey == "" || isPaneKey(seg.SessionID, seg.NativeKey)) {
+				seg.NativeKey = key
+				changed = true
+			}
+		case seg.NativeKey == key:
+			seg.SessionID = session.ID
+			changed = true
+		}
+	}
+	if changed {
+		t.ActiveSessionID = t.Segments[len(t.Segments)-1].SessionID
+	}
+	return changed
+}
+
+// has reports whether the segment is the session called id, or the
+// conversation called key.
+func (s handoffSegment) has(id, key string) bool {
+	return s.SessionID == id || (key != "" && s.NativeKey == key)
+}
+
 func (t *handoffThread) clone() *handoffThread {
 	if t == nil {
 		return nil
@@ -80,6 +116,23 @@ func sessionNativeKey(kind protocol.Kind, nativeID string) string {
 		return ""
 	}
 	return string(kind) + ":" + nativeID
+}
+
+// conversationKey is the key session's conversation keeps in any window, or
+// "" while it has none: until the agent's first turn its NativeID is only the
+// name of its tmux session, which is gone once that window closes.
+func conversationKey(session protocol.Session) string {
+	key := sessionNativeKey(session.Kind, session.NativeID)
+	if isPaneKey(session.ID, key) {
+		return ""
+	}
+	return key
+}
+
+// isPaneKey reports whether key only repeats the tmux session in sessionID.
+func isPaneKey(sessionID, key string) bool {
+	kind, name, ok := strings.Cut(key, ":")
+	return ok && sessionID == kind+":tmux-"+name
 }
 
 func loadSessionLinks(path string) *sessionLinks {
@@ -158,7 +211,7 @@ func (l *sessionLinks) apply(session protocol.Session) protocol.Session {
 	if l == nil {
 		return session
 	}
-	nativeKey := sessionNativeKey(session.Kind, session.NativeID)
+	nativeKey := conversationKey(session)
 	l.mu.Lock()
 	link, ok := l.links[session.ID]
 	changed := false
@@ -180,27 +233,18 @@ func (l *sessionLinks) apply(session protocol.Session) protocol.Session {
 	}
 
 	if thread := l.threadForLocked(session.ID, nativeKey); thread != nil && len(thread.Segments) > 1 {
-		if nativeKey != "" && nativeKey != session.ID {
-			if l.sessionToThread[nativeKey] != thread.ThreadID {
-				l.sessionToThread[nativeKey] = thread.ThreadID
-				changed = true
-			}
-			for i := range thread.Segments {
-				if thread.Segments[i].SessionID == session.ID && thread.Segments[i].NativeKey == "" {
-					thread.Segments[i].NativeKey = nativeKey
-					changed = true
-				}
-			}
+		if thread.follow(session, nativeKey) {
+			l.rebuildIndexLocked()
+			changed = true
 		}
-		activeSeg := thread.Segments[len(thread.Segments)-1]
-		isActive := session.ID == thread.ActiveSessionID ||
-			(nativeKey != "" && activeSeg.NativeKey == nativeKey)
-		if isActive {
+		last := len(thread.Segments) - 1
+		if thread.Segments[last].has(session.ID, nativeKey) {
 			session.SupersededBy = ""
-			prevSeg := thread.Segments[len(thread.Segments)-2]
-			session.ParentSessionID = prevSeg.SessionID
+			session.ParentSessionID = thread.Segments[last-1].SessionID
 			session.Relation = protocol.RelationHandoff
-		} else {
+		} else if slices.ContainsFunc(thread.Segments[:last], func(seg handoffSegment) bool {
+			return seg.has(session.ID, nativeKey)
+		}) {
 			session.SupersededBy = thread.ActiveSessionID
 		}
 	}
@@ -239,7 +283,7 @@ func (l *sessionLinks) recordHandoff(
 		return nil, nil
 	}
 	now := time.Now().UnixMilli()
-	fromNative := sessionNativeKey(from.Kind, from.NativeID)
+	fromNative := conversationKey(from)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
