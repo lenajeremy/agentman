@@ -3,14 +3,13 @@ package usage
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,9 +44,50 @@ type antigravityCall struct {
 	timed int
 }
 
+// antigravitySkipDirs are large subdirectories under agy's data roots that
+// never hold conversation .db files (artifacts, logs, presence, skills, etc.).
+// Skipping them avoids walking tens of thousands of unrelated entries on every
+// usage read while still finding .db files at the root, under conversations/,
+// or in any other custom subfolder.
+var antigravitySkipDirs = map[string]bool{
+	"annotations":          true,
+	"bin":                  true,
+	"brain":                true,
+	"browser_recordings":   true,
+	"builtin":              true,
+	"cache":                true,
+	"code_tracker":         true,
+	"context_state":        true,
+	"crashes":              true,
+	"daemon":               true,
+	"html_artifacts":       true,
+	"implicit":             true,
+	"knowledge":            true,
+	"lib":                  true,
+	"log":                  true,
+	"mcp":                  true,
+	"persistent_terminals": true,
+	"plugin_cli_shims":     true,
+	"plugin_data":          true,
+	"plugins":              true,
+	"presence":             true,
+	"scratch":              true,
+	"sidecar_data":         true,
+	"skills":               true,
+	"updater":              true,
+}
+
 type antigravityReader struct {
 	mu  sync.Mutex
 	dbs map[string]*antigravityDB
+	// rev bumps whenever any cached database is added, updated, or removed.
+	rev           uint64
+	dirty         bool
+	cachedReady   bool
+	cachedRev     uint64
+	cachedSince   time.Time
+	cachedRecords []Record
+	cachedSkipped int
 }
 
 func newAntigravityReader() *antigravityReader {
@@ -59,16 +99,28 @@ func newAntigravityReader() *antigravityReader {
 func (a *antigravityReader) read(ctx context.Context, roots []string, since time.Time) ([]Record, int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	bin, err := exec.LookPath("sqlite3")
-	if err != nil {
-		return nil, 0
+	type job struct {
+		path        string
+		fingerprint string
+		modified    time.Time
+		calls       []antigravityCall
+		err         bool
 	}
 	present := map[string]bool{}
-	var calls []antigravityCall
-	skipped := 0
+	var inRange []string
+	var jobs []*job
 	for _, root := range roots {
 		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".db") || present[path] {
+			if err != nil {
+				return nil
+			}
+			if entry.IsDir() {
+				if path != root && antigravitySkipDirs[entry.Name()] {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".db") || present[path] {
 				return nil
 			}
 			info, err := entry.Info()
@@ -80,24 +132,63 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 			if changed.Before(since) {
 				return nil
 			}
+			inRange = append(inRange, path)
 			db := a.dbs[path]
 			if db == nil || db.fingerprint != fingerprint {
-				db = &antigravityDB{fingerprint: fingerprint}
-				db.calls, db.err = readAntigravityDB(ctx, bin, path, info.ModTime())
-				a.dbs[path] = db
+				jobs = append(jobs, &job{path: path, fingerprint: fingerprint, modified: info.ModTime()})
 			}
-			if db.err {
-				skipped++
-			}
-			calls = append(calls, db.calls...)
 			return nil
 		})
+	}
+	mutated := false
+	if len(jobs) > 0 {
+		workers := min(runtime.NumCPU(), 8, len(jobs))
+		work := make(chan *job)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := range work {
+					j.calls, j.err = readAntigravityDB(ctx, j.path, j.modified)
+				}
+			}()
+		}
+		for _, j := range jobs {
+			work <- j
+		}
+		close(work)
+		wg.Wait()
+		for _, j := range jobs {
+			a.dbs[j.path] = &antigravityDB{fingerprint: j.fingerprint, calls: j.calls, err: j.err}
+		}
+		mutated = true
 	}
 	// Databases gone are let go; those only past the range are kept.
 	for path := range a.dbs {
 		if !present[path] {
 			delete(a.dbs, path)
+			mutated = true
 		}
+	}
+	if mutated {
+		a.rev++
+		a.dirty = true
+	}
+	if a.cachedReady && a.cachedRev == a.rev && a.cachedSince.Equal(since) {
+		return a.cachedRecords, a.cachedSkipped
+	}
+	var calls []antigravityCall
+	skipped := 0
+	for _, path := range inRange {
+		db := a.dbs[path]
+		if db == nil {
+			continue
+		}
+		if db.err {
+			skipped++
+		}
+		calls = append(calls, db.calls...)
 	}
 	var out []Record
 	for _, r := range mergeAntigravity(calls) {
@@ -105,6 +196,11 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 			out = append(out, r)
 		}
 	}
+	a.cachedReady = true
+	a.cachedRev = a.rev
+	a.cachedSince = since
+	a.cachedRecords = out
+	a.cachedSkipped = skipped
 	return out, skipped
 }
 
@@ -124,32 +220,52 @@ func dbFingerprint(path string, info fs.FileInfo) (string, time.Time) {
 
 // readAntigravityDB reads one conversation's usage. A database that isn't a
 // conversation's is passed over; one that can't be read says so.
-func readAntigravityDB(ctx context.Context, bin, path string, modified time.Time) ([]antigravityCall, bool) {
-	tables, err := querySQLite(ctx, bin, path, `select name as n from sqlite_master where type = 'table'`)
+func readAntigravityDB(ctx context.Context, path string, modified time.Time) ([]antigravityCall, bool) {
+	ctx, cancel := context.WithTimeout(ctx, antigravityQueryTimeout)
+	defer cancel()
+	db, err := openReadOnlySQLite(path)
+	if err != nil {
+		return nil, true
+	}
+	defer db.Close()
+
+	tableRows, err := db.QueryContext(ctx,
+		`select name from sqlite_master where type = 'table' and name in ('gen_metadata', 'steps', 'trajectory_metadata_blob')`)
 	if err != nil {
 		return nil, true
 	}
 	has := map[string]bool{}
-	for _, row := range tables {
-		has[row.Name] = true
+	for tableRows.Next() {
+		var name string
+		if err := tableRows.Scan(&name); err != nil {
+			tableRows.Close()
+			return nil, true
+		}
+		has[name] = true
 	}
+	if err := tableRows.Err(); err != nil {
+		tableRows.Close()
+		return nil, true
+	}
+	tableRows.Close()
 	if !has["gen_metadata"] && !has["steps"] {
 		return nil, false
 	}
 	var parts []string
 	if has["gen_metadata"] {
-		parts = append(parts, `select 'g' as k, idx as i, hex(data) as h from gen_metadata where data is not null`)
+		parts = append(parts, `select 'g', idx, data from gen_metadata where data is not null`)
 	}
 	if has["steps"] {
-		parts = append(parts, `select 's', idx, hex(metadata) from steps where metadata is not null`)
+		parts = append(parts, `select 's', idx, metadata from steps where metadata is not null`)
 	}
 	if has["trajectory_metadata_blob"] {
-		parts = append(parts, `select 't', 0, hex(data) from trajectory_metadata_blob where data is not null`)
+		parts = append(parts, `select 't', 0, data from trajectory_metadata_blob where data is not null`)
 	}
-	rows, err := querySQLite(ctx, bin, path, strings.Join(parts, " union all "))
+	rows, err := db.QueryContext(ctx, strings.Join(parts, " union all "))
 	if err != nil {
 		return nil, true
 	}
+	defer rows.Close()
 	session := strings.TrimSuffix(filepath.Base(path), ".db")
 	var conversationAt time.Time
 	type entry struct {
@@ -158,13 +274,16 @@ func readAntigravityDB(ctx context.Context, bin, path string, modified time.Time
 	}
 	var generations, steps []entry
 	bad := false
-	for _, row := range rows {
-		blob, err := hex.DecodeString(row.Hex)
-		if err != nil {
+	for rows.Next() {
+		var kind string
+		var idx int64
+		var raw []byte
+		if err := rows.Scan(&kind, &idx, &raw); err != nil {
 			bad = true
 			continue
 		}
-		switch row.Kind {
+		blob := bytes.Clone(raw)
+		switch kind {
 		case "t":
 			if conversationAt.IsZero() {
 				if fields, err := protoFields(blob); err == nil {
@@ -172,17 +291,20 @@ func readAntigravityDB(ctx context.Context, bin, path string, modified time.Time
 				}
 			}
 		case "g", "s":
-			meta, err := antigravityMetadata(blob, row.Kind == "s")
+			meta, err := antigravityMetadata(blob, kind == "s")
 			if err != nil {
 				bad = true
 				continue
 			}
-			if row.Kind == "g" {
-				generations = append(generations, entry{row.Index, meta})
+			if kind == "g" {
+				generations = append(generations, entry{idx, meta})
 			} else {
-				steps = append(steps, entry{row.Index, meta})
+				steps = append(steps, entry{idx, meta})
 			}
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, true
 	}
 	models := map[int64]string{}
 	for _, g := range generations {
@@ -231,12 +353,16 @@ func readAntigravityDB(ctx context.Context, bin, path string, modified time.Time
 			}
 		}
 	}
-	return calls, bad
+	return mergeAntigravityCalls(calls), bad
 }
 
-// mergeAntigravity counts each call once: usages that share an id are one
-// call, kept with the larger of each count and the surest time.
-func mergeAntigravity(calls []antigravityCall) []Record {
+// mergeAntigravityCalls collapses calls that share an id into one call while
+// preserving the union of their ids so a subsequent cross-database merge sees
+// the exact same equivalence classes.
+func mergeAntigravityCalls(calls []antigravityCall) []antigravityCall {
+	if len(calls) <= 1 {
+		return calls
+	}
 	parent := make([]int, len(calls))
 	for i := range parent {
 		parent[i] = i
@@ -249,7 +375,7 @@ func mergeAntigravity(calls []antigravityCall) []Record {
 		}
 		return i
 	}
-	owner := map[string]int{}
+	owner := make(map[string]int, len(calls))
 	for i, c := range calls {
 		for _, key := range c.keys {
 			if j, ok := owner[key]; ok {
@@ -262,13 +388,16 @@ func mergeAntigravity(calls []antigravityCall) []Record {
 			}
 		}
 	}
-	merged := map[int]*antigravityCall{}
-	var order []int
+	merged := make(map[int]*antigravityCall, len(calls))
+	order := make([]int, 0, len(calls))
 	for i := range calls {
 		root := find(i)
 		m := merged[root]
 		if m == nil {
 			c := calls[i]
+			if len(c.keys) > 0 {
+				c.keys = slices.Clone(c.keys)
+			}
 			merged[root] = &c
 			order = append(order, root)
 			continue
@@ -284,10 +413,26 @@ func mergeAntigravity(calls []antigravityCall) []Record {
 		if c.timed > m.timed || c.timed == m.timed && c.record.At.Before(m.record.At) {
 			m.record.At, m.timed = c.record.At, c.timed
 		}
+		for _, key := range c.keys {
+			if !slices.Contains(m.keys, key) {
+				m.keys = append(m.keys, key)
+			}
+		}
 	}
-	out := make([]Record, 0, len(order))
+	out := make([]antigravityCall, 0, len(order))
 	for _, root := range order {
-		out = append(out, merged[root].record)
+		out = append(out, *merged[root])
+	}
+	return out
+}
+
+// mergeAntigravity counts each call once: usages that share an id are one
+// call, kept with the larger of each count and the surest time.
+func mergeAntigravity(calls []antigravityCall) []Record {
+	merged := mergeAntigravityCalls(calls)
+	out := make([]Record, 0, len(merged))
+	for _, m := range merged {
+		out = append(out, m.record)
 	}
 	return out
 }
@@ -405,38 +550,6 @@ func antigravityProvider(model string) string {
 	default:
 		return "google"
 	}
-}
-
-type sqliteRow struct {
-	Name  string `json:"n"`
-	Kind  string `json:"k"`
-	Index int64  `json:"i"`
-	Hex   string `json:"h"`
-}
-
-// querySQLite runs a query on a database read-only. agy keeps its databases
-// in WAL mode: while it runs, the -wal and -shm files let a reader in; once
-// it exits they are folded in and removed, and the database is complete,
-// which immutable=1 tells SQLite.
-func querySQLite(ctx context.Context, bin, path, query string) ([]sqliteRow, error) {
-	ctx, cancel := context.WithTimeout(ctx, antigravityQueryTimeout)
-	defer cancel()
-	uri := "file:" + path + "?mode=ro"
-	if _, err := os.Stat(path + "-wal"); os.IsNotExist(err) {
-		uri += "&immutable=1"
-	}
-	out, err := exec.CommandContext(ctx, bin, "-json", "-readonly", "-cmd", ".timeout 1000", uri, query).Output()
-	if err != nil {
-		return nil, err
-	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return nil, nil
-	}
-	var rows []sqliteRow
-	if err := json.Unmarshal(out, &rows); err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 // A protobuf message read without its schema: each field number's values,

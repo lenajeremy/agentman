@@ -27,6 +27,7 @@ type kiroChat struct {
 type kiroReader struct {
 	mu    sync.Mutex
 	chats map[string]kiroChat
+	dirty bool
 }
 
 func newKiroReader() *kiroReader { return &kiroReader{chats: map[string]kiroChat{}} }
@@ -54,11 +55,15 @@ func (k *kiroReader) read(dir string, since time.Time) ([]Record, int) {
 		}
 		path := filepath.Join(dir, name)
 		seen[path] = true
+		if info.ModTime().Before(since) {
+			continue
+		}
 		chat, ok := k.chats[path]
 		if !ok || chat.size != info.Size() || !chat.mod.Equal(info.ModTime()) {
 			records, err := readKiroChat(path, strings.TrimSuffix(name, ".json"))
 			chat = kiroChat{size: info.Size(), mod: info.ModTime(), records: records, bad: err != nil}
 			k.chats[path] = chat
+			k.dirty = true
 		}
 		if chat.bad {
 			skipped++
@@ -72,6 +77,7 @@ func (k *kiroReader) read(dir string, since time.Time) ([]Record, int) {
 	for path := range k.chats {
 		if !seen[path] {
 			delete(k.chats, path)
+			k.dirty = true
 		}
 	}
 	return out, skipped

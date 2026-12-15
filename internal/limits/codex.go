@@ -228,18 +228,26 @@ func askCodexAppServer(ctx context.Context, binary, dir string, env []string) (C
 	if err := cmd.Start(); err != nil {
 		return CodexSnapshot{}, err
 	}
+	answered := false
 	defer func() {
-		_ = stdin.Close()
-		exited := make(chan struct{})
-		go func() {
-			_ = cmd.Wait()
-			close(exited)
-		}()
-		select {
-		case <-exited:
-		case <-time.After(codexCLIExit):
-			killGroup(cmd)
-			<-exited
+		cleanup := func() {
+			_ = stdin.Close()
+			exited := make(chan struct{})
+			go func() {
+				_ = cmd.Wait()
+				close(exited)
+			}()
+			select {
+			case <-exited:
+			case <-time.After(codexCLIExit):
+				killGroup(cmd)
+				<-exited
+			}
+		}
+		if answered {
+			go cleanup()
+		} else {
+			cleanup()
 		}
 	}()
 
@@ -370,6 +378,7 @@ func askCodexAppServer(ctx context.Context, binary, dir string, env []string) (C
 	if snapshot.Plan == "" && snapshot.Primary == nil && snapshot.Secondary == nil && !snapshot.APIKey {
 		return CodexSnapshot{}, errors.New("limits: codex app-server reported no account or limits")
 	}
+	answered = true
 	return snapshot, nil
 }
 

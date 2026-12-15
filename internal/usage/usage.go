@@ -5,9 +5,8 @@ package usage
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -29,8 +28,8 @@ type Scanner struct {
 	claude *logs
 	codex  *logs
 	prices *Prices
-	// openCodeDB is OpenCode's database, read on each ask: small, and
-	// indexed by time.
+	// openCode reads OpenCode's database, cached by its file fingerprint.
+	openCode   *openCodeReader
 	openCodeDB string
 	// antigravity reads agy's conversations, one database each, under
 	// antigravityRoots.
@@ -42,18 +41,47 @@ type Scanner struct {
 	museRoot string
 	kiro     *kiroReader
 	kiroDir  string
+
+	// cachePath, when set via WithCache, persists parsed per-file and per-DB
+	// usage summaries across daemon restarts.
+	cachePath   string
+	cacheLoaded bool
+	lastSave    time.Time
+	saving      bool
+
+	// flightMu coalesces concurrent Summary calls for the same range so
+	// simultaneous requests from multiple views or devices share one scan.
+	flightMu sync.Mutex
+	flights  map[int]*summaryFlight
 }
 
-func NewScanner(home string, prices *Prices) *Scanner {
+type summaryFlight struct {
+	at   time.Time
+	loc  *time.Location
+	done chan struct{}
+	out  protocol.Usage
+}
+
+// ScannerOption configures a Scanner.
+type ScannerOption func(*Scanner)
+
+// WithCache persists parsed usage state at path so daemon restarts avoid
+// re-reading unchanged historical logs and SQLite databases.
+func WithCache(path string) ScannerOption {
+	return func(s *Scanner) { s.cachePath = path }
+}
+
+func NewScanner(home string, prices *Prices, options ...ScannerOption) *Scanner {
 	data := os.Getenv("XDG_DATA_HOME")
 	if data == "" {
 		data = filepath.Join(home, ".local", "share")
 	}
-	return &Scanner{
+	s := &Scanner{
 		home:             home,
 		claude:           newLogs(isClaudeLog, parseClaude),
 		codex:            newLogs(isCodexLog, parseCodex),
 		prices:           prices,
+		openCode:         newOpenCodeReader(),
 		openCodeDB:       filepath.Join(data, "opencode", "opencode.db"),
 		antigravity:      newAntigravityReader(),
 		antigravityRoots: antigravityRoots(home),
@@ -62,6 +90,10 @@ func NewScanner(home string, prices *Prices) *Scanner {
 		kiro:             newKiroReader(),
 		kiroDir:          filepath.Join(home, ".kiro", "sessions", "cli"),
 	}
+	for _, option := range options {
+		option(s)
+	}
+	return s
 }
 
 // antigravityRoots are where agy and its IDE keep their conversations, or
@@ -95,26 +127,74 @@ func antigravityRoots(home string) []string {
 	return out
 }
 
-// read reads every agent's calls since since: what they add up to, when the
-// earliest was made, and how many records couldn't be read. Slots are cut
-// for loc's clock.
+// read reads every agent's calls since since in parallel: what they add up
+// to, when the earliest was made, and how many records couldn't be read. Slots
+// are cut for loc's clock.
 func (s *Scanner) read(ctx context.Context, since time.Time, catalog Catalog, loc *time.Location) ([][]spend, time.Time, int) {
 	// A log changed in the range may hold calls from before it; they are
 	// left out when summed.
-	sums, first, skipped := s.claude.read(filepath.Join(s.home, ".claude", "projects"), since, catalog, loc)
-	codexHome := filepath.Join(s.home, ".codex")
-	for _, folder := range []string{"sessions", "archived_sessions"} {
-		codex, firstCodex, skippedCodex := s.codex.read(filepath.Join(codexHome, folder), since, catalog, loc)
-		sums = append(sums, codex...)
-		if firstCodex != 0 && (first == 0 || firstCodex < first) {
-			first = firstCodex
-		}
-		skipped += skippedCodex
+	var (
+		claudeSums    [][]spend
+		claudeFirst   int64
+		claudeSkipped int
+
+		codexSums    [][]spend
+		codexFirst   int64
+		codexSkipped int
+
+		opencode        []Record
+		skippedOpenCode int
+
+		antigravity        []Record
+		skippedAntigravity int
+
+		muse        []Record
+		skippedMuse int
+
+		kiro        []Record
+		skippedKiro int
+
+		wg sync.WaitGroup
+	)
+	wg.Add(6)
+	go func() {
+		defer wg.Done()
+		claudeSums, claudeFirst, claudeSkipped = s.claude.read(filepath.Join(s.home, ".claude", "projects"), since, catalog, loc)
+	}()
+	go func() {
+		defer wg.Done()
+		codexHome := filepath.Join(s.home, ".codex")
+		codexSums, codexFirst, codexSkipped = s.codex.readRoots(
+			[]string{filepath.Join(codexHome, "sessions"), filepath.Join(codexHome, "archived_sessions")},
+			since, catalog, loc,
+		)
+	}()
+	go func() {
+		defer wg.Done()
+		opencode, skippedOpenCode = s.openCode.read(ctx, s.openCodeDB, since)
+	}()
+	go func() {
+		defer wg.Done()
+		antigravity, skippedAntigravity = s.antigravity.read(ctx, s.antigravityRoots, since)
+	}()
+	go func() {
+		defer wg.Done()
+		muse, skippedMuse = s.muse.read(s.museRoot, since)
+	}()
+	go func() {
+		defer wg.Done()
+		kiro, skippedKiro = s.kiro.read(s.kiroDir, since)
+	}()
+	wg.Wait()
+
+	sums := make([][]spend, 0, len(claudeSums)+len(codexSums)+1)
+	sums = append(sums, claudeSums...)
+	sums = append(sums, codexSums...)
+
+	first := claudeFirst
+	if codexFirst != 0 && (first == 0 || codexFirst < first) {
+		first = codexFirst
 	}
-	opencode, skippedOpenCode := readOpenCode(ctx, s.openCodeDB, since)
-	antigravity, skippedAntigravity := s.antigravity.read(ctx, s.antigravityRoots, since)
-	muse, skippedMuse := s.muse.read(s.museRoot, since)
-	kiro, skippedKiro := s.kiro.read(s.kiroDir, since)
 	others := spends(slices.Concat(opencode, antigravity, muse, kiro), catalog)
 	for _, c := range others {
 		if first == 0 || c.at < first {
@@ -125,14 +205,47 @@ func (s *Scanner) read(ctx context.Context, since time.Time, catalog Catalog, lo
 	if first != 0 {
 		earliest = time.Unix(0, first)
 	}
-	return append(sums, others), earliest, skipped + skippedOpenCode + skippedAntigravity + skippedMuse + skippedKiro
+	skipped := claudeSkipped + codexSkipped + skippedOpenCode + skippedAntigravity + skippedMuse + skippedKiro
+	return append(sums, others), earliest, skipped
 }
 
 // Summary sums the last days days, or everything the records hold for 0.
 func (s *Scanner) Summary(ctx context.Context, days int, now time.Time) protocol.Usage {
+	s.flightMu.Lock()
+	if f := s.flights[days]; f != nil && f.loc == now.Location() && now.Sub(f.at).Abs() < 5*time.Second {
+		s.flightMu.Unlock()
+		select {
+		case <-f.done:
+			return f.out
+		case <-ctx.Done():
+			return protocol.Usage{Days: days}
+		}
+	}
+	flight := &summaryFlight{at: now, loc: now.Location(), done: make(chan struct{})}
+	if s.flights == nil {
+		s.flights = map[int]*summaryFlight{}
+	}
+	s.flights[days] = flight
+	s.flightMu.Unlock()
+
+	out := s.computeSummary(ctx, days, now)
+
+	s.flightMu.Lock()
+	flight.out = out
+	if s.flights[days] == flight {
+		delete(s.flights, days)
+	}
+	close(flight.done)
+	s.flightMu.Unlock()
+	return out
+}
+
+func (s *Scanner) computeSummary(ctx context.Context, days int, now time.Time) protocol.Usage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.loadCacheLocked(now.Location())
 	catalog := s.prices.Catalog(ctx)
+	var out protocol.Usage
 	if days == 0 {
 		sums, earliest, skipped := s.read(ctx, time.Time{}, catalog, now.Location())
 		first := now
@@ -140,11 +253,14 @@ func (s *Scanner) Summary(ctx context.Context, days int, now time.Time) protocol
 			first = earliest
 		}
 		from, unit := AllTime(first, now)
-		return summarize(sums, catalog, days, from, unit, now, skipped)
+		out = summarize(sums, catalog, days, from, unit, now, skipped)
+	} else {
+		from, unit := Window(days, now)
+		sums, _, skipped := s.read(ctx, from, catalog, now.Location())
+		out = summarize(sums, catalog, days, from, unit, now, skipped)
 	}
-	from, unit := Window(days, now)
-	sums, _, skipped := s.read(ctx, from, catalog, now.Location())
-	return summarize(sums, catalog, days, from, unit, now, skipped)
+	s.maybeSaveCacheLocked(now.Location())
+	return out
 }
 
 // Unit is how wide a range's buckets are.
@@ -208,41 +324,99 @@ func next(t time.Time, unit Unit) time.Time {
 	}
 }
 
-// readOpenCode reads OpenCode's assistant messages from its database with
-// the sqlite3 tool, read only, as the daemon reads Cursor's and agy's.
-func readOpenCode(ctx context.Context, db string, since time.Time) ([]Record, int) {
-	if _, err := os.Stat(db); err != nil {
+// openCodeReader caches OpenCode's assistant messages in memory keyed by the
+// database's file/WAL fingerprint so repeated usage queries filter in-memory
+// instead of rescanning opencode.db.
+type openCodeReader struct {
+	mu          sync.Mutex
+	fingerprint string
+	records     []Record
+	skipped     int
+	dirty       bool
+}
+
+func newOpenCodeReader() *openCodeReader { return &openCodeReader{} }
+
+func (o *openCodeReader) read(ctx context.Context, dbPath string, since time.Time) ([]Record, int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		if o.fingerprint != "" {
+			o.fingerprint, o.records, o.skipped = "", nil, 0
+			o.dirty = true
+		}
 		return nil, 0
 	}
-	bin, err := exec.LookPath("sqlite3")
-	if err != nil {
+	fp, _ := dbFingerprint(dbPath, info)
+	if fp != o.fingerprint {
+		records, skipped := readOpenCode(ctx, dbPath, time.Time{})
+		o.fingerprint, o.records, o.skipped = fp, records, skipped
+		o.dirty = true
+	}
+	if since.IsZero() {
+		return o.records, o.skipped
+	}
+	out := make([]Record, 0, len(o.records))
+	for _, r := range o.records {
+		if !r.At.Before(since) {
+			out = append(out, r)
+		}
+	}
+	return out, o.skipped
+}
+
+// readOpenCode reads OpenCode's assistant messages directly from its SQLite
+// database in-process, read-only.
+func readOpenCode(ctx context.Context, dbPath string, since time.Time) ([]Record, int) {
+	if _, err := os.Stat(dbPath); err != nil {
 		return nil, 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	tables, err := exec.CommandContext(ctx, bin, "-readonly", "file:"+db+"?mode=ro",
-		`select name from sqlite_master where type = 'table' and name in ('message', 'session_message')`).Output()
+	db, err := openReadOnlySQLite(dbPath)
 	if err != nil {
 		return nil, 1
 	}
-	has := func(name string) bool { return slices.Contains(strings.Fields(string(tables)), name) }
+	defer db.Close()
+
+	tableRows, err := db.QueryContext(ctx,
+		`select name from sqlite_master where type = 'table' and name in ('message', 'session_message')`)
+	if err != nil {
+		return nil, 1
+	}
+	has := map[string]bool{}
+	for tableRows.Next() {
+		var name string
+		if err := tableRows.Scan(&name); err != nil {
+			tableRows.Close()
+			return nil, 1
+		}
+		has[name] = true
+	}
+	if err := tableRows.Err(); err != nil {
+		tableRows.Close()
+		return nil, 1
+	}
+	tableRows.Close()
+
 	after := strconv.FormatInt(since.UnixMilli(), 10)
 	// OpenCode 2 keeps a session's messages in session_message, and copied
 	// the ones from before into it under the same ids; OpenCode 1 kept them
 	// in message. A reply in both is read from session_message.
 	var parts []string
-	if has("session_message") {
-		parts = append(parts, `select session_id as s, time_created as t, json_extract(data,'$.model.id') as m, json_extract(data,'$.model.providerID') as p,`+
-			` json_extract(data,'$.tokens.input') as i, json_extract(data,'$.tokens.output') as o, json_extract(data,'$.tokens.reasoning') as r,`+
-			` json_extract(data,'$.tokens.cache.read') as cr, json_extract(data,'$.tokens.cache.write') as cw`+
+	if has["session_message"] {
+		parts = append(parts, `select session_id, time_created, coalesce(json_extract(data,'$.model.id'),''), coalesce(json_extract(data,'$.model.providerID'),''),`+
+			` coalesce(json_extract(data,'$.tokens.input'),0), coalesce(json_extract(data,'$.tokens.output'),0), coalesce(json_extract(data,'$.tokens.reasoning'),0),`+
+			` coalesce(json_extract(data,'$.tokens.cache.read'),0), coalesce(json_extract(data,'$.tokens.cache.write'),0)`+
 			` from session_message where type = 'assistant' and time_created >= `+after)
 	}
-	if has("message") {
-		old := `select session_id as s, time_created as t, json_extract(data,'$.modelID') as m, json_extract(data,'$.providerID') as p,` +
-			` json_extract(data,'$.tokens.input') as i, json_extract(data,'$.tokens.output') as o, json_extract(data,'$.tokens.reasoning') as r,` +
-			` json_extract(data,'$.tokens.cache.read') as cr, json_extract(data,'$.tokens.cache.write') as cw` +
+	if has["message"] {
+		old := `select session_id, time_created, coalesce(json_extract(data,'$.modelID'),''), coalesce(json_extract(data,'$.providerID'),''),` +
+			` coalesce(json_extract(data,'$.tokens.input'),0), coalesce(json_extract(data,'$.tokens.output'),0), coalesce(json_extract(data,'$.tokens.reasoning'),0),` +
+			` coalesce(json_extract(data,'$.tokens.cache.read'),0), coalesce(json_extract(data,'$.tokens.cache.write'),0)` +
 			` from message where time_created >= ` + after + ` and json_extract(data,'$.role') = 'assistant'`
-		if has("session_message") {
+		if has["session_message"] {
 			old += ` and id not in (select id from session_message)`
 		}
 		parts = append(parts, old)
@@ -250,34 +424,32 @@ func readOpenCode(ctx context.Context, db string, since time.Time) ([]Record, in
 	if len(parts) == 0 {
 		return nil, 0
 	}
-	out, err := exec.CommandContext(ctx, bin, "-readonly", "-json", "file:"+db+"?mode=ro", strings.Join(parts, " union all ")).Output()
-	if err != nil || len(out) == 0 {
+	rows, err := db.QueryContext(ctx, strings.Join(parts, " union all "))
+	if err != nil {
 		return nil, 0
 	}
-	var rows []struct {
-		Session   string  `json:"s"`
-		Time      int64   `json:"t"`
-		Model     string  `json:"m"`
-		Provider  string  `json:"p"`
-		Input     float64 `json:"i"`
-		Output    float64 `json:"o"`
-		Reasoning float64 `json:"r"`
-		Read      float64 `json:"cr"`
-		Write     float64 `json:"cw"`
-	}
-	if err := json.Unmarshal(out, &rows); err != nil {
-		return nil, 1
-	}
-	records := make([]Record, 0, len(rows))
-	for _, r := range rows {
-		tokens := protocol.Tokens{Input: int64(r.Input), CacheRead: int64(r.Read), CacheWrite: int64(r.Write), Output: int64(r.Output + r.Reasoning)}
+	defer rows.Close()
+	var records []Record
+	for rows.Next() {
+		var (
+			session, model, provider sql.NullString
+			at                       int64
+			in, out, reason, rd, wr  float64
+		)
+		if err := rows.Scan(&session, &at, &model, &provider, &in, &out, &reason, &rd, &wr); err != nil {
+			return nil, 1
+		}
+		tokens := protocol.Tokens{Input: int64(in), CacheRead: int64(rd), CacheWrite: int64(wr), Output: int64(out + reason)}
 		if tokens.Total() == 0 {
 			continue
 		}
 		records = append(records, Record{
-			Agent: protocol.KindOpenCode, Session: r.Session, Model: r.Model, Provider: r.Provider,
-			At: time.UnixMilli(r.Time), Tokens: tokens, Context: tokens.Input + tokens.CacheRead + tokens.CacheWrite,
+			Agent: protocol.KindOpenCode, Session: session.String, Model: model.String, Provider: provider.String,
+			At: time.UnixMilli(at), Tokens: tokens, Context: tokens.Input + tokens.CacheRead + tokens.CacheWrite,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 1
 	}
 	return records, 0
 }

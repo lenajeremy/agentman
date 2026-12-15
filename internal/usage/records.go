@@ -4,8 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
-	"hash/maphash"
 	"io"
 	"io/fs"
 	"os"
@@ -105,16 +106,15 @@ func (s *spend) grow(o spend) {
 	s.long, s.fast = s.long || o.long, s.fast || o.fast
 }
 
-// keySeed hashes call keys. The chance that two of the hundred thousand or
-// so a Mac's logs hold share a hash is under one in a billion.
-var keySeed = maphash.MakeSeed()
-
-// hashKey is a call's key as a number, 0 for a call without one.
+// hashKey is a call's key as a deterministic 64-bit number, 0 for a call
+// without one. It is deterministic across process restarts so cached log keys
+// stay valid when reloaded from disk.
 func hashKey(key string) uint64 {
 	if key == "" {
 		return 0
 	}
-	if h := maphash.String(keySeed, key); h != 0 {
+	sum := sha256.Sum256([]byte(key))
+	if h := binary.LittleEndian.Uint64(sum[:8]); h != 0 {
 		return h
 	}
 	return 1
@@ -273,10 +273,19 @@ func (s *fileState) find(key uint64) (int, bool) {
 	return slices.BinarySearchFunc(s.keys, key, func(w written, key uint64) int { return cmp.Compare(w.key, key) })
 }
 
-// summed says whether the log summed a call with one of these keys (sorted)
-// into its slots, rather than keeping it by itself.
+// summed says whether the log summed a call with one of these keys into its
+// slots, rather than keeping it by itself.
 func (s *fileState) summed(keys []uint64) bool {
-	if len(keys) == 0 {
+	if len(keys) == 0 || len(s.keys) == 0 {
+		return false
+	}
+	if len(keys) <= len(s.keys) {
+		for _, key := range keys {
+			if _, found := s.find(key); found &&
+				!slices.ContainsFunc(s.calls, func(c spend) bool { return c.key == key }) {
+				return true
+			}
+		}
 		return false
 	}
 	for _, w := range s.keys {
@@ -324,7 +333,7 @@ func (s *fileState) grow(c spend, loc *time.Location) {
 
 // settle sums this read's calls, keeping by itself each one whose key is
 // shared, and lets go of what was needed only while reading.
-func (s *fileState) settle(shared []uint64, loc *time.Location) {
+func (s *fileState) settle(shared map[uint64]struct{}, loc *time.Location) {
 	if len(s.fresh) > 0 {
 		keys := make([]written, 0, len(s.keys)+len(s.fresh))
 		keys = append(keys, s.keys...)
@@ -334,7 +343,7 @@ func (s *fileState) settle(shared []uint64, loc *time.Location) {
 				at++
 			}
 			keys = append(keys, written{key: c.key, at: at, output: int32(c.tokens.Output)})
-			if _, found := slices.BinarySearch(shared, c.key); found {
+			if _, found := shared[c.key]; found {
 				s.calls = append(s.calls, c)
 			} else {
 				s.sum(c, loc)
@@ -364,27 +373,79 @@ type logs struct {
 	labels *labels
 	// loc is the time zone the slots were cut for.
 	loc *time.Location
-	// shared are the keys of the calls more than one log holds, sorted.
-	shared []uint64
+	// keyCount counts how many logs hold each call key; shared holds keys with
+	// count >= 2 so incremental settles are O(new keys) instead of sorting every
+	// key across every historical log.
+	keyCount map[uint64]int
+	shared   map[uint64]struct{}
+	dirty    bool
 }
 
 // parser reads a log's line, telling add each call it records.
 type parser func(line []byte, path string, state *fileState, add func(Record)) error
 
 func newLogs(match func(string) bool, parse parser) *logs {
-	return &logs{files: map[string]*fileState{}, match: match, parse: parse, labels: &labels{}}
+	return &logs{
+		files:    map[string]*fileState{},
+		match:    match,
+		parse:    parse,
+		labels:   &labels{},
+		keyCount: map[uint64]int{},
+		shared:   map[uint64]struct{}{},
+	}
+}
+
+func (l *logs) dropKeys(s *fileState) {
+	for _, w := range s.keys {
+		l.decKey(w.key)
+	}
+	for key := range s.added {
+		l.decKey(key)
+	}
+}
+
+func (l *logs) decKey(key uint64) {
+	n := l.keyCount[key] - 1
+	if n <= 0 {
+		delete(l.keyCount, key)
+		delete(l.shared, key)
+		return
+	}
+	l.keyCount[key] = n
+	if n < 2 {
+		delete(l.shared, key)
+	}
+}
+
+func (l *logs) incKey(key uint64) bool {
+	n := l.keyCount[key] + 1
+	l.keyCount[key] = n
+	if n == 2 {
+		l.shared[key] = struct{}{}
+		return true
+	}
+	return false
 }
 
 // read returns what the logs under root changed since since add up to,
 // reading each new line once, several logs at a time: their sums, when the
 // earliest of their calls was made, and how many lines couldn't be read.
 func (l *logs) read(root string, since time.Time, catalog Catalog, loc *time.Location) ([][]spend, int64, int) {
+	return l.readRoots([]string{root}, since, catalog, loc)
+}
+
+func (l *logs) readRoots(roots []string, since time.Time, catalog Catalog, loc *time.Location) ([][]spend, int64, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// Slots cut for another time zone, or long prompts told apart at
 	// another length than the catalog's, are summed again.
 	if loc != l.loc || l.labels.stale(catalog) {
-		l.files, l.shared, l.loc, l.labels = map[string]*fileState{}, nil, loc, &labels{}
+		l.files = map[string]*fileState{}
+		l.keyCount = map[uint64]int{}
+		l.shared = map[uint64]struct{}{}
+		l.loc = loc
+		l.labels = &labels{}
+		l.dirty = true
 	}
 	l.labels.catalog = catalog
 	type job struct {
@@ -395,57 +456,84 @@ func (l *logs) read(root string, since time.Time, catalog Catalog, loc *time.Loc
 	var jobs []job
 	var states []*fileState
 	present := map[string]bool{}
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !l.match(path) {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return nil
-		}
-		present[path] = true
-		if info.ModTime().Before(since) {
-			return nil
-		}
-		state := l.files[path]
-		if state == nil || info.Size() < state.size {
-			state = &fileState{}
-			l.files[path] = state
-		}
-		if info.Size() != state.size || !info.ModTime().Equal(state.mod) {
-			jobs = append(jobs, job{path, state, info})
-		}
-		states = append(states, state)
-		return nil
-	})
-	// Each log is its own: they are read side by side.
-	work := make(chan job)
-	var wg sync.WaitGroup
-	for range min(runtime.NumCPU(), 8) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := range work {
-				l.readFrom(j.path, j.state)
-				j.state.size, j.state.mod = j.info.Size(), j.info.ModTime()
+	prefixes := make([]string, 0, len(roots))
+	for _, root := range roots {
+		prefixes = append(prefixes, filepath.Clean(root)+string(filepath.Separator))
+		_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !l.match(path) || present[path] {
+				return nil
 			}
-		}()
+			info, err := entry.Info()
+			if err != nil {
+				return nil
+			}
+			present[path] = true
+			if info.ModTime().Before(since) {
+				return nil
+			}
+			state := l.files[path]
+			if state == nil || info.Size() < state.size {
+				if state != nil {
+					l.dropKeys(state)
+				}
+				state = &fileState{}
+				l.files[path] = state
+			}
+			if info.Size() != state.size || !info.ModTime().Equal(state.mod) {
+				jobs = append(jobs, job{path, state, info})
+			}
+			states = append(states, state)
+			return nil
+		})
 	}
-	for _, j := range jobs {
-		work <- j
+	// Each log is its own: they are read side by side with per-worker reusable
+	// buffers so cold scans avoid gigabytes of per-file and per-line allocations.
+	if len(jobs) > 0 {
+		workers := min(runtime.NumCPU(), 8, len(jobs))
+		work := make(chan job)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				reader := bufio.NewReaderSize(nil, 256<<10)
+				var scratch []byte
+				for j := range work {
+					l.readFrom(j.path, j.state, reader, &scratch)
+					j.state.size, j.state.mod = j.info.Size(), j.info.ModTime()
+				}
+			}()
+		}
+		for _, j := range jobs {
+			work <- j
+		}
+		close(work)
+		wg.Wait()
+		l.dirty = true
 	}
-	close(work)
-	wg.Wait()
 
-	// Logs gone from this folder are let go. Those only past the range are
+	// Logs gone from these folders are let go. Those only past the range are
 	// kept, so a longer range asked for next reads only what changed.
-	prefix := filepath.Clean(root) + string(filepath.Separator)
-	for path := range l.files {
-		if strings.HasPrefix(path, prefix) && !present[path] {
-			delete(l.files, path)
+	for path, state := range l.files {
+		if present[path] {
+			continue
+		}
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(path, prefix) {
+				l.dropKeys(state)
+				delete(l.files, path)
+				l.dirty = true
+				break
+			}
 		}
 	}
-	l.settle()
+	if len(jobs) > 0 {
+		touched := make([]string, len(jobs))
+		for i, j := range jobs {
+			touched[i] = j.path
+		}
+		l.settle(touched)
+	}
 
 	var sums [][]spend
 	var first int64
@@ -465,60 +553,76 @@ func (l *logs) read(root string, since time.Time, catalog Catalog, loc *time.Loc
 // to be held by another log as well (a session resumed in a new file
 // carries its earlier calls along), its log is read again, for the call to
 // stand by itself.
-func (l *logs) settle() {
-	added, held := 0, 0
-	for _, s := range l.files {
-		added += len(s.added)
-		held += len(s.keys)
-	}
+func (l *logs) settle(touched []string) {
 	var newly []uint64
-	if added > 0 {
-		// A key found twice among every log's keys is shared.
-		all := make([]uint64, 0, held+added)
-		for _, s := range l.files {
-			for _, w := range s.keys {
-				all = append(all, w.key)
-			}
-			for key := range s.added {
-				all = append(all, key)
+	for _, path := range touched {
+		s := l.files[path]
+		if s == nil {
+			continue
+		}
+		for key := range s.added {
+			if l.incKey(key) {
+				newly = append(newly, key)
 			}
 		}
-		slices.Sort(all)
-		var shared []uint64
-		for i := 1; i < len(all); i++ {
-			if all[i] != all[i-1] || len(shared) > 0 && shared[len(shared)-1] == all[i] {
+	}
+	if len(newly) > 1 {
+		slices.Sort(newly)
+	}
+	againSet := map[string]bool{}
+	var again []string
+	for _, path := range touched {
+		s := l.files[path]
+		if s != nil && s.reread {
+			againSet[path] = true
+			again = append(again, path)
+		}
+	}
+	if len(newly) > 0 {
+		for path, s := range l.files {
+			if againSet[path] {
 				continue
 			}
-			shared = append(shared, all[i])
-			if _, found := slices.BinarySearch(l.shared, all[i]); !found {
-				newly = append(newly, all[i])
+			if s.summed(newly) {
+				againSet[path] = true
+				again = append(again, path)
 			}
 		}
-		l.shared = trim(shared)
 	}
-	var again []string
-	for path, s := range l.files {
-		if s.reread || s.summed(newly) {
-			again = append(again, path)
+	for _, path := range touched {
+		if againSet[path] {
 			continue
 		}
-		s.settle(l.shared, l.loc)
-	}
-	for _, path := range again {
-		s := l.files[path]
-		*s = fileState{}
-		info, err := os.Stat(path)
-		if err != nil {
-			delete(l.files, path)
-			continue
+		if s := l.files[path]; s != nil {
+			s.settle(l.shared, l.loc)
 		}
-		l.readFrom(path, s)
-		s.size, s.mod = info.Size(), info.ModTime()
-		s.settle(l.shared, l.loc)
+	}
+	if len(again) > 0 {
+		reader := bufio.NewReaderSize(nil, 256<<10)
+		var scratch []byte
+		for _, path := range again {
+			s := l.files[path]
+			if s == nil {
+				continue
+			}
+			l.dropKeys(s)
+			*s = fileState{}
+			info, err := os.Stat(path)
+			if err != nil {
+				delete(l.files, path)
+				continue
+			}
+			l.readFrom(path, s, reader, &scratch)
+			s.size, s.mod = info.Size(), info.ModTime()
+			for key := range s.added {
+				l.incKey(key)
+			}
+			s.settle(l.shared, l.loc)
+		}
 	}
 }
 
-func (l *logs) readFrom(path string, state *fileState) {
+func (l *logs) readFrom(path string, state *fileState, reader *bufio.Reader, scratch *[]byte) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -527,11 +631,26 @@ func (l *logs) readFrom(path string, state *fileState) {
 	if _, err := f.Seek(state.offset, io.SeekStart); err != nil {
 		return
 	}
-	reader := bufio.NewReaderSize(f, 1<<20)
+	reader.Reset(f)
 	add := func(r Record) { l.take(state, r) }
 	for {
-		line, err := reader.ReadBytes('\n')
-		if err != nil {
+		frag, err := reader.ReadSlice('\n')
+		var line []byte
+		if err == nil {
+			line = frag
+		} else if err == bufio.ErrBufferFull {
+			buf := append((*scratch)[:0], frag...)
+			for err == bufio.ErrBufferFull {
+				frag, err = reader.ReadSlice('\n')
+				buf = append(buf, frag...)
+			}
+			*scratch = buf
+			if err != nil {
+				// A last line still being written is read next time, whole.
+				return
+			}
+			line = buf
+		} else {
 			// A last line still being written is read next time, whole.
 			return
 		}

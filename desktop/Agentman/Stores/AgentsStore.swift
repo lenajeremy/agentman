@@ -100,6 +100,14 @@ final class AgentsStore {
     /// The folder of the editor the palette is open over; nil over the main
     /// window.
     var paletteEditor: String?
+    /// Last-fetched usage summaries by day range and plan limits, shared
+    /// between UsageView and the editor's UsagePopover so reopening renders
+    /// immediately while refreshing in the background.
+    var cachedUsage: [Int: Usage] = [:]
+    var cachedLimits: Limits?
+    @ObservationIgnored var persistUsageCache = false
+    @ObservationIgnored var usageCacheWrite: Task<Void, Never>?
+
     /// Unsent messages, by session, kept across launches. Kept outside
     /// Observation: views read it once on appear, and updating it on every
     /// keystroke shouldn't wake observers.
@@ -183,6 +191,8 @@ final class AgentsStore {
     func start() {
         guard !started else { return }
         started = true
+        persistUsageCache = !AgentmanApp.underTests
+        loadUsageAndLimitsCache()
         appActive = NSApplication.shared.isActive
         notifier.start()
         let center = NotificationCenter.default

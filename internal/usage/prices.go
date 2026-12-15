@@ -132,15 +132,17 @@ func (p Price) fast(model string) Price {
 // kept on disk, OpenCode's own copy standing in when neither can be had.
 type Prices struct {
 	home   string
+	url    string
 	client *http.Client
 
-	mu      sync.Mutex
-	catalog Catalog
-	read    time.Time
+	mu         sync.Mutex
+	catalog    Catalog
+	read       time.Time
+	refreshing bool
 }
 
 func NewPrices(home string) *Prices {
-	return &Prices{home: home, client: &http.Client{Timeout: 15 * time.Second}}
+	return &Prices{home: home, url: catalogURL, client: &http.Client{Timeout: 15 * time.Second}}
 }
 
 // WithCatalog is a Prices holding these prices, for tests.
@@ -150,38 +152,118 @@ func WithCatalog(c Catalog) *Prices {
 
 func (p *Prices) Catalog(ctx context.Context) Catalog {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.catalog != nil && time.Since(p.read) < catalogMaxAge {
-		return p.catalog
+	if p.catalog != nil {
+		c := p.catalog
+		if time.Since(p.read) >= catalogMaxAge && p.client != nil && !p.refreshing {
+			p.refreshing = true
+			go p.refreshBackground(filepath.Join(p.home, ".agentman", "models-dev.json"))
+		}
+		p.mu.Unlock()
+		return c
 	}
 	kept := filepath.Join(p.home, ".agentman", "models-dev.json")
-	if info, err := os.Stat(kept); err == nil && time.Since(info.ModTime()) < catalogMaxAge {
+	if info, err := os.Stat(kept); err == nil {
 		if c := readCatalog(kept); c != nil {
-			p.catalog, p.read = c, info.ModTime()
+			p.catalog = c
+			if time.Since(info.ModTime()) < catalogMaxAge {
+				p.read = info.ModTime()
+			} else {
+				// Return the cached catalog immediately so a stale cache never
+				// blocks usage on a network round-trip; refresh in background.
+				p.read = time.Now().Add(-catalogMaxAge + time.Hour)
+				if p.client != nil && !p.refreshing {
+					p.refreshing = true
+					go p.refreshBackground(kept)
+				}
+			}
+			p.mu.Unlock()
 			return c
 		}
+	}
+	if fallback := filepath.Join(p.home, ".cache", "opencode", "models.json"); p.home != "" {
+		if c := readCatalog(fallback); c != nil {
+			p.catalog = c
+			p.read = time.Now().Add(-catalogMaxAge + time.Hour)
+			if p.client != nil && !p.refreshing {
+				p.refreshing = true
+				go p.refreshBackground(kept)
+			}
+			p.mu.Unlock()
+			return c
+		}
+	}
+	client := p.client
+	p.mu.Unlock()
+
+	if client == nil {
+		return nil
 	}
 	if data, err := p.fetch(ctx); err == nil {
 		if c, err := parseCatalog(data); err == nil && len(c) > 0 {
-			_ = os.MkdirAll(filepath.Dir(kept), 0o700)
-			_ = os.WriteFile(kept, data, 0o600)
+			writeCatalogAtomic(kept, data)
+			p.mu.Lock()
 			p.catalog, p.read = c, time.Now()
+			p.mu.Unlock()
 			return c
 		}
 	}
-	// Offline: the copy on disk however old, or OpenCode's.
-	for _, path := range []string{kept, filepath.Join(p.home, ".cache", "opencode", "models.json")} {
-		if c := readCatalog(path); c != nil {
-			// Asked for again in an hour.
-			p.catalog, p.read = c, time.Now().Add(-catalogMaxAge+time.Hour)
-			return c
-		}
-	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.catalog
 }
 
+func (p *Prices) refreshBackground(kept string) {
+	defer func() {
+		p.mu.Lock()
+		p.refreshing = false
+		p.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	data, err := p.fetch(ctx)
+	if err != nil {
+		return
+	}
+	c, err := parseCatalog(data)
+	if err != nil || len(c) == 0 {
+		return
+	}
+	writeCatalogAtomic(kept, data)
+	p.mu.Lock()
+	p.catalog, p.read = c, time.Now()
+	p.mu.Unlock()
+}
+
+func writeCatalogAtomic(path string, data []byte) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "models-dev-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	_ = os.Chmod(tmpName, 0o600)
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
+}
+
 func (p *Prices) fetch(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogURL, nil)
+	endpoint := p.url
+	if endpoint == "" {
+		endpoint = catalogURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}

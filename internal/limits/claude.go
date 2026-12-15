@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
@@ -159,29 +160,55 @@ func (r *Reader) readClaude(ctx context.Context) *result {
 		return nil
 	}
 	now := r.now()
-	var auth claudeAuthStatus
-	if r.claudeAuth != nil {
-		if status, err := r.claudeAuth(ctx); err == nil {
-			auth = status
+	var (
+		auth  claudeAuthStatus
+		usage claudeUsage
+		err   error
+	)
+	if r.hasClaudeCooldown(now) {
+		// While throttled, check local auth status first so we skip spawning
+		// Claude for get_usage unless the user switched accounts or plans.
+		if r.claudeAuth != nil {
+			if status, authErr := r.claudeAuth(ctx); authErr == nil {
+				auth = status
+			}
 		}
+		if wait, active := r.claudeCooldown(now, auth.key()); active {
+			cooldownUsage := claudeUsage{
+				RateLimitsAvailable: true,
+				PlanTier:            auth.PlanTier,
+				AuthMethod:          auth.AuthMethod,
+				LoggedIn:            auth.LoggedIn,
+				HTTPStatus:          429,
+				RetryAfter:          wait,
+			}
+			if auth.SubscriptionType != "" {
+				sub := auth.SubscriptionType
+				cooldownUsage.SubscriptionType = &sub
+			}
+			return &result{failed: true, AgentLimits: claudeLimits(cooldownUsage, now)}
+		}
+		usage, err = r.claude(ctx)
+	} else {
+		// No active cooldown: read local auth tier and live usage in parallel.
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			usage, err = r.claude(ctx)
+		}()
+		if r.claudeAuth != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if status, authErr := r.claudeAuth(ctx); authErr == nil {
+					auth = status
+				}
+			}()
+		}
+		wg.Wait()
 	}
 	authKey := auth.key()
-	if wait, active := r.claudeCooldown(now, authKey); active {
-		usage := claudeUsage{
-			RateLimitsAvailable: true,
-			PlanTier:            auth.PlanTier,
-			AuthMethod:          auth.AuthMethod,
-			LoggedIn:            auth.LoggedIn,
-			HTTPStatus:          429,
-			RetryAfter:          wait,
-		}
-		if auth.SubscriptionType != "" {
-			sub := auth.SubscriptionType
-			usage.SubscriptionType = &sub
-		}
-		return &result{failed: true, AgentLimits: claudeLimits(usage, now)}
-	}
-	usage, err := r.claude(ctx)
 	if err != nil {
 		return &result{failed: true, AgentLimits: protocol.AgentLimits{
 			Kind:      protocol.KindClaude,
@@ -493,7 +520,6 @@ func askClaude(ctx context.Context, binary, dir string, env []string) (claudeUsa
 	if f, err := os.CreateTemp("", "agentman-claude-limits-*.log"); err == nil {
 		debugPath = f.Name()
 		_ = f.Close()
-		defer os.Remove(debugPath)
 		args = append(args, "--debug-file", debugPath)
 	}
 	cmd := exec.Command(binary, args...)
@@ -502,30 +528,51 @@ func askClaude(ctx context.Context, binary, dir string, env []string) (claudeUsa
 	inGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		if debugPath != "" {
+			_ = os.Remove(debugPath)
+		}
 		return claudeUsage{}, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		if debugPath != "" {
+			_ = os.Remove(debugPath)
+		}
 		return claudeUsage{}, err
 	}
 	if err := cmd.Start(); err != nil {
+		if debugPath != "" {
+			_ = os.Remove(debugPath)
+		}
 		return claudeUsage{}, err
 	}
 	// Claude Code leaves when its input ends; one that doesn't, or that was
-	// given up on, is stopped with all it started. Wait then closes its
-	// output, which ends the reading below.
+	// given up on, is stopped with all it started. On success, shut down in
+	// the background so the caller doesn't wait on Node/Bun teardown after
+	// the usage JSON has already arrived.
+	answered := false
 	defer func() {
-		stdin.Close()
-		exited := make(chan struct{})
-		go func() {
-			cmd.Wait()
-			close(exited)
-		}()
-		select {
-		case <-exited:
-		case <-time.After(claudeExit):
-			killGroup(cmd)
-			<-exited
+		cleanup := func() {
+			_ = stdin.Close()
+			exited := make(chan struct{})
+			go func() {
+				_ = cmd.Wait()
+				close(exited)
+			}()
+			select {
+			case <-exited:
+			case <-time.After(claudeExit):
+				killGroup(cmd)
+				<-exited
+			}
+			if debugPath != "" {
+				_ = os.Remove(debugPath)
+			}
+		}
+		if answered {
+			go cleanup()
+		} else {
+			cleanup()
 		}
 	}()
 
@@ -603,5 +650,6 @@ func askClaude(ctx context.Context, binary, dir string, env []string) (claudeUsa
 			usage.HTTPStatus, usage.RetryAfter = parseClaudeUsageFailure(data)
 		}
 	}
+	answered = true
 	return usage, nil
 }

@@ -13,6 +13,9 @@ struct UsagePopover: View {
     @State private var problem: String?
     @State private var reading = true
 
+    private var currentUsage: Usage? { usage ?? agents.cachedUsage[30] }
+    private var currentLimits: Limits? { limits ?? agents.cachedLimits }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
@@ -20,7 +23,7 @@ struct UsagePopover: View {
                     .font(Fonts.heading(14))
                     .foregroundStyle(Palette.text)
                 Spacer()
-                if let usage {
+                if let usage = currentUsage {
                     Text("\(UsageFormat.money(usage.cost.total)) in 30 days")
                         .font(TextStyle.caption)
                         .monospacedDigit()
@@ -28,7 +31,7 @@ struct UsagePopover: View {
                 }
             }
             Group {
-                if let limits, !limits.agents.isEmpty {
+                if let limits = currentLimits, !limits.agents.isEmpty {
                     PopoverLimits(limits: limits)
                 } else if reading {
                     HStack(spacing: 8) {
@@ -69,14 +72,22 @@ struct UsagePopover: View {
     private func read() async {
         reading = true
         defer { reading = false }
-        async let spent = try? agents.usage(days: 30)
+        // Fetch 30-day spend and plan limits independently so spend renders as
+        // soon as it arrives instead of waiting on the slower limits probe.
+        let usageTask = Task { @MainActor in
+            if let spent = try? await agents.usage(days: 30) {
+                usage = spent
+            }
+        }
+        defer { usageTask.cancel() }
         do {
             limits = try await agents.limits(force: false)
+            problem = nil
         } catch is CancellationError {
         } catch {
-            problem = error.localizedDescription
+            if currentLimits == nil { problem = error.localizedDescription }
         }
-        usage = await spent
+        await usageTask.value
     }
 }
 

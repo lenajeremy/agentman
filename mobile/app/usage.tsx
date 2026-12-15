@@ -33,10 +33,13 @@ import {
 
 type Tab = Metric | "limits";
 
-// The range, tab and computer scope last looked at, kept while the app runs.
+// The range, tab, computer scope, and last-seen summaries/limits, kept while
+// the app runs so reopening Usage shows data immediately while refreshing.
 let lastDays = 30;
 let lastMetric: Tab = "cost";
 let lastDevice: string = ALL_DEVICES;
+let lastUsageByHost: Record<string, Record<number, Usage>> = {};
+let lastLimitsByHost: Record<string, Limits> = {};
 
 export default function UsageScreen() {
   const fleet = useFleet();
@@ -89,16 +92,20 @@ export default function UsageScreen() {
   const targetKey = targetHosts.map(({ host }) => host.id).join("\0");
   const onlineKey = targetHosts.map(({ host }) => `${host.id}:${host.store.daemonOnline ? 1 : 0}`).join("\0");
 
-  // Cached per host id so switching between All and one computer is instant.
-  const [usageByHost, setUsageByHost] = useState<Record<string, Record<number, Usage>>>({});
+  // Cached per host id so switching between All and one computer (or reopening
+  // the Usage screen) is instant while fresh data loads in the background.
+  const [usageByHost, setUsageByHost] = useState<Record<string, Record<number, Usage>>>(() => lastUsageByHost);
   const [usageErrors, setUsageErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const asked = useRef(0);
 
-  const [limitsByHost, setLimitsByHost] = useState<Record<string, Limits>>({});
+  const [limitsByHost, setLimitsByHost] = useState<Record<string, Limits>>(() => lastLimitsByHost);
   const [limitsErrors, setLimitsErrors] = useState<Record<string, string>>({});
   const [readingLimits, setReadingLimits] = useState(false);
   const limitsAsked = useRef(0);
+
+  useEffect(() => { lastUsageByHost = usageByHost; }, [usageByHost]);
+  useEffect(() => { lastLimitsByHost = limitsByHost; }, [limitsByHost]);
 
   const loadLimits = useCallback(async (force: boolean) => {
     const ask = ++limitsAsked.current;

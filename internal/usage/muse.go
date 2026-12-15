@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,8 +51,9 @@ type museLog struct {
 }
 
 type museReader struct {
-	mu   sync.Mutex
-	logs map[string]museLog
+	mu    sync.Mutex
+	logs  map[string]museLog
+	dirty bool
 }
 
 func newMuseReader() *museReader { return &museReader{logs: map[string]museLog{}} }
@@ -61,16 +63,18 @@ func newMuseReader() *museReader { return &museReader{logs: map[string]museLog{}
 func (m *museReader) read(root string, since time.Time) ([]Record, int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	seen := map[string]bool{}
-	var out []Record
-	// kept is where each call by its key is in out, and whether a helper's
-	// own log gave it.
-	type at struct {
-		index  int
-		helper bool
+	type job struct {
+		path    string
+		session string
+		size    int64
+		mod     time.Time
+		helper  bool
+		records []Record
+		bad     bool
 	}
-	kept := map[string]at{}
-	skipped := 0
+	seen := map[string]bool{}
+	var inRange []string
+	var jobs []*job
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			if path == root {
@@ -86,12 +90,65 @@ func (m *museReader) read(root string, since time.Time) ([]Record, int) {
 			return nil
 		}
 		seen[path] = true
+		if info.ModTime().Before(since) {
+			return nil
+		}
+		inRange = append(inRange, path)
 		log, ok := m.logs[path]
 		if !ok || log.size != info.Size() || !log.mod.Equal(info.ModTime()) {
-			records, err := readMuseLog(path, museSession(root, path))
-			log = museLog{size: info.Size(), mod: info.ModTime(), records: records, bad: err != nil, helper: museHelper(root, path)}
-			m.logs[path] = log
+			jobs = append(jobs, &job{
+				path:    path,
+				session: museSession(root, path),
+				size:    info.Size(),
+				mod:     info.ModTime(),
+				helper:  museHelper(root, path),
+			})
 		}
+		return nil
+	})
+	if len(jobs) > 0 {
+		workers := min(runtime.NumCPU(), 8, len(jobs))
+		work := make(chan *job)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				reader := bufio.NewReaderSize(nil, 256<<10)
+				var scratch []byte
+				for j := range work {
+					records, err := readMuseLogWith(j.path, j.session, reader, &scratch)
+					j.records, j.bad = records, err != nil
+				}
+			}()
+		}
+		for _, j := range jobs {
+			work <- j
+		}
+		close(work)
+		wg.Wait()
+		for _, j := range jobs {
+			m.logs[j.path] = museLog{size: j.size, mod: j.mod, records: j.records, bad: j.bad, helper: j.helper}
+		}
+		m.dirty = true
+	}
+	for path := range m.logs {
+		if !seen[path] {
+			delete(m.logs, path)
+			m.dirty = true
+		}
+	}
+	var out []Record
+	// kept is where each call by its key is in out, and whether a helper's
+	// own log gave it.
+	type at struct {
+		index  int
+		helper bool
+	}
+	kept := map[string]at{}
+	skipped := 0
+	for _, path := range inRange {
+		log := m.logs[path]
 		if log.bad {
 			skipped++
 		}
@@ -112,12 +169,6 @@ func (m *museReader) read(root string, since time.Time) ([]Record, int) {
 			}
 			kept[r.Key] = at{len(out), log.helper}
 			out = append(out, r)
-		}
-		return nil
-	})
-	for path := range m.logs {
-		if !seen[path] {
-			delete(m.logs, path)
 		}
 	}
 	return out, skipped
@@ -210,6 +261,12 @@ func museHelper(root, path string) bool {
 // is passed over and reported once, as the rest of the log is still worth
 // counting.
 func readMuseLog(path, session string) ([]Record, error) {
+	reader := bufio.NewReaderSize(nil, 256<<10)
+	var scratch []byte
+	return readMuseLogWith(path, session, reader, &scratch)
+}
+
+func readMuseLogWith(path, session string, reader *bufio.Reader, scratch *[]byte) ([]Record, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -218,9 +275,21 @@ func readMuseLog(path, session string) ([]Record, error) {
 	model, provider := "", "meta"
 	var out []Record
 	var bad error
-	reader := bufio.NewReaderSize(f, 64*1024)
+	reader.Reset(f)
 	for {
-		line, err := reader.ReadBytes('\n')
+		frag, err := reader.ReadSlice('\n')
+		var line []byte
+		if err == bufio.ErrBufferFull {
+			buf := append((*scratch)[:0], frag...)
+			for err == bufio.ErrBufferFull {
+				frag, err = reader.ReadSlice('\n')
+				buf = append(buf, frag...)
+			}
+			*scratch = buf
+			line = buf
+		} else {
+			line = frag
+		}
 		if len(line) > 0 && (bytes.Contains(line, museUsageMark) || bytes.Contains(line, museModelMark) || bytes.Contains(line, museReviewMark)) {
 			var l museLine
 			if json.Unmarshal(line, &l) != nil {

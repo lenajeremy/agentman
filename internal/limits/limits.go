@@ -68,6 +68,19 @@ type Reader struct {
 	// throttled. Cleared early if claudeAuthKey changes (re-login / plan change).
 	claudeRetryAfter time.Time
 	claudeAuthKey    string
+
+	// Cached agy --version verification keyed by binary path, size, and mtime,
+	// plus cached plan tier so non-forced reads avoid spawning extra agy processes.
+	agyVerPath string
+	agyVerSize int64
+	agyVerMod  time.Time
+	agyVerOK   bool
+	agyTier    agyTier
+	agyTierAt  time.Time
+
+	// cachePath, when set via WithCache, persists non-secret limit snapshots
+	// across daemon restarts.
+	cachePath string
 }
 
 // Option configures a Reader.
@@ -77,6 +90,12 @@ type Option func(*Reader)
 // falling back to its rollouts.
 func WithCodexDaemon(ask func(context.Context) (CodexSnapshot, error)) Option {
 	return func(r *Reader) { r.codexDaemon = ask }
+}
+
+// WithCache persists non-secret limits snapshots and cooldown state at path
+// across daemon restarts.
+func WithCache(path string) Option {
+	return func(r *Reader) { r.cachePath = path }
 }
 
 // NewReader reads the limits of the agents under home.
@@ -90,6 +109,7 @@ func NewReader(home string, options ...Option) *Reader {
 	for _, option := range options {
 		option(r)
 	}
+	r.loadCache()
 	return r
 }
 
@@ -112,7 +132,7 @@ func (r *Reader) Read(ctx context.Context, force bool) protocol.Limits {
 	if reading == nil {
 		reading = make(chan struct{})
 		r.reading = reading
-		go r.readAll(reading)
+		go r.readAll(reading, force)
 	}
 	r.mu.Unlock()
 
@@ -129,7 +149,7 @@ func (r *Reader) Read(ctx context.Context, force bool) protocol.Limits {
 }
 
 // readAll reads every agent at once and keeps the answer.
-func (r *Reader) readAll(done chan struct{}) {
+func (r *Reader) readAll(done chan struct{}, force bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 
@@ -146,13 +166,12 @@ func (r *Reader) readAll(done chan struct{}) {
 	}()
 	go func() {
 		defer wg.Done()
-		antigravity = r.readAntigravity(ctx)
+		antigravity = r.readAntigravity(ctx, force)
 	}()
 	wg.Wait()
 
 	agents := []protocol.AgentLimits{}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for _, agent := range []*result{claude, codex, antigravity} {
 		if agent != nil {
 			agents = append(agents, r.remembered(*agent))
@@ -161,6 +180,15 @@ func (r *Reader) readAll(done chan struct{}) {
 	r.answer = protocol.Limits{Agents: agents}
 	r.read = r.now()
 	r.reading = nil
+	cachePath := r.cachePath
+	var snap limitsDiskCache
+	if cachePath != "" {
+		snap = r.snapshotCacheLocked()
+	}
+	r.mu.Unlock()
+	if cachePath != "" {
+		writeLimitsCache(cachePath, snap)
+	}
 	close(done)
 }
 
@@ -199,6 +227,13 @@ func (r *Reader) remembered(agent result) protocol.AgentLimits {
 		last.Plan = agent.Plan
 	}
 	return last
+}
+
+// hasClaudeCooldown reports whether a 429 cooldown is currently active.
+func (r *Reader) hasClaudeCooldown(now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return now.Before(r.claudeRetryAfter)
 }
 
 // claudeCooldown reports whether Anthropic recently rate-limited Claude's

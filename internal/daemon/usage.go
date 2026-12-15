@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
@@ -33,19 +34,28 @@ func (d *Daemon) usageScanner() *usage.Scanner {
 	d.usageOnce.Do(func() {
 		if d.usage == nil {
 			home, _ := os.UserHomeDir()
-			d.usage = usage.NewScanner(home, usage.NewPrices(home))
+			var opts []usage.ScannerOption
+			if home != "" {
+				opts = append(opts, usage.WithCache(filepath.Join(home, ".agentman", "usage-cache.bin")))
+			}
+			d.usage = usage.NewScanner(home, usage.NewPrices(home), opts...)
 		}
 	})
 	return d.usage
 }
 
-// warmUsage reads the last 90 days once, soon after the daemon starts and
-// out of the way of everything else, so the first ask for usage is quick.
+// warmUsage warms the usage scanner soon after the daemon starts so the first
+// click on Usage is already cached in memory and persisted on disk.
 func (d *Daemon) warmUsage(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(30 * time.Second):
+	case <-time.After(3 * time.Second):
 	}
-	d.usageScanner().Summary(ctx, 90, time.Now())
+	scanner := d.usageScanner()
+	scanner.Summary(ctx, 30, time.Now())
+	if ctx.Err() != nil {
+		return
+	}
+	scanner.Summary(ctx, 0, time.Now())
 }

@@ -100,17 +100,25 @@ struct UsageView: View {
         .windowTopBar()
     }
 
+    private var currentUsage: Usage? {
+        reads ? (summaries[days] ?? store.cachedUsage[days]) : summaries[days]
+    }
+
+    private var currentLimits: Limits? {
+        reads ? (limits ?? store.cachedLimits) : limits
+    }
+
     @ViewBuilder private var content: some View {
         if metric == .limits {
             limitsContent
-        } else if let usage = summaries[days] {
+        } else if let usage = currentUsage {
             if usage.tokens.total == 0 {
                 NothingUsed(days: days)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         // A plan running out early, once its limits are read.
-                        if let warning = limits.flatMap({ LimitsFormat.warning($0, now: Date()) }) {
+                        if let warning = currentLimits.flatMap({ LimitsFormat.warning($0, now: Date()) }) {
                             LimitWarning(text: warning) { tab.wrappedValue = .limits }
                         }
                         UsagePage(usage: usage, metric: metric, breakdown: $breakdown, width: width)
@@ -146,7 +154,7 @@ struct UsageView: View {
     }
 
     @ViewBuilder private var limitsContent: some View {
-        if let limits {
+        if let limits = currentLimits {
             if limits.agents.isEmpty {
                 NoLimits()
             } else {
@@ -190,7 +198,7 @@ struct UsageView: View {
             limitsProblem = nil
         } catch is CancellationError {
         } catch {
-            if limits == nil { limitsProblem = error.localizedDescription }
+            if currentLimits == nil { limitsProblem = error.localizedDescription }
         }
     }
 
@@ -205,7 +213,7 @@ struct UsageView: View {
             problem = nil
         } catch is CancellationError {
         } catch {
-            if summaries[asked] == nil { problem = error.localizedDescription }
+            if summaries[asked] == nil && store.cachedUsage[asked] == nil { problem = error.localizedDescription }
         }
     }
 }

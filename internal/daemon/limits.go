@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/limits"
@@ -21,12 +22,17 @@ func (d *Daemon) planLimits(ctx context.Context, req protocol.Request) protocol.
 }
 
 // limitsReader is the one reader of the agents' limits, made when first
-// needed; it keeps its answer for a couple of minutes.
+// needed; it keeps its answer for a couple of minutes and persists its last
+// non-secret snapshot across daemon restarts.
 func (d *Daemon) limitsReader() *limits.Reader {
 	d.limitsOnce.Do(func() {
 		if d.limits == nil {
 			home, _ := os.UserHomeDir()
-			d.limits = limits.NewReader(home, limits.WithCodexDaemon(d.codexLimits))
+			opts := []limits.Option{limits.WithCodexDaemon(d.codexLimits)}
+			if home != "" {
+				opts = append(opts, limits.WithCache(filepath.Join(home, ".agentman", "limits-cache.json")))
+			}
+			d.limits = limits.NewReader(home, opts...)
 		}
 	})
 	return d.limits

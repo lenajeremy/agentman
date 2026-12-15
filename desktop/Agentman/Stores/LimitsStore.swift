@@ -15,6 +15,8 @@ extension AgentsStore {
             throw WorkspaceError(message: message.replacingOccurrences(of: "^daemon: ", with: "", options: .regularExpression))
         }
         guard let limits = reply.limits else { throw WorkspaceError(message: "Couldn't load plan limits from the daemon.") }
+        cachedLimits = limits
+        scheduleUsageAndLimitsCacheSave()
         return limits
     }
 }

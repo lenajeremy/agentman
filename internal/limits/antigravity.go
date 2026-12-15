@@ -35,6 +35,10 @@ const (
 	// agyTierTimeout bounds asking `agy acp` for the signed-in account's
 	// plan tier in an isolated temporary --gemini-dir.
 	agyTierTimeout = 10 * time.Second
+	// agyTierKeep caches the Antigravity plan tier (e.g. Ultra/Pro/Free) across
+	// non-forced checks so regular limits loads don't spawn an extra agy acp
+	// server every two minutes. Forced refreshes always re-check the tier.
+	agyTierKeep = 30 * time.Minute
 	// agyExit is how long `agy acp` is given to leave once stdin closes.
 	agyExit = 2 * time.Second
 	// agyOutputLimit bounds what agy may write.
@@ -93,36 +97,59 @@ type agyBucket struct {
 }
 
 // readAntigravity asks agy, when it is installed.
-func (r *Reader) readAntigravity(ctx context.Context) *result {
+func (r *Reader) readAntigravity(ctx context.Context, force bool) *result {
 	if _, ok := installed("agy"); !ok {
 		return nil
 	}
+	now := r.now()
 	var (
-		usage agyUsage
-		err   error
-		tier  agyTier
-		wg    sync.WaitGroup
+		usage     agyUsage
+		err       error
+		tier      agyTier
+		tierFresh bool
+		fetchTier bool
+		wg        sync.WaitGroup
 	)
+	r.mu.Lock()
+	if !force && (r.agyTier.Name != "" || r.agyTier.ID != "") && !r.agyTierAt.IsZero() && now.Sub(r.agyTierAt) < agyTierKeep {
+		tier = r.agyTier
+	} else if r.antigravityTier != nil {
+		fetchTier = true
+	}
+	r.mu.Unlock()
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		usage, err = r.antigravity(ctx)
 	}()
-	if r.antigravityTier != nil {
+	if fetchTier {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if t, tErr := r.antigravityTier(ctx); tErr == nil {
+			if t, tErr := r.antigravityTier(ctx); tErr == nil && (t.Name != "" || t.ID != "") {
 				tier = t
+				tierFresh = true
 			}
 		}()
 	}
 	wg.Wait()
+	if tierFresh {
+		r.mu.Lock()
+		r.agyTier = tier
+		r.agyTierAt = r.now()
+		r.mu.Unlock()
+	} else if tier.Name == "" && tier.ID == "" {
+		// Fall back to the last known tier if the live tier check failed.
+		r.mu.Lock()
+		tier = r.agyTier
+		r.mu.Unlock()
+	}
 	if usage.Tier.Name == "" && usage.Tier.ID == "" {
 		usage.Tier = tier
 	}
 	plan := antigravityPlanName(usage.Tier)
-	now := r.now()
+	now = r.now()
 	switch {
 	case errors.Is(err, errAgyTooOld):
 		return &result{AgentLimits: protocol.AgentLimits{
@@ -438,13 +465,46 @@ func askAntigravityTier(ctx context.Context, binary string, env []string) (agyTi
 	return newResp.Meta.Antigravity.Tier, nil
 }
 
-// askAntigravity finds agy and asks it.
+// askAntigravity finds agy, verifies its version once per binary fingerprint,
+// and asks for its quotas.
 func (r *Reader) askAntigravity(ctx context.Context) (agyUsage, error) {
 	binary, ok := installed("agy")
 	if !ok {
 		return agyUsage{}, errors.New("limits: agy is not installed")
 	}
-	return askAntigravity(ctx, binary, os.Environ())
+	env := os.Environ()
+	info, statErr := os.Stat(binary)
+	if statErr == nil {
+		r.mu.Lock()
+		cached := r.agyVerPath == binary && r.agyVerSize == info.Size() && r.agyVerMod.Equal(info.ModTime())
+		verOK := r.agyVerOK
+		r.mu.Unlock()
+		if cached {
+			if !verOK {
+				return agyUsage{}, errAgyTooOld
+			}
+			return askAntigravityUsage(ctx, binary, env)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, agyTimeout)
+	defer cancel()
+	version, err := runAgy(ctx, binary, env, "", "--version")
+	if err != nil {
+		return agyUsage{}, err
+	}
+	okVer := agyAnswersInPrint(string(version))
+	if statErr == nil {
+		r.mu.Lock()
+		r.agyVerPath = binary
+		r.agyVerSize = info.Size()
+		r.agyVerMod = info.ModTime()
+		r.agyVerOK = okVer
+		r.mu.Unlock()
+	}
+	if !okVer {
+		return agyUsage{}, errAgyTooOld
+	}
+	return askAntigravityUsage(ctx, binary, env)
 }
 
 // askAntigravity asks agy its version, and when it is new enough, its
@@ -460,6 +520,12 @@ func askAntigravity(ctx context.Context, binary string, env []string) (agyUsage,
 	if !agyAnswersInPrint(string(version)) {
 		return agyUsage{}, errAgyTooOld
 	}
+	return askAntigravityUsage(ctx, binary, env)
+}
+
+func askAntigravityUsage(ctx context.Context, binary string, env []string) (agyUsage, error) {
+	ctx, cancel := context.WithTimeout(ctx, agyTimeout)
+	defer cancel()
 	dir, err := os.MkdirTemp("", "agentman-agy-limits-")
 	if err != nil {
 		return agyUsage{}, err
