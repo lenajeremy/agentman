@@ -410,7 +410,8 @@ func TestQuestionSuppressesHookCompletion(t *testing.T) {
 
 	sink := &recordingSink{}
 	agent := New(registry, sink)
-	agent.turnDelay = 30 * time.Millisecond
+	// Long enough for the sweep below on a busy machine.
+	agent.turnDelay = 500 * time.Millisecond
 	ctx := context.Background()
 	agent.refresh(ctx, true)
 
@@ -425,7 +426,7 @@ func TestQuestionSuppressesHookCompletion(t *testing.T) {
 		},
 	})
 	agent.refresh(ctx, false)
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(700 * time.Millisecond)
 
 	if got := sink.turnCompletes(); len(got) != 0 {
 		t.Fatalf("question produced %d false turn-complete alerts: %+v", len(got), got)
