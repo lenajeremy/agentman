@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -145,7 +144,7 @@ func (r *Registry) Discover(ctx context.Context) ([]protocol.Session, error) {
 
 	all = r.ended.without(all)
 	all = slices.DeleteFunc(all, func(s protocol.Session) bool {
-		return strings.HasPrefix(filepath.Base(s.Cwd), "agentman-sub-")
+		return IsHelperFolder(s.Cwd)
 	})
 	SortSessions(all)
 

@@ -120,7 +120,9 @@ func (r *Registry) Folders(ctx context.Context) (*FolderIndex, error) {
 				failures = append(failures, fmt.Sprintf("%s: %v", kind, err))
 			}
 			for _, folder := range folders {
-				if folder.Path == "" {
+				// Agentman's own short jobs run in temporary folders, a new
+				// one each: most of the recent folders were theirs.
+				if folder.Path == "" || IsHelperFolder(folder.Path) {
 					continue
 				}
 				into := merged[folder.Path]

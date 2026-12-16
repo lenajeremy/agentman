@@ -79,7 +79,7 @@ func (s *ClaudeSource) withoutInfra(ctx context.Context, candidates []claudeCand
 			s.infra[c.key()] = true
 			continue
 		}
-		if strings.HasPrefix(filepath.Base(c.file.Cwd), "agentman-sub-") {
+		if IsHelperFolder(c.file.Cwd) {
 			s.infra[c.key()] = true
 			continue
 		}

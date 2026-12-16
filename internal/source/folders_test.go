@@ -77,3 +77,35 @@ func TestAFolderKeepsHistoryWhoseLiveSessionIsElsewhere(t *testing.T) {
 		t.Fatalf("folder listed %+v", sessions)
 	}
 }
+
+// historyFolders is an adapter whose store names these folders.
+type historyFolders struct {
+	historySource
+	folders []protocol.Folder
+}
+
+func (h historyFolders) Directories(context.Context) ([]protocol.Folder, error) {
+	return h.folders, nil
+}
+
+// Agentman titles and briefs agents by running an agent's CLI in a temporary
+// folder of its own each time. Those folders took most of the recent list, and
+// pushed the user's projects off it.
+func TestAgentmansOwnJobsAreNotProjects(t *testing.T) {
+	registry := NewRegistry()
+	registry.Add(historyFolders{
+		historySource: historySource{plainSource: plainSource{kind: protocol.KindAntigravity}},
+		folders: []protocol.Folder{
+			{Path: "/private/var/folders/x8/T/agentman-sub-3520127110", Agents: 1, LastActivityAt: 30},
+			{Path: "/private/var/folders/x8/T/agentman-sub-4256041909", Agents: 1, LastActivityAt: 20},
+			{Path: "/work/app", Agents: 4, LastActivityAt: 10},
+		},
+	})
+	index, err := registry.Folders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recent := index.Recent(0); len(recent) != 1 || recent[0].Path != "/work/app" {
+		t.Fatalf("recent folders are %v, want only the project", recent)
+	}
+}

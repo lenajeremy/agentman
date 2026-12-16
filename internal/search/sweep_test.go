@@ -215,3 +215,25 @@ func TestOnlyTheOutermostFoldersAreListed(t *testing.T) {
 		t.Fatalf("roots %v", roots)
 	}
 }
+
+func TestDroppedConversationsAreNoLongerFound(t *testing.T) {
+	ctx := context.Background()
+	agents := newFakeAgents()
+	agents.say("claude:mine", "/work/app", 10, protocol.RoleUser, "rename the billing table")
+	agents.say("claude:job", "/tmp/agentman-sub-1", 20, protocol.RoleUser, "title these steps: billing table")
+	indexer := newIndexer(t, agents)
+	if _, err := indexer.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := indexer.Index().Drop(ctx, func(s protocol.Session) bool { return s.Cwd == "/tmp/agentman-sub-1" })
+	if err != nil || dropped != 1 {
+		t.Fatalf("dropped %d, %v; want the one job", dropped, err)
+	}
+	hits, err := indexer.Index().Search(ctx, Query{Text: "billing"}, time.Now())
+	if err != nil || len(hits) != 1 || hits[0].Session.ID != "claude:mine" {
+		t.Fatalf("found %+v, %v; want only the user's conversation", hits, err)
+	}
+	if sessions, messages, err := indexer.Index().Counts(ctx); err != nil || sessions != 1 || messages != 1 {
+		t.Fatalf("%d conversations and %d messages are left, %v; want one of each", sessions, messages, err)
+	}
+}

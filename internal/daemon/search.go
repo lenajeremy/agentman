@@ -49,6 +49,13 @@ func (d *Daemon) runSearch(ctx context.Context) {
 		return
 	}
 	defer index.Close()
+	// Agentman's own short jobs were indexed as conversations until they
+	// were left out of the folders read; those from before go now.
+	if dropped, err := index.Drop(ctx, func(s protocol.Session) bool { return source.IsHelperFolder(s.Cwd) }); err != nil {
+		Logf("search: %v", err)
+	} else if dropped > 0 {
+		Logf("search: dropped %d of Agentman's own jobs", dropped)
+	}
 	indexer := search.NewIndexer(index, searchReader{d}, Logf)
 	d.mu.Lock()
 	d.search = indexer

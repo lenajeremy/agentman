@@ -489,3 +489,44 @@ func (x *Index) Session(ctx context.Context, key string) (protocol.Session, bool
 	session, ok := found[key]
 	return session, ok
 }
+
+// Drop takes out every conversation unwanted says it doesn't want, with its
+// messages, and reports how many went.
+func (x *Index) Drop(ctx context.Context, unwanted func(protocol.Session) bool) (int, error) {
+	rows, err := x.db.QueryContext(ctx, `SELECT key, session FROM sessions`)
+	if err != nil {
+		return 0, err
+	}
+	var keys []string
+	for rows.Next() {
+		var key, blob string
+		if err := rows.Scan(&key, &blob); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		var session protocol.Session
+		if json.Unmarshal([]byte(blob), &session) == nil && unwanted(session) {
+			keys = append(keys, key)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(keys) == 0 {
+		return 0, err
+	}
+	list, _ := json.Marshal(keys)
+	tx, err := x.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	for _, statement := range []string{
+		`DELETE FROM message_text WHERE rowid IN (SELECT id FROM messages WHERE key IN (SELECT value FROM json_each(?)))`,
+		`DELETE FROM messages WHERE key IN (SELECT value FROM json_each(?))`,
+		`DELETE FROM sessions WHERE key IN (SELECT value FROM json_each(?))`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, string(list)); err != nil {
+			return 0, err
+		}
+	}
+	return len(keys), tx.Commit()
+}

@@ -805,7 +805,7 @@ func clipPreview(text string) string {
 // handleHook applies a hook event to session state and rings the phone when a
 // turn completes.
 func (d *Daemon) handleHook(event hook.Event) {
-	if strings.HasPrefix(filepath.Base(event.Payload.Cwd), "agentman-sub-") {
+	if source.IsHelperFolder(event.Payload.Cwd) {
 		return
 	}
 	state, hasState := event.State()
