@@ -61,6 +61,8 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         return values.map { "\($0.key)=\($0.value)" }
     }
 
+    @ObservationIgnored private var exitWatch: DispatchSourceProcess?
+
     func start() {
         exited = false
         exitCode = nil
@@ -71,6 +73,31 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         view.startProcess(executable: shell, args: args, environment: Self.environment,
                           execName: "-" + (shell as NSString).lastPathComponent,
                           currentDirectory: folder.path)
+        watchExit()
+    }
+
+    /// Hears of the shell ending from the system itself. SwiftTerm watches
+    /// for it too, but drops its watch when the shell's output ends: with the
+    /// app busy that came first, and the tab stayed open after `exit`.
+    private func watchExit() {
+        exitWatch?.cancel()
+        exitWatch = nil
+        guard let pid = view.process?.shellPid, pid > 0 else { return }
+        let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        watch.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.view.process?.shellPid == pid else { return }
+                self.exitWatch?.cancel()
+                self.exitWatch = nil
+                guard !self.exited else { return }
+                // Nothing else reaps it once SwiftTerm's watch is gone.
+                var status: Int32 = 0
+                let reaped = waitpid(pid, &status, WNOHANG) == pid
+                self.processTerminated(source: self.view, exitCode: reaped ? status : nil)
+            }
+        }
+        exitWatch = watch
+        watch.activate()
     }
 
     /// A word as a shell reads it back unchanged.
