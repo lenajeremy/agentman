@@ -190,6 +190,8 @@ type Daemon struct {
 	// and sweepFailure the failure written. Only the sweep loop uses them.
 	sweepLogged  time.Time
 	sweepFailure string
+	// sweepWarned is when the apps were last told a sweep failed.
+	sweepWarned time.Time
 
 	// serverWatcher finds the web servers each agent has started, and sharer
 	// turns one into a preview link on request. Both nil until SetServers.
@@ -546,6 +548,9 @@ func (d *Daemon) Run(ctx context.Context, hooks <-chan hook.Event) error {
 	}
 }
 
+// sweepWarnEvery is how often the apps and the log hear that sweeps fail.
+const sweepWarnEvery = time.Minute
+
 // slowSweep is how long a sweep runs before the log says so.
 const slowSweep = 5 * time.Second
 
@@ -583,8 +588,12 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 	d.noteSweep(time.Since(started), err)
 	if err != nil {
 		// Partial results are still worth reporting: one broken adapter must
-		// not blank the user's whole list.
-		_ = d.sink.Send(protocol.Event{Type: protocol.EvtError, Error: err.Error()})
+		// not blank the user's whole list. Said once a minute, not at every
+		// sweep: it goes to every phone, and a failure can last for days.
+		if now := time.Now(); now.Sub(d.sweepWarned) >= sweepWarnEvery {
+			d.sweepWarned = now
+			_ = d.sink.Send(protocol.Event{Type: protocol.EvtError, Error: err.Error()})
+		}
 	}
 
 	found = normalizeDiscoveredSessions(found)
