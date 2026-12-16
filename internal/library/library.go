@@ -499,6 +499,13 @@ func (s *Store) AddPast(project string, past []Running) (bool, error) {
 	return changed, errors.Join(append(failed, s.prune(project))...)
 }
 
+// SavedIn is the project a conversation was last saved under, or "".
+func (s *Store) SavedIn(key string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.entries[key].Project
+}
+
 // Projects is the projects shown, the last used first.
 func (s *Store) Projects() []Project {
 	s.mu.Lock()

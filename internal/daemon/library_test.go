@@ -120,6 +120,7 @@ func (k *desk) start() {
 		Moved:   func(from, to string) { k.moved = append(k.moved, library.Move{From: from, To: to}) },
 		Hidden:  func(project string) bool { return k.hide[project] },
 	})
+	k.d.library.settles = 0 // one sweep is enough, but where a test says
 	k.d.refresh(context.Background(), true)
 }
 
@@ -243,6 +244,54 @@ func TestClosedSessionsStayInTheirProject(t *testing.T) {
 	}
 }
 
+func TestASessionThereForASecondIsNotSaved(t *testing.T) {
+	k := newDesk(t, protocol.KindAntigravity)
+	app := k.folder("app", true)
+	open := k.session("open", app)
+	k.agent.run(open)
+	k.sweep()
+	k.restart()
+	k.d.library.settles = settlesAfter
+	paused := func() map[string]bool {
+		out := map[string]bool{}
+		for _, saved := range k.d.Library().Sessions {
+			out[saved.Session.NativeID] = saved.Paused
+		}
+		return out
+	}
+
+	// An agent starting opens the last conversation, then another's, each
+	// for a moment, before its own.
+	start := time.Now()
+	at := func(after time.Duration, sessions ...protocol.Session) {
+		current := map[string]protocol.Session{}
+		for _, session := range sessions {
+			current[session.ID] = session
+		}
+		k.d.keepLibrary(current, start.Add(after))
+	}
+	job, own := k.session("job", app), k.session("own", app)
+	at(0, open, job)
+	at(3*time.Second, own)
+	if got := paused(); !reflect.DeepEqual(got, map[string]bool{"open": true}) {
+		t.Fatalf("after a moment: %v, want the paused one still paused and no other", got)
+	}
+	// Gone and back, it starts again.
+	at(5*time.Second, own, job)
+	at(12*time.Second, own, job)
+	if got := k.store.SavedIn("antigravity:own") + k.store.SavedIn("antigravity:job"); got != "" {
+		t.Fatalf("saved too soon: %q", got)
+	}
+	at(13*time.Second, own, job)
+	if k.store.SavedIn("antigravity:own") != app || k.store.SavedIn("antigravity:job") != "" {
+		t.Fatal("the one there for ten seconds is saved, the other not yet")
+	}
+	at(14*time.Second, job)
+	if got := paused(); !reflect.DeepEqual(got, map[string]bool{"open": true, "own": false}) {
+		t.Fatalf("at the end: %v, want its own closed", got)
+	}
+}
+
 func TestWhatIsNotAProjectOrASessionIsNotKept(t *testing.T) {
 	k := newDesk(t, protocol.KindClaude)
 	side := k.session("side", k.folder("app", true))
@@ -258,6 +307,7 @@ func TestWhatIsNotAProjectOrASessionIsNotKept(t *testing.T) {
 		k.session("hidden", k.folder(".openclaw/workspace", true)),
 		k.session("temporary", t.TempDir()),
 		k.session("job", k.folder("agentman-sub-12", false)),
+		k.session("limits", k.folder("agentman-agy-limits-12", false)),
 	)
 	k.sweep()
 	if got := k.projects(); len(got) != 0 {

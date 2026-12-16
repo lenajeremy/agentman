@@ -25,6 +25,12 @@ const (
 	// stoppedFor is how long an answer about whether an agent still runs is
 	// good for; asking reads the process table.
 	stoppedFor = 10 * time.Second
+	// settlesAfter is how long a session is there before it is written down.
+	// A check an app makes with an agent's CLI is one for a second, and
+	// Antigravity, starting, opens the last conversation of all before its
+	// own: neither is a session of the user's, and one paused would count as
+	// closed when it went.
+	settlesAfter = 10 * time.Second
 )
 
 // LibraryHooks is what the library needs from around the daemon.
@@ -46,6 +52,11 @@ type libraryKeeper struct {
 	// stopped is the last answers about whether an agent still runs. Only
 	// the sweep uses it.
 	stopped map[string]stoppedAnswer
+	// since is when each session there now was first seen, without a gap,
+	// and settles how long that is before it counts. Only the sweep uses
+	// them.
+	since   map[string]time.Time
+	settles time.Duration
 	failed  string
 }
 
@@ -65,6 +76,7 @@ func (d *Daemon) SetLibrary(store *library.Store, hooks LibraryHooks) {
 	defer d.mu.Unlock()
 	d.library = &libraryKeeper{
 		store: store, hooks: hooks, home: filepath.Clean(home), stopped: map[string]stoppedAnswer{},
+		settles: settlesAfter,
 	}
 }
 
@@ -82,6 +94,7 @@ func (d *Daemon) keepLibrary(sessions map[string]protocol.Session, now time.Time
 	}
 	running := make([]library.Running, 0, len(sessions))
 	asked := make(map[string]stoppedAnswer, len(k.stopped))
+	since := make(map[string]time.Time, len(k.since))
 	for _, session := range sessions {
 		key := conversationKey(session)
 		if key == "" || !keptInLibrary(session) || session.State == protocol.StateEnded {
@@ -97,12 +110,20 @@ func (d *Daemon) keepLibrary(sessions map[string]protocol.Session, now time.Time
 				continue
 			}
 		}
+		first, ok := k.since[key]
+		if !ok {
+			first = now
+		}
+		since[key] = first
+		if now.Sub(first) < k.settles {
+			continue
+		}
 		project := d.projectOf(session.Cwd)
 		running = append(running, library.Running{
 			Key: key, Session: session, Project: project, Keep: k.keeps(project),
 		})
 	}
-	k.stopped = asked
+	k.stopped, k.since = asked, since
 	changed, moves, err := k.store.Observe(running, now)
 	k.note(err)
 	for _, move := range moves {
