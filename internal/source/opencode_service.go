@@ -853,35 +853,44 @@ func OpenCodeMajorVersion(ctx context.Context) int {
 	return version
 }
 
+// startedService is OpenCode 2's service, started when it isn't running. ok
+// is false when this Mac has no OpenCode 2.
+func (s *OpenCodeSource) startedService(ctx context.Context) (base string, ok bool, err error) {
+	services := s.findServices(ctx)
+	if len(services) > 0 {
+		return services[0], true, nil
+	}
+	if OpenCodeMajorVersion(ctx) < 2 {
+		return "", false, nil
+	}
+	start, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(start, "opencode", "service", "start").CombinedOutput(); err != nil {
+		return "", true, fmt.Errorf("source: OpenCode's service did not start: %s", strings.TrimSpace(string(out)))
+	}
+	for attempt := 0; attempt < 50; attempt++ {
+		if services = s.findServices(ctx); len(services) > 0 {
+			return services[0], true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", true, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return "", true, errors.New("source: OpenCode's service did not start")
+}
+
 // StartOpenCodeServiceSession starts a session in dir with prompt on
 // OpenCode 2's service, starting the service first when OpenCode 2 is
 // installed but it is not running. ok is false when this Mac has no
 // OpenCode 2, for OpenCode 1's way instead.
 func StartOpenCodeServiceSession(ctx context.Context, dir, prompt string) (id string, ok bool, err error) {
 	s := &OpenCodeSource{client: &http.Client{Timeout: openCodeTimeout}, serviceFile: openCodeServiceFile()}
-	services := s.findServices(ctx)
-	if len(services) == 0 {
-		if OpenCodeMajorVersion(ctx) < 2 {
-			return "", false, nil
-		}
-		start, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(start, "opencode", "service", "start").CombinedOutput(); err != nil {
-			return "", true, fmt.Errorf("source: OpenCode's service did not start: %s", strings.TrimSpace(string(out)))
-		}
-		for attempt := 0; len(services) == 0; attempt++ {
-			if attempt == 50 {
-				return "", true, errors.New("source: OpenCode's service did not start")
-			}
-			select {
-			case <-ctx.Done():
-				return "", true, ctx.Err()
-			case <-time.After(200 * time.Millisecond):
-			}
-			services = s.findServices(ctx)
-		}
+	base, ok, err := s.startedService(ctx)
+	if !ok || err != nil {
+		return "", ok, err
 	}
-	base := services[0]
 	password, _ := s.servicePassword(base)
 	var created struct {
 		Data struct {

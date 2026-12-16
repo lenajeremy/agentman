@@ -131,6 +131,9 @@ type OpenCodeSource struct {
 	// pastSessions.
 	pastMu     sync.RWMutex
 	pastRoutes map[string]openCodeSession
+	// reopened is when a session was brought back (see Reopen), by its own
+	// id; guarded by pastMu.
+	reopened map[string]time.Time
 	// store reads OpenCode's own database when no server is running. See
 	// opencode_store.go.
 	store *openCodeStore
@@ -745,7 +748,7 @@ func (s *OpenCodeSource) Discover(ctx context.Context) ([]protocol.Session, erro
 			if updated == 0 {
 				updated = item.Time.Created
 			}
-			if updated < cutoff {
+			if !s.listedSince(item, cutoff) {
 				continue
 			}
 
@@ -932,11 +935,7 @@ func (s *OpenCodeSource) snapshotAt(ctx context.Context, base string, cutoff int
 	// made sessions in any other directory look idle and hid their questions.
 	directories := make(map[string]struct{})
 	for _, item := range listed {
-		updated := item.Time.Updated
-		if updated == 0 {
-			updated = item.Time.Created
-		}
-		if updated >= cutoff {
+		if s.listedSince(item, cutoff) {
 			directories[item.directory()] = struct{}{}
 		}
 	}
