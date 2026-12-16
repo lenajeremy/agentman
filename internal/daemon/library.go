@@ -118,7 +118,7 @@ func (d *Daemon) keepLibrary(sessions map[string]protocol.Session, now time.Time
 		if now.Sub(first) < k.settles {
 			continue
 		}
-		project := d.projectOf(session.Cwd)
+		project := d.stillIn(k.store.SavedIn(key), d.projectOf(session.Cwd))
 		running = append(running, library.Running{
 			Key: key, Session: session, Project: project, Keep: k.keeps(project),
 		})
@@ -171,6 +171,19 @@ func (d *Daemon) projectOf(cwd string) string {
 		return real
 	}
 	return filepath.Clean(cwd)
+}
+
+// stillIn is the project of a session by its folder now, given the one it was
+// saved under: an agent that moves into a folder of its project, outside any
+// repository, is still in that project, and doesn't make the folder another.
+func (d *Daemon) stillIn(saved, now string) string {
+	if saved == "" || !strings.HasPrefix(now, saved+"/") {
+		return now
+	}
+	if d.projects != nil && d.projects.lookup(now) != "" {
+		return now // a repository of its own
+	}
+	return saved
 }
 
 // keeps reports whether a project is one to save. Temporary folders, the

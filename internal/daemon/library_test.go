@@ -292,6 +292,37 @@ func TestASessionThereForASecondIsNotSaved(t *testing.T) {
 	}
 }
 
+func TestAnAgentThatMovesIntoASubfolderKeepsItsProject(t *testing.T) {
+	k := newDesk(t, protocol.KindClaude)
+	notes, ios, repo := k.folder("notes", false), k.folder("notes/ios", false), k.folder("notes/site", true)
+	one := k.session("one", notes)
+	k.agent.run(one)
+	k.sweep()
+	one.Cwd = ios
+	k.agent.run(one)
+	k.sweep()
+	if got := k.projects(); !reflect.DeepEqual(got, []string{"notes"}) {
+		t.Fatalf("projects = %v, want only the one it started in", got)
+	}
+	k.restart()
+	if got := k.d.Library().Sessions; len(got) != 1 || !got[0].Paused || got[0].Project != notes || got[0].Session.Cwd != ios {
+		t.Fatalf("paused: %+v", got)
+	}
+
+	// Into a repository, it is in that one; started in the subfolder, that
+	// is its project.
+	one.Cwd = repo
+	k.agent.run(one, k.session("two", ios))
+	k.sweep()
+	got := map[string]bool{}
+	for _, name := range k.projects() {
+		got[name] = true
+	}
+	if want := map[string]bool{"notes": true, "notes/ios": true, "notes/site": true}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("projects = %v, want %v", got, want)
+	}
+}
+
 func TestWhatIsNotAProjectOrASessionIsNotKept(t *testing.T) {
 	k := newDesk(t, protocol.KindClaude)
 	side := k.session("side", k.folder("app", true))
