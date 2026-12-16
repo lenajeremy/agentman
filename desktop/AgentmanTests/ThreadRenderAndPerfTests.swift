@@ -478,7 +478,8 @@ final class ThreadRenderAndPerfTests: XCTestCase {
     func testTypingInHeavyThreadStaysFastAndSavesDraft() throws {
         let folder = try makeFolder()
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let session = Session(id: "type-bench", kind: "claude", name: "type-bench", cwd: folder, state: .idle, inject: "tmux", lastActivityAt: now)
+        // An id of its own: a draft is kept, and the next run would type after it.
+        let session = Session(id: "type-bench-\(UUID().uuidString)", kind: "claude", name: "type-bench", cwd: folder, state: .idle, inject: "tmux", lastActivityAt: now)
         let client = DaemonClient(socketPath: "/nonexistent/agentman-type.sock")
         client.answer = { [session] request in
             if request.type == .listSessions {
@@ -497,6 +498,7 @@ final class ThreadRenderAndPerfTests: XCTestCase {
             return DaemonEvent(type: "error")
         }
         let store = AgentsStore(client: client)
+        defer { store.saveDraft("", for: session.id); store.writeDrafts() }
         store.statusChanged(.connected)
         var sEv = DaemonEvent(type: "sessions"); sEv.sessions = [session]; store.apply(sEv)
         var msgs: [Message] = []

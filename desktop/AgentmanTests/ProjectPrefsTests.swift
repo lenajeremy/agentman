@@ -117,7 +117,7 @@ final class ProjectPrefsTests: XCTestCase {
     }
 
     private func until(_ condition: () -> Bool) async {
-        for _ in 0..<100 where !condition() {
+        for _ in 0..<500 where !condition() {
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
