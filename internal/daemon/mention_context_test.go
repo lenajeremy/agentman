@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,14 +21,30 @@ type mentionTestSource struct {
 	injected []struct{ id, text string }
 	launched []struct{ cwd, prompt string }
 	nextID   string
+	// pages is the session each page read was of, in turn.
+	pages []string
 }
 
 func (s *mentionTestSource) Kind() protocol.Kind { return s.kind }
 func (s *mentionTestSource) Discover(context.Context) ([]protocol.Session, error) {
 	return s.sessions, nil
 }
-func (s *mentionTestSource) Page(_ context.Context, id, _ string, _ int) (protocol.Page, error) {
-	return protocol.NewPage(id, s.messages[id], "", false), nil
+
+// Page reads back from the end, a page at a time, as the real adapters do.
+func (s *mentionTestSource) Page(_ context.Context, id, before string, limit int) (protocol.Page, error) {
+	s.pages = append(s.pages, id)
+	all := s.messages[id]
+	end := len(all)
+	if before != "" {
+		at, _ := strconv.Atoi(before)
+		end = min(at, end)
+	}
+	start := max(0, end-limit)
+	page := append([]protocol.Message(nil), all[start:end]...)
+	if start == 0 {
+		return protocol.NewPage(id, page, "", false), nil
+	}
+	return protocol.NewPage(id, page, strconv.Itoa(start), true), nil
 }
 func (s *mentionTestSource) Follow(ctx context.Context, _ string, _ chan<- []protocol.Message) error {
 	<-ctx.Done()

@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
@@ -22,7 +20,11 @@ import (
 //     when switching back to an earlier provider) and stitching the timeline.
 
 const (
-	handoffMaxPages     = 15
+	handoffMaxPages = 15
+	// handoffClosingPages is how far back the message a segment closed at is
+	// looked for, when its agent has had the thread again since: ten
+	// thousand messages.
+	handoffClosingPages = 250
 	handoffBudgetBytes  = 16 * 1024
 	handoffOpeningBytes = 1400
 	handoffTurnBytes    = 2200
@@ -30,7 +32,7 @@ const (
 
 	handoffBlockOpen  = "<agentman-handoff"
 	handoffBlockClose = "</agentman-handoff>"
-	handoffCursorPref = "hcur:"
+	handoffCursorPref = "hpos:"
 )
 
 type handoffTurn struct {
@@ -811,123 +813,4 @@ func handoffDividerText(fromKind, toKind protocol.Kind, toModel, mode string) st
 		return "Switched back to " + target
 	}
 	return fmt.Sprintf("Switched from %s to %s", kindDisplayName(fromKind), target)
-}
-
-// fetchStitchedMessages returns a unified chronological page across all
-// provider segments of an in-place handed-off thread, inserting NoticeHandoff
-// dividers at each boundary. Returns handled=false for ordinary single-provider
-// sessions so they follow the direct registry path with zero overhead.
-func (d *Daemon) fetchStitchedMessages(ctx context.Context, sessionID, before string, limit int) (protocol.Page, bool, error) {
-	thread := d.links.handoffThreadFor(sessionID)
-	if thread == nil || len(thread.Segments) <= 1 {
-		return protocol.Page{}, false, nil
-	}
-
-	type segBatch struct {
-		seg  handoffSegment
-		msgs []protocol.Message
-	}
-	batches := make([]segBatch, len(thread.Segments))
-	for i, seg := range thread.Segments {
-		msgs, err := d.readSegmentMessages(ctx, seg)
-		if err != nil && i == len(thread.Segments)-1 && len(msgs) == 0 {
-			// Active segment might still be initializing on disk right after launch;
-			// still return earlier segments + divider so the thread never blanks.
-			msgs = nil
-		}
-		batches[i] = segBatch{seg: seg, msgs: msgs}
-	}
-
-	// Build stitched timeline with monotonic timestamps that preserve the active
-	// (last) segment's exact IDs and timestamps for seamless live Follow dedupe.
-	var timeline []protocol.Message
-	var floorTs int64
-	lastIdx := len(batches) - 1
-
-	for i, b := range batches {
-		isLast := i == lastIdx
-		if i > 0 {
-			prev := batches[i-1].seg
-			divTs := b.seg.StartedAt
-			if divTs == 0 {
-				divTs = time.Now().UnixMilli()
-			}
-			// Anchor the divider strictly right after the outgoing segment's
-			// last message when available so it stays stable before and after
-			// the new provider writes its first message (even if the new
-			// provider records whole-second timestamps).
-			if floorTs > 0 && floorTs+1 < divTs {
-				divTs = floorTs + 1
-			}
-			// If the active segment already has messages with timestamps earlier
-			// than divTs (or clock skew), anchor divTs right before its first message
-			// and shift earlier frozen timestamps back cleanly.
-			if isLast && len(b.msgs) > 0 && b.msgs[0].Ts > 0 && divTs >= b.msgs[0].Ts {
-				divTs = b.msgs[0].Ts - 1
-			}
-			if floorTs >= divTs {
-				if isLast && len(b.msgs) > 0 && b.msgs[0].Ts > 0 {
-					shift := floorTs - (divTs - 1)
-					for j := range timeline {
-						timeline[j].Ts -= shift
-					}
-					floorTs -= shift
-				} else {
-					divTs = floorTs + 1
-				}
-			}
-			if isLast {
-				d.setHandoffFloor(sessionID, divTs)
-			}
-			timeline = append(timeline, protocol.Message{
-				ID:        fmt.Sprintf("handoff-div:%s:%d", thread.ThreadID, i),
-				SessionID: sessionID,
-				Role:      protocol.RoleSystem,
-				Ts:        divTs,
-				Text:      handoffDividerText(prev.Kind, b.seg.Kind, b.seg.Model, b.seg.Mode),
-				Notice:    protocol.NoticeHandoff,
-				Handoff: &protocol.HandoffNotice{
-					FromKind: prev.Kind,
-					ToKind:   b.seg.Kind,
-					ToModel:  b.seg.Model,
-					Mode:     b.seg.Mode,
-				},
-			})
-			floorTs = divTs
-		}
-
-		for _, m := range b.msgs {
-			m.SessionID = sessionID
-			if !isLast {
-				m.ID = fmt.Sprintf("hseg:%d:%s", i, m.ID)
-				if m.Ts <= floorTs {
-					m.Ts = floorTs + 1
-				}
-			}
-			if m.Ts > floorTs {
-				floorTs = m.Ts
-			}
-			timeline = append(timeline, m)
-		}
-	}
-
-	end := len(timeline)
-	if before != "" {
-		if strings.HasPrefix(before, handoffCursorPref) {
-			if idx, err := strconv.Atoi(strings.TrimPrefix(before, handoffCursorPref)); err == nil && idx >= 0 && idx < end {
-				end = idx
-			}
-		} else {
-			// Unknown cursor format: no older items.
-			end = 0
-		}
-	}
-	start := max(0, end-limit)
-	slice := append([]protocol.Message(nil), timeline[start:end]...)
-	hasMore := start > 0
-	nextCursor := ""
-	if hasMore {
-		nextCursor = handoffCursorPref + strconv.Itoa(start)
-	}
-	return protocol.NewPage(sessionID, slice, nextCursor, hasMore), true, nil
 }
