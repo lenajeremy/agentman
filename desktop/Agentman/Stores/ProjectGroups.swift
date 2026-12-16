@@ -10,7 +10,10 @@ struct ProjectGroup: Identifiable, Equatable, Sendable {
     /// A folder in it, for starting a new task there: a checkout of its own
     /// when one of its agents works in one, otherwise the first agent's.
     let folder: String
+    /// Its agents, running or paused.
     var sessions: [Session]
+    /// The sessions that closed in it, the last at work first.
+    var closed: [Session] = []
     /// Which of the tile colours it has: its own among the projects shown.
     var colour = 0
 }
@@ -23,7 +26,12 @@ enum ProjectGroups {
     /// The agents by project, the projects by name. Within one, the agents
     /// keep the order they came in: pinned, what needs you, what works, then
     /// the rest, as the sections sort them.
-    static func make(_ sessions: [Session], root: (String) -> String = RepositoryRoots.root) -> [ProjectGroup] {
+    ///
+    /// The projects saved are there with or without an agent in them, and
+    /// the sessions closed under theirs; one closed in a project that isn't
+    /// shown brings nothing back.
+    static func make(_ sessions: [Session], saved: [SavedProject] = [], closed: [Session] = [],
+                     root: (String) -> String = RepositoryRoots.root) -> [ProjectGroup] {
         var order: [String] = []
         var groups: [String: ProjectGroup] = [:]
         for session in sessions {
@@ -36,6 +44,12 @@ enum ProjectGroups {
                 groups[place.id] = ProjectGroup(id: place.id, name: place.name, folder: session.cwd, sessions: [session])
             }
         }
+        for project in saved where groups[project.id] == nil {
+            order.append(project.id)
+            groups[project.id] = ProjectGroup(id: project.id, name: ProjectGroups.project(of: project.id, root: root).name,
+                                              folder: project.id, sessions: [])
+        }
+        for session in closed { groups[project(of: session.cwd, root: root).id]?.closed.append(session) }
         // A copy that couldn't be traced to its checkout joins the one
         // checkout here with its repository's name, if there is one.
         for id in order where id.hasPrefix("copies:") {
@@ -43,6 +57,7 @@ enum ProjectGroups {
             let homes = order.filter { !$0.hasPrefix("copies:") && ($0 as NSString).lastPathComponent.lowercased() == repo }
             guard homes.count == 1, let home = homes.first, let copies = groups[id] else { continue }
             groups[home]?.sessions.insert(contentsOf: copies.sessions, at: 0)
+            groups[home]?.closed.append(contentsOf: copies.closed)
             groups[id] = nil
         }
         let sorted = order.compactMap { id -> ProjectGroup? in
@@ -50,7 +65,7 @@ enum ProjectGroups {
             // New tasks start in a checkout of the project, not in one
             // agent's worktree, when the project has one.
             if let checkout = group.sessions.first(where: { Worktrees.parts(of: $0.cwd) == nil }) {
-                group = ProjectGroup(id: group.id, name: group.name, folder: root(checkout.cwd), sessions: group.sessions)
+                group = ProjectGroup(id: group.id, name: group.name, folder: root(checkout.cwd), sessions: group.sessions, closed: group.closed)
             }
             return group
         }
@@ -92,10 +107,30 @@ enum ProjectGroups {
         return (id, ProjectPrefs.nameSnapshot[id] ?? name)
     }
 
+    /// How many of a project's closed sessions show before "Show more".
+    static let closedShown = 3
+
+    /// The closed sessions a project shows: the last few, or all of them
+    /// once asked for more.
+    static func closedRows(_ group: ProjectGroup, all: Bool) -> [Session] {
+        all ? group.closed : Array(group.closed.prefix(closedShown))
+    }
+
+    /// What ran in the project filtered to before, the latest first: one
+    /// conversation once, as one paused or closed lately is in the folder's
+    /// recorded history too.
+    static func earlier(in group: ProjectGroup?, archived: [Session], recorded: [Session]) -> [Session] {
+        var seen = Set((group?.sessions ?? []).map(\.conversation))
+        let all = archived + (group?.closed ?? []) + recorded
+        return all.filter { seen.insert($0.conversation).inserted }
+            .sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
+    }
+
     /// The order the agents show in, top to bottom, for the arrow keys:
-    /// each project open, then the earlier ones if shown.
-    static func shown(groups: [ProjectGroup], closed: Set<String>, earlier: [Session]?) -> [Session] {
-        groups.flatMap { closed.contains($0.id) ? [] : $0.sessions } + (earlier ?? [])
+    /// each project open, its closed sessions under its agents, then the
+    /// earlier ones if shown.
+    static func shown(groups: [ProjectGroup], closed: Set<String>, expanded: Set<String> = [], earlier: [Session]?) -> [Session] {
+        groups.flatMap { closed.contains($0.id) ? [] : $0.sessions + closedRows($0, all: expanded.contains($0.id)) } + (earlier ?? [])
     }
 }
 
@@ -110,6 +145,13 @@ enum RepositoryRoots {
         let found = real(search(folder))
         cache.set(folder, found)
         return found
+    }
+
+    /// The project of a folder that may be gone since, as a worktree
+    /// removed after its session: nothing on disk says it any more.
+    static func remember(_ folder: String, project: String) {
+        guard cache.get(folder) == nil, !FileManager.default.fileExists(atPath: folder) else { return }
+        cache.set(folder, project)
     }
 
     /// A folder by its real path, through any link to it, as the daemon

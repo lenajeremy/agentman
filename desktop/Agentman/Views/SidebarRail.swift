@@ -18,10 +18,11 @@ struct SidebarRail: View {
     static let tile: CGFloat = 40
 
     var body: some View {
-        let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
+        let sections = SidebarSections.make(store.sidebarSessions, choices: store.sidebarChoices)
         let prefs = ProjectPrefs.shared
         let _ = prefs.revision
-        let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+        let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active,
+                                        saved: store.library?.projects ?? [], closed: store.resting.shelved(choices: store.sidebarChoices))
             .filter { !prefs.hidden.contains($0.id) }
         VStack(spacing: 10) {
             // Under the window's buttons.
@@ -277,7 +278,7 @@ struct ProjectRailTile: View {
     /// The project holds the agent that is open.
     private var holdsSelection: Bool {
         guard case .agent(let id) = store.selection else { return false }
-        return group.sessions.contains { $0.id == id }
+        return (group.sessions + group.closed).contains { $0.id == id }
     }
 
     /// The most pressing mark among its agents: one needs you, one works,
@@ -316,7 +317,7 @@ private struct ProjectPopover: View {
                     .font(Fonts.sans(14, .semibold))
                     .foregroundStyle(Palette.text)
                 Spacer(minLength: 12)
-                Text(group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
+                Text(group.sessions.isEmpty ? "No tasks" : group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.faint)
             }
@@ -332,6 +333,19 @@ private struct ProjectPopover: View {
                             .lineLimit(1)
                         Spacer(minLength: 10)
                         TaskMark(session: session)
+                    }
+                }
+            }
+            // What closed there last, as in the open sidebar.
+            ForEach(ProjectGroups.closedRows(group, all: false)) { session in
+                PopoverRow { store.selection = .agent(session.id); close() } label: {
+                    HStack(spacing: 9) {
+                        AgentMark(kind: session.kind, size: 13, muted: true)
+                        Text(session.name)
+                            .font(Fonts.sans(13.5))
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
                 }
             }

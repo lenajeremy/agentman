@@ -14,9 +14,15 @@ struct Sidebar: View {
     /// The project whose name is being edited in place.
     @State private var renamingProject: String?
     @AppStorage(Sidebar.closedKey) private var closedProjects = ""
+    /// The projects showing every closed session, not the last few.
+    @State private var expanded: Set<String> = Sidebar.pictureExpanded
+    /// The project about to be taken off, with paused sessions in it.
+    @State private var removing: ProjectGroup?
 
     /// For pictures: the filter's menu open.
     nonisolated(unsafe) static var pictureFilterMenu = false
+    /// For pictures: the projects showing every closed session.
+    nonisolated(unsafe) static var pictureExpanded: Set<String> = []
 
     // Its width as T3 Code's: dragged, kept, double-click for the default;
     // never so wide that the conversation is squeezed.
@@ -39,12 +45,15 @@ struct Sidebar: View {
     var body: some View {
         // The whole list, whatever was typed in search before: searching is
         // ⌘K's now.
-        let sections = SidebarSections.make(store.sessions, choices: store.sidebarChoices)
+        let sections = SidebarSections.make(store.sidebarSessions, choices: store.sidebarChoices)
         // Pinned agents first in their project. Names and pictures the user
         // set show at once.
         let prefs = ProjectPrefs.shared
         let _ = prefs.revision
-        let live = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active)
+        // Every project saved, with an agent in it or not, and the last
+        // sessions closed there in grey.
+        let live = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active,
+                                      saved: store.library?.projects ?? [], closed: store.resting.shelved(choices: store.sidebarChoices))
         let filter = store.projectFilter
         // Unfiltered, every project at work but the hidden; filtered, the
         // one, hidden or not, with what ran there before.
@@ -55,12 +64,13 @@ struct Sidebar: View {
                                 sessions: [], colour: ProjectGroups.colourIndex(for: filter.id))
         }
         let earlier = filter.map { filter in
-            sections.archived.filter { ProjectGroups.project(of: $0.cwd).id == filter.id }
-                + (store.earlierByProject[filter.id] ?? []).filter { !$0.isHiddenFromLists }
+            ProjectGroups.earlier(
+                in: chosen, archived: sections.archived.filter { ProjectGroups.project(of: $0.cwd).id == filter.id },
+                recorded: (store.earlierByProject[filter.id] ?? []).filter { !$0.isHiddenFromLists })
         } ?? []
         let closed = closed
         let order = chosen.map { $0.sessions.map(\.id) + earlier.map(\.id) }
-            ?? ProjectGroups.shown(groups: groups, closed: closed, earlier: nil).map(\.id)
+            ?? ProjectGroups.shown(groups: groups, closed: closed, expanded: expanded, earlier: nil).map(\.id)
         List {
             if let group = chosen {
                 ProjectHeader(group: group, open: true, renaming: $renamingProject) {}
@@ -85,7 +95,16 @@ struct Sidebar: View {
                             projectMenu(group)
                         }
                     if !closed.contains(group.id) {
+                        let all = expanded.contains(group.id)
                         ForEach(group.sessions) { row($0) }
+                        ForEach(ProjectGroups.closedRows(group, all: all)) { row($0) }
+                        if group.closed.count > ProjectGroups.closedShown {
+                            MoreRow(hidden: group.closed.count - ProjectGroups.closedShown, open: all) {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    if all { expanded.remove(group.id) } else { expanded.insert(group.id) }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -99,6 +118,18 @@ struct Sidebar: View {
             await store.loadFolders()
             let known = store.folders.map(\.path).filter { ProjectGroups.project(of: $0).id == filter.id }
             await store.loadEarlier(project: filter.id, folders: [filter.folder] + (chosen?.sessions.map(\.cwd) ?? []) + known)
+        }
+        .confirmationDialog(
+            removing.map { "Remove \($0.name) from the sidebar?" } ?? "",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
+        ) {
+            Button("Remove", role: .destructive) {
+                if let id = removing?.id { Task { await store.removeProject(id) } }
+                removing = nil
+            }
+            Button("Cancel", role: .cancel) { removing = nil }
+        } message: {
+            Text("Its paused sessions go with it. Their conversations and the folder stay on your Mac, and the project comes back when you start a task there.")
         }
         .onMoveCommand { move($0, ids: order) }
         .scrollContentBackground(.hidden)
@@ -148,7 +179,7 @@ struct Sidebar: View {
             }
         }
         .overlay {
-            if store.sessions.isEmpty, store.status == .connected, filter == nil {
+            if store.sessions.isEmpty, live.isEmpty, store.status == .connected, filter == nil {
                 if Look.site {
                     EmptySidebar { store.selection = .newAgent }
                         .padding(.top, 90)
@@ -174,7 +205,7 @@ struct Sidebar: View {
         ) {
             ProjectTile(group: group, size: 22)
         } trailing: {
-            MenuHeaderPill(text: group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
+            MenuHeaderPill(text: group.sessions.isEmpty ? "No tasks" : group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
         }
     }
 
@@ -201,6 +232,13 @@ struct Sidebar: View {
             DropMenuRow("Show Project", glyph: .eye) { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, false) } }
         } else {
             DropMenuRow("Hide Project", glyph: .eyeOff) { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
+        }
+        // Saved until it is removed. Not with an agent running in it, which
+        // would keep it there.
+        if store.library?.projects.contains(where: { $0.id == group.id }) == true, group.sessions.allSatisfy(\.isPaused) {
+            DropMenuRow("Remove from Sidebar", glyph: .trash, role: .destructive) {
+                if group.sessions.isEmpty { Task { await store.removeProject(group.id) } } else { removing = group }
+            }
         }
     }
 
@@ -235,10 +273,18 @@ struct Sidebar: View {
                 ) {
                     AgentMark(kind: session.kind, size: 17)
                 } trailing: {
-                    MenuHeaderPill.status(session.state)
+                    if session.isPaused { MenuHeaderPill(text: "Paused") } else { MenuHeaderPill.status(session.state) }
                 }
             } content: {
                 DropMenuSection("Thread")
+                if store.revivable(session) {
+                    DropMenuRow("Resume", glyph: .history) {
+                        Task {
+                            store.selection = .agent(session.id)
+                            store.actionError[session.id] = await store.resume(session.id)
+                        }
+                    }
+                }
                 DropMenuRow("Rename…", glyph: .annotatePen) { store.renaming = session.id }
                 if let own = session.originalName {
                     DropMenuRow("Reset name", glyph: .undo, subtitle: "“\(own)”") {
@@ -270,7 +316,7 @@ struct Sidebar: View {
                 }
                 // Agentman speaks for the agents while it is on;
                 // this one can speak for itself as well.
-                if store.manager.on {
+                if store.manager.on, session.state != .ended {
                     DropMenuToggle(
                         title: "Notify about this agent",
                         glyph: .bell,
@@ -288,6 +334,10 @@ struct Sidebar: View {
                         set: { on in NotificationPolicy.setMuted(session.cwd, !on) }
                     )
                 )
+                if session.isPaused {
+                    DropMenuDivider()
+                    DropMenuRow("Close Session", glyph: .xCircle) { Task { store.actionError[session.id] = await store.end(session.id) } }
+                }
                 if AgentThreadView.endable(session) {
                     DropMenuDivider()
                     DropMenuRow("End Session…", glyph: .xCircle, role: .destructive) { store.confirmEnd = session.id }
@@ -572,10 +622,12 @@ private struct ProjectHeader: View {
                 if group.sessions.contains(where: { AgentsStore.filterState($0) == .waitingInput }) {
                     Circle().fill(Palette.needsYou).frame(width: 7, height: 7)
                 }
-                Text(String(group.sessions.count))
-                    .font(TextStyle.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(Palette.faint)
+                if !group.sessions.isEmpty {
+                    Text(String(group.sessions.count))
+                        .font(TextStyle.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.faint)
+                }
             }
             VectorIcon(glyph: .forward, size: 10.5)
                 .foregroundStyle(Palette.faint)
@@ -630,7 +682,7 @@ struct ProjectTile: View {
     }
 
     private var logo: NSImage? {
-        for session in group.sessions {
+        for session in group.sessions + group.closed {
             if let image = FolderLogos.image(cwd: session.cwd, icon: session.folderIcon) { return image }
         }
         return nil
@@ -656,6 +708,33 @@ private struct EarlierHeading: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Under a project's last closed sessions: the rest of them.
+private struct MoreRow: View {
+    let hidden: Int
+    let open: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: toggle) {
+            Text(open ? "Show less" : "Show \(hidden) more")
+                .font(Fonts.sans(12.5))
+                .foregroundStyle(hovering ? Palette.text : Palette.faint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Under the names, past the agents' logos.
+                .padding(.leading, TaskRow.indent + 21)
+                .frame(height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+        .listRowBackground(Color.clear)
+        .accessibilityLabel(open ? "Show fewer closed sessions" : "Show \(hidden) more closed sessions")
     }
 }
 
@@ -696,7 +775,7 @@ private struct TaskRow: View {
 
     var body: some View {
         // Archived, its colour goes grey with the rest of it.
-        let archived = store.isArchived(session)
+        let archived = store.isArchived(session) || (session.state == .ended && !session.isPaused)
         let tint = AgentColors.color(for: session, by: colorBy).map { archived ? Palette.faint : $0 }
         HStack(spacing: 8) {
             AgentMark(kind: session.kind, size: 13, muted: archived)
@@ -705,7 +784,7 @@ private struct TaskRow: View {
             } else {
                 Text(session.name)
                     .font(Fonts.sans(13.5, selected ? .medium : .regular))
-                    .foregroundStyle(session.state == .ended || archived ? Palette.muted : Palette.text)
+                    .foregroundStyle(archived ? Palette.muted : Palette.text)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -758,6 +837,7 @@ private struct TaskRow: View {
         if AgentsStore.filterState(session) == .waitingInput {
             return session.question?.title ?? session.question?.prompt ?? "Waiting for your answer"
         }
+        if session.isPaused { return "\(session.name): paused. Open it and send a message to continue." }
         if let limit = session.limit, session.state != .busy { return limit.label }
         if session.state == .busy { return "\(session.name): working" }
         if session.originalName != nil { return "Renamed from “\(session.originalName ?? "")”" }
@@ -777,6 +857,8 @@ struct TaskMark: View {
             if AgentsStore.filterState(session) == .waitingInput {
                 Circle().fill(Palette.needsYou).frame(width: 7, height: 7)
                     .accessibilityLabel("Needs you")
+            } else if session.isPaused {
+                PausedMark()
             } else if session.state == .busy {
                 Loader(size: 10)
                     .accessibilityLabel("Working")

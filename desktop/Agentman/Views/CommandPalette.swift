@@ -239,9 +239,11 @@ struct CommandPalette: View {
         }
 
         // Tasks: those that need you first, then those working, then the
-        // latest; each with how it stands.
-        let rank: (Session) -> Int = { AgentsStore.filterState($0) == .waitingInput ? 0 : $0.state == .busy ? 1 : 2 }
-        let tasks = store.sessions.filter { !$0.isHiddenFromLists }.sorted {
+        // latest, then those paused and closed; each with how it stands.
+        let rank: (Session) -> Int = {
+            AgentsStore.filterState($0) == .waitingInput ? 0 : $0.state == .busy ? 1 : $0.isPaused ? 3 : $0.state == .ended ? 4 : 2
+        }
+        let tasks = (store.sidebarSessions + store.resting.closed).filter { !$0.isHiddenFromLists }.sorted {
             (rank($0), -($0.lastActivityAt ?? 0)) < (rank($1), -($1.lastActivityAt ?? 0))
         }
         for session in tasks {
@@ -327,6 +329,7 @@ struct CommandPalette: View {
         if AgentsStore.filterState(session) == .waitingInput { return ("needs you", Palette.needsYouText) }
         if session.state == .busy { return ("working", Palette.muted) }
         if session.limit != nil { return ("out of usage", Palette.errorText) }
+        if session.isPaused { return ("paused", Palette.faint) }
         if session.state == .ended { return ("ended", Palette.faint) }
         return (session.lastActivity.map { Relative.short($0) }, Palette.faint)
     }

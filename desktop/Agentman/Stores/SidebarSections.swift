@@ -62,7 +62,8 @@ nonisolated struct SidebarSections: Equatable, Sendable {
         let active = session.lastActivity ?? .distantPast
         if let at = choices.archived[session.id] { return active <= at }
         if let at = choices.unarchived[session.id], active <= at { return false }
-        if session.state == .ended { return true }
+        // Paused, it is as idle as it was when the Mac stopped.
+        if session.state == .ended, !session.isPaused { return true }
         return now.timeIntervalSince(active) > archiveAfter
     }
 

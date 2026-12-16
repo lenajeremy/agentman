@@ -22,6 +22,11 @@ final class AgentsStore {
     /// Whether the daemon has listed its sessions yet: until then, an empty
     /// list says nothing about which agents are running.
     private(set) var sessionsLoaded = false
+    /// The projects and sessions the daemon keeps through restarts; nil from
+    /// a daemon that keeps none. See SavedSessions.
+    var library: SavedLibrary?
+    /// The sessions in it that aren't running.
+    private(set) var resting = RestingSessions()
     private(set) var daemonInfo: DaemonInfo?
     /// The phones and tablets that have reached this Mac; nil until the
     /// daemon has said.
@@ -244,7 +249,21 @@ final class AgentsStore {
     // MARK: - Reading
 
     func session(_ id: String) -> Session? {
-        sessions.first { $0.id == id } ?? pastSessions.first { $0.id == id } ?? foundSessions[id]
+        sessions.first { $0.id == id } ?? resting.session(id) ?? pastSessions.first { $0.id == id } ?? foundSessions[id]
+    }
+
+    /// Reads the library against the sessions running now.
+    func settleResting() {
+        let now = RestingSessions.make(library, running: sessions)
+        if now != resting { resting = now }
+        if sessions.contains(where: now.has) { sessions.removeAll(where: now.has) }
+    }
+
+    /// Asks for the sessions running now, all of them.
+    func relist() {
+        Task {
+            if let event = try? await client.request(DaemonRequest(.listSessions)) { apply(event) }
+        }
     }
 
     /// The conversation that took over from this one in its terminal (/clear,
@@ -1147,6 +1166,15 @@ final class AgentsStore {
         setup.connectionChanged(status)
         guard status == .connected else { return }
         Task {
+            // First what isn't running, so a restart's paused sessions are
+            // there as the running ones arrive. A daemon from before it kept
+            // them answers with an error.
+            if let saved = try? await client.request(DaemonRequest(.library)).library {
+                adopt(saved)
+            } else if library != nil {
+                library = nil
+                settleResting()
+            }
             if let event = try? await client.request(DaemonRequest(.listSessions)) {
                 apply(event)
             }
@@ -1175,6 +1203,7 @@ final class AgentsStore {
         case "sessions":
             let before = sessions
             sessions = (event.sessions ?? []).sorted(by: Self.boardOrder)
+            settleResting()
             lastActivities.removeAll(keepingCapacity: true)
             for session in sessions {
                 if let at = session.lastActivityAt { lastActivities[session.id] = at }
@@ -1220,6 +1249,7 @@ final class AgentsStore {
                 sessions.append(session)
             }
             sessions.sort(by: Self.boardOrder)
+            if library != nil { settleResting() }
             if let at = session.lastActivityAt { lastActivities[session.id] = at } else { lastActivities.removeValue(forKey: session.id) }
             activities[session.id]?.update(session.lastActivityAt)
             // What the open agent finishes while on screen is seen as it lands,
@@ -1242,6 +1272,8 @@ final class AgentsStore {
                 ProjectPrefs.shared.apply(prefs)
                 adoptChoices(prefs)
             }
+        case "library":
+            if let saved = event.library { adopt(saved) }
         case "device_paired":
             if let device = event.device { notifier.devicePaired(DeviceLabel.name(device)) }
         case "messages":

@@ -733,13 +733,14 @@ struct AgentThreadView: View {
                         .padding(.bottom, Self.offersTakeOver(session) || Self.resumable(session) ? 10 : 0)
                 }
                 let hasStagedSwitch = store.pendingProviderSwitch[session.id] != nil
-                if Self.resumable(session), !hasStagedSwitch {
+                let revivable = store.revivable(session)
+                if revivable, !hasStagedSwitch {
+                    // A message carries it on; or it is started without one.
+                    RestingNote(session: session, resuming: resuming) { resume() }
+                }
+                if Self.resumable(session), !revivable, !hasStagedSwitch {
                     ResumeBar(session: session, resuming: resuming, stillRunning: store.stillRunning.contains(session.id)) {
-                        resuming = true
-                        Task {
-                            store.actionError[session.id] = await store.resume(session.id)
-                            resuming = false
-                        }
+                        resume()
                     }
                 } else if Self.offersTakeOver(session), !hasStagedSwitch {
                     // Started in a terminal: taken over, it is messaged here.
@@ -793,7 +794,7 @@ struct AgentThreadView: View {
         }
         // `@` offers files, threads and projects; `#` offers pull requests.
         .task(id: "\(session.id)\0\(session.cwd)") {
-            if editorMentions == nil, session.canReceive, FileManager.default.fileExists(atPath: session.cwd) {
+            if editorMentions == nil, session.canReceive || store.revivable(session), FileManager.default.fileExists(atPath: session.cwd) {
                 folderMentions = FileMentions.folder(session.cwd)
             }
             if let activeMentions = mentions {
@@ -801,7 +802,7 @@ struct AgentThreadView: View {
                 activeMentions.threadsProvider = { [store] in
                     var seen: Set<String> = [currentId]
                     var list: [MentionThread] = []
-                    for s in (store.sessions + store.pastSessions) where !s.isHiddenFromLists {
+                    for s in (store.sidebarSessions + store.resting.closed + store.pastSessions) where !s.isHiddenFromLists {
                         if seen.insert(s.id).inserted {
                             list.append(MentionThread(
                                 id: s.id, name: s.name, kind: s.kind, cwd: s.cwd,
@@ -814,7 +815,7 @@ struct AgentThreadView: View {
                 activeMentions.projectsProvider = { [store] in
                     var seen: Set<String> = []
                     var list: [MentionProject] = []
-                    for group in ProjectGroups.make(store.sessions.filter { !$0.isHiddenFromLists }) {
+                    for group in ProjectGroups.make(store.sidebarSessions.filter { !$0.isHiddenFromLists }, saved: store.library?.projects ?? []) {
                         if seen.insert(group.folder).inserted {
                             list.append(MentionProject(id: group.id, name: group.name, folder: group.folder))
                         }
@@ -853,13 +854,21 @@ struct AgentThreadView: View {
             }
         }
         // Images dropped anywhere on the conversation wait in the box.
-        .onDrop(of: [.fileURL, .image], isTargeted: Binding(get: { dropping }, set: { dropping = $0 && session.canReceive })) { providers in
-            guard session.canReceive else { return false }
+        .onDrop(of: [.fileURL, .image], isTargeted: Binding(get: { dropping }, set: { dropping = $0 && (session.canReceive || store.revivable(session)) })) { providers in
+            guard session.canReceive || store.revivable(session) else { return false }
             Task { @MainActor in
                 let found = await Attachments.from(providers: providers, files: true)
                 composer.appendAttachments(found)
             }
             return true
+        }
+    }
+
+    private func resume() {
+        resuming = true
+        Task {
+            store.actionError[session.id] = await store.resume(session.id)
+            resuming = false
         }
     }
 
@@ -899,7 +908,8 @@ struct AgentThreadView: View {
 
     /// Muse reopens in place: the daemon lists the session again, and
     /// nothing starts.
-    private static let resumableKinds: Set<String> = ["claude", "codex", "cursor-cli", "kiro", "antigravity", "muse"]
+    /// OpenCode's service is started when it isn't running.
+    private static let resumableKinds: Set<String> = ["claude", "codex", "cursor-cli", "kiro", "antigravity", "muse", "opencode"]
 
     /// An ended session its agent can reopen, as the phone decides it.
     static func resumable(_ session: Session) -> Bool {
@@ -915,6 +925,9 @@ struct AgentThreadView: View {
     /// What the title says about a thread that can't be talked to: ended, or
     /// only watched; nil for the rest.
     nonisolated static func stateLabel(_ session: Session) -> (text: String, help: String)? {
+        if session.isPaused {
+            return ("Paused", "It was open when your Mac or Agentman stopped. Nothing is running. Send a message to continue.")
+        }
         if session.state == .ended {
             return ("Ended", "This session has ended. The transcript is read-only.")
         }
@@ -1087,7 +1100,7 @@ private struct ThreadComposerBar: View {
     }
 
     var body: some View {
-        let canAcceptInput = session.canReceive || stagedSwitch != nil
+        let canAcceptInput = session.canReceive || stagedSwitch != nil || store.revivable(session)
         Composer(
             mentions: mentions,
             text: $composer.draft,
@@ -1137,6 +1150,7 @@ private struct ThreadComposerBar: View {
         if let staged = stagedSwitch {
             return "Message \(AgentName.of(staged.kind)) to continue this thread"
         }
+        if store.revivable(session) { return "Message \(AgentName.of(session.kind)) to continue" }
         if !session.canReceive {
             if session.state == .ended { return "This session has ended" }
             // Muse lets one client drive a session: a terminal has this one.
@@ -1247,6 +1261,14 @@ private struct ThreadComposerBar: View {
                     images: images,
                     references: mentionRefs
                 ) {
+                    store.actionError[session.id] = problem
+                } else {
+                    composer.draft = ""
+                    composer.attachments = []
+                    if !quoted.isEmpty { quotes.wrappedValue = [] }
+                }
+            } else if store.revivable(session) {
+                if let problem = await store.revive(session.id, with: message, images: images, references: mentionRefs) {
                     store.actionError[session.id] = problem
                 } else {
                     composer.draft = ""
@@ -1407,6 +1429,49 @@ private struct TakeOverBar: View {
         }
         .padding(14)
         .edged(18, depth: 3)
+    }
+}
+
+/// Over the message box of a session that isn't running: that writing to it
+/// starts it again, and the way to start it without.
+struct RestingNote: View {
+    let session: Session
+    let resuming: Bool
+    let resume: () -> Void
+
+    var body: some View {
+        HStack(spacing: 7) {
+            if session.isPaused { PausedMark() }
+            Text(session.isPaused ? "Paused. Send a message to continue." : "Ended. Send a message to continue.")
+                .font(TextStyle.caption)
+                .foregroundStyle(Palette.muted)
+            Spacer(minLength: 8)
+            if resuming {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Resume without a message", action: resume)
+                    .buttonStyle(.plain)
+                    .font(TextStyle.captionMedium)
+                    .foregroundStyle(Palette.textSecondary)
+                    .help("Start the agent again and leave it waiting")
+            }
+        }
+        .frame(height: 20)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 7)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Two bars: a session that stopped with the Mac, and can be carried on.
+struct PausedMark: View {
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(0..<2, id: \.self) { _ in Capsule().frame(width: 2, height: 8) }
+        }
+        .foregroundStyle(Palette.muted)
+        .accessibilityElement()
+        .accessibilityLabel("Paused")
     }
 }
 

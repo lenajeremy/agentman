@@ -171,7 +171,7 @@ struct NewAgentView: View {
                 let m = FileMentions.folder(folder)
                 let targetFolder = folder
                 m.threadsProvider = { [store] in
-                    store.sessions.filter { !$0.isHiddenFromLists }.map {
+                    (store.sidebarSessions + store.resting.closed).filter { !$0.isHiddenFromLists }.map {
                         MentionThread(id: $0.id, name: $0.name, kind: $0.kind, cwd: $0.cwd,
                                       project: ProjectGroups.project(of: $0.cwd).name)
                     }
@@ -179,7 +179,7 @@ struct NewAgentView: View {
                 m.projectsProvider = { [store] in
                     var seen: Set<String> = []
                     var list: [MentionProject] = []
-                    for group in ProjectGroups.make(store.sessions.filter { !$0.isHiddenFromLists }) {
+                    for group in ProjectGroups.make(store.sidebarSessions.filter { !$0.isHiddenFromLists }, saved: store.library?.projects ?? []) {
                         if seen.insert(group.folder).inserted {
                             list.append(MentionProject(id: group.id, name: group.name, folder: group.folder))
                         }

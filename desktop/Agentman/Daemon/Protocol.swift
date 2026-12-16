@@ -69,6 +69,10 @@ enum RequestType: String, Codable, Sendable {
     case changePrefs = "change_prefs"
     case projectPicture = "project_picture"
     case seedPrefs = "seed_prefs"
+    /// The projects agents have worked in and the sessions not running now,
+    /// kept through restarts; taking a project off it.
+    case library
+    case removeProject = "remove_project"
     /// Which relay this Mac reaches its phones through; whether an address
     /// answers as one; switching to it.
     case relay
@@ -287,6 +291,8 @@ struct DaemonEvent: Codable, Sendable {
     /// The prefs, on "prefs", whenever they change.
     var prefs: Prefs?
     var projectPicture: ProjectPicture?
+    /// The saved projects and sessions, on "library", whenever they change.
+    var library: SavedLibrary?
     /// The relay in use, or one checked, on "relay".
     var relay: RelayInfo?
     /// The device that has just paired, on "device_paired".
@@ -687,6 +693,28 @@ struct ProjectPref: Codable, Sendable, Equatable {
     /// Names the picture; a new one each time it is replaced.
     var picture: String?
     var hidden: Bool?
+}
+
+/// Every project agents have worked in, and the sessions in them that aren't
+/// running: the daemon keeps both, so a restart loses neither.
+struct SavedLibrary: Codable, Sendable, Equatable {
+    var projects: [SavedProject]
+    var sessions: [SavedSession]
+}
+
+struct SavedProject: Codable, Sendable, Equatable {
+    /// The project's key, as ProjectGroup's: its repository's folder.
+    var id: String
+    /// When an agent was last at work in it, in milliseconds.
+    var usedAt: Int64
+}
+
+struct SavedSession: Codable, Sendable, Equatable {
+    var session: Session
+    var project: String
+    /// It was open until the Mac or Agentman stopped; otherwise it closed.
+    var paused: Bool?
+    var closedAt: Int64?
 }
 
 struct PrefsChange: Codable, Sendable, Equatable {
@@ -1472,6 +1500,9 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
     /// Set when an in-place cross-provider handoff moved this thread onto
     /// another active session so lists keep one row per thread.
     var supersededBy: String?
+    /// It was open when the Mac or Agentman stopped, and a message carries
+    /// it on. Set by the app, from the daemon's library.
+    var paused: Bool?
 
     static func == (lhs: Session, rhs: Session) -> Bool {
         lhs.id == rhs.id && lhs.state == rhs.state && lhs.name == rhs.name &&
@@ -1483,7 +1514,7 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
             lhs.servers == rhs.servers && lhs.folderIcon == rhs.folderIcon &&
             lhs.inject == rhs.inject && lhs.handoff == rhs.handoff && lhs.limit == rhs.limit &&
             lhs.parentSessionId == rhs.parentSessionId && lhs.relation == rhs.relation &&
-            lhs.supersededBy == rhs.supersededBy
+            lhs.supersededBy == rhs.supersededBy && lhs.paused == rhs.paused
     }
 
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -1498,6 +1529,13 @@ struct Session: Codable, Sendable, Identifiable, Hashable {
             && supersededBy == other.supersededBy
     }
 
+    /// The conversation's own id, the same in any window and after it ends.
+    var conversation: String {
+        guard let nativeId, !nativeId.isEmpty else { return id }
+        return "\(kind):\(nativeId)"
+    }
+
+    var isPaused: Bool { paused == true }
     var isSideChat: Bool { relation == "side" }
     var isFork: Bool { relation == "fork" }
     var isHandoff: Bool { relation == "handoff" }
