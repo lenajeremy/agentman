@@ -47,6 +47,9 @@ type ocFake struct {
 	requests     []ocCapturedRequest
 	failSession  bool
 	scopePending bool
+	// gone is a folder deleted since a session ran in it: OpenCode 2 answers
+	// what is asked of it with a 404 of its own.
+	gone string
 	// providers is the /config/providers answer; empty serves a 404.
 	providers map[string]any
 }
@@ -129,12 +132,19 @@ func (f *ocFake) start(t *testing.T) *httptest.Server {
 		if title == "" {
 			title = "checkout"
 		}
-		json.NewEncoder(w).Encode([]map[string]any{{
+		listed := []map[string]any{{
 			"id": f.id(), "slug": "checkout", "projectID": "project-1",
 			"directory": f.dir(), "title": title, "version": "1.18.15",
 			"model": map[string]any{"id": "big-pickle", "providerID": "opencode"},
 			"time":  map[string]any{"created": time.Now().UnixMilli(), "updated": time.Now().UnixMilli()},
-		}})
+		}}
+		if f.gone != "" {
+			listed = append(listed, map[string]any{
+				"id": "ses_gone", "directory": f.gone, "title": "from a deleted folder",
+				"time": map[string]any{"created": time.Now().UnixMilli(), "updated": time.Now().UnixMilli()},
+			})
+		}
+		json.NewEncoder(w).Encode(listed)
 	})
 	mux.HandleFunc("/session/status", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -200,7 +210,14 @@ func (f *ocFake) start(t *testing.T) *httptest.Server {
 		f.capture(r)
 		json.NewEncoder(w).Encode(true)
 	})
-	server := httptest.NewServer(mux)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.gone != "" && r.URL.Query().Get("directory") == f.gone {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]any{"_tag": "LocationNotFoundError", "message": "Location not found: " + f.gone})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	return server
 }
@@ -528,6 +545,26 @@ func TestOpenCodeScopesQuestionsToTheSessionDirectory(t *testing.T) {
 	if got := fake.lastRequest().query; !strings.Contains(got, "directory=%2FUsers%2Fme%2Fother-project") {
 		t.Fatalf("reply query = %q, want the session directory", got)
 	}
+}
+
+// One deleted folder used to fail the whole reading, every second, and every
+// OpenCode session stood still or went missing with it.
+func TestOpenCodeADeletedFolderCostsNoOtherSession(t *testing.T) {
+	fake := &ocFake{
+		directory: "/work/app", scopePending: true, gone: "/work/deleted",
+		statuses: map[string]any{"ses_1": map[string]any{"type": "busy"}},
+	}
+	src := NewOpenCodeSource(fake.start(t).URL)
+	sessions, err := src.Discover(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range sessions {
+		if session.ID == "opencode:ses_1" && session.State == protocol.StateBusy {
+			return
+		}
+	}
+	t.Fatalf("the session at work was lost to another's deleted folder: %+v", sessions)
 }
 
 func TestOpenCodeScopesStatusToTheSessionDirectory(t *testing.T) {

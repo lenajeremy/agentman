@@ -400,6 +400,9 @@ func (s *OpenCodeSource) send(
 	if resp.StatusCode >= 300 {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		message := strings.TrimSpace(string(detail))
+		if resp.StatusCode == http.StatusNotFound && strings.Contains(message, "LocationNotFoundError") {
+			return resp.Header, fmt.Errorf("opencode: %s %s: %w", method, path, errOpenCodeFolderGone)
+		}
 		if message != "" {
 			return resp.Header, fmt.Errorf("opencode: %s %s: %s: %s", method, path, resp.Status, message)
 		}
@@ -421,6 +424,10 @@ func (s *OpenCodeSource) send(
 	}
 	return resp.Header, nil
 }
+
+// errOpenCodeFolderGone is OpenCode 2's answer about a folder a session ran
+// in that is no longer on disk.
+var errOpenCodeFolderGone = errors.New("the folder is no longer there")
 
 // OpenCodePortSpan is how many ports from the default this will look across.
 //
@@ -968,7 +975,11 @@ func (s *OpenCodeSource) snapshotAt(ctx context.Context, base string, cutoff int
 		go func() {
 			defer wait.Done()
 			for job := range jobs {
-				if _, err := s.doAt(ctx, base, http.MethodGet, job.path, nil, job.out); err != nil {
+				_, err := s.doAt(ctx, base, http.MethodGet, job.path, nil, job.out)
+				// Nothing can be running or asked in a folder that was
+				// deleted, and it must not cost every other session its
+				// news: one deleted folder used to fail the whole reading.
+				if err != nil && !errors.Is(err, errOpenCodeFolderGone) {
 					errs[job.scopeIndex*3+job.requestIndex] = fmt.Errorf(
 						"%s%s: %w", base, job.path, err,
 					)
