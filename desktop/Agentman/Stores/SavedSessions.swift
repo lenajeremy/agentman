@@ -2,7 +2,7 @@ import Foundation
 
 /// The sessions that aren't running, from the daemon's library: those open
 /// when the Mac or Agentman stopped are paused, and stay in the sidebar where
-/// they were; the rest closed, and show in grey under their project.
+/// they were; the rest closed, and show once filtered to their project.
 nonisolated struct RestingSessions: Equatable, Sendable {
     var paused: [Session] = []
     var closed: [Session] = []
@@ -31,17 +31,10 @@ nonisolated struct RestingSessions: Equatable, Sendable {
         paused.first { $0.id == id } ?? closed.first { $0.id == id }
     }
 
-    /// What the sidebar lists under the projects' agents: what closed, and
-    /// what was paused so long ago that it would be archived were it running.
-    /// Archived by hand, a session is out of it.
-    func shelved(choices: SidebarSections.Choices, now: Date = .now) -> [Session] {
-        (closed + paused.filter { SidebarSections.isArchived($0, choices: choices, now: now) })
-            .filter { session in
-                guard !session.isHiddenFromLists else { return false }
-                guard let at = choices.archived[session.id] else { return true }
-                return (session.lastActivity ?? .distantPast) > at
-            }
-            .sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
+    /// What closed, for the project it was in: the sidebar lists it when
+    /// filtered to that project, beside what is archived there.
+    var listedClosed: [Session] {
+        closed.filter { !$0.isHiddenFromLists }.sorted { ($0.lastActivityAt ?? 0) > ($1.lastActivityAt ?? 0) }
     }
 }
 

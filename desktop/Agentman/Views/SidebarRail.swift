@@ -22,7 +22,7 @@ struct SidebarRail: View {
         let prefs = ProjectPrefs.shared
         let _ = prefs.revision
         let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active,
-                                        saved: store.library?.projects ?? [], closed: store.resting.shelved(choices: store.sidebarChoices))
+                                        saved: store.library?.projects ?? [], closed: store.resting.listedClosed)
             .filter { !prefs.hidden.contains($0.id) }
         VStack(spacing: 10) {
             // Under the window's buttons.
@@ -333,19 +333,6 @@ private struct ProjectPopover: View {
                             .lineLimit(1)
                         Spacer(minLength: 10)
                         TaskMark(session: session)
-                    }
-                }
-            }
-            // What closed there last, as in the open sidebar.
-            ForEach(ProjectGroups.closedRows(group, all: false)) { session in
-                PopoverRow { store.selection = .agent(session.id); close() } label: {
-                    HStack(spacing: 9) {
-                        AgentMark(kind: session.kind, size: 13, muted: true)
-                        Text(session.name)
-                            .font(Fonts.sans(13.5))
-                            .foregroundStyle(Palette.muted)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
                     }
                 }
             }

@@ -12,7 +12,8 @@ struct ProjectGroup: Identifiable, Equatable, Sendable {
     let folder: String
     /// Its agents, running or paused.
     var sessions: [Session]
-    /// The sessions that closed in it, the last at work first.
+    /// The sessions that closed in it, the last at work first: not listed
+    /// among the projects, only when the sidebar is filtered to this one.
     var closed: [Session] = []
     /// Which of the tile colours it has: its own among the projects shown.
     var colour = 0
@@ -107,15 +108,6 @@ enum ProjectGroups {
         return (id, ProjectPrefs.nameSnapshot[id] ?? name)
     }
 
-    /// How many of a project's closed sessions show before "Show more".
-    static let closedShown = 3
-
-    /// The closed sessions a project shows: the last few, or all of them
-    /// once asked for more.
-    static func closedRows(_ group: ProjectGroup, all: Bool) -> [Session] {
-        all ? group.closed : Array(group.closed.prefix(closedShown))
-    }
-
     /// What ran in the project filtered to before, the latest first: one
     /// conversation once, as one paused or closed lately is in the folder's
     /// recorded history too.
@@ -127,10 +119,9 @@ enum ProjectGroups {
     }
 
     /// The order the agents show in, top to bottom, for the arrow keys:
-    /// each project open, its closed sessions under its agents, then the
-    /// earlier ones if shown.
-    static func shown(groups: [ProjectGroup], closed: Set<String>, expanded: Set<String> = [], earlier: [Session]?) -> [Session] {
-        groups.flatMap { closed.contains($0.id) ? [] : $0.sessions + closedRows($0, all: expanded.contains($0.id)) } + (earlier ?? [])
+    /// each project open, then the earlier ones if shown.
+    static func shown(groups: [ProjectGroup], closed: Set<String>, earlier: [Session]?) -> [Session] {
+        groups.flatMap { closed.contains($0.id) ? [] : $0.sessions } + (earlier ?? [])
     }
 }
 

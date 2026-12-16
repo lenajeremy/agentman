@@ -84,17 +84,19 @@ final class SavedSessionsTests: XCTestCase {
         XCTAssertEqual(sections.archived.map(\.id), ["claude:b"])
     }
 
-    func testLongPausedIsListedWithTheClosed() {
-        let resting = RestingSessions.make(library(paused: [session("claude:new", days: 1), session("claude:old", days: 5)],
-                                                   closed: [session("claude:shut", days: 2), session("claude:older", days: 9)]), running: [])
-        XCTAssertEqual(resting.shelved(choices: .init()).map(\.id), ["claude:shut", "claude:old", "claude:older"])
+    /// Archived before the Mac went off, by hand or by itself, a session is
+    /// no more in the way after: it was not one left open.
+    func testArchivedIsNotBroughtBackAsPaused() {
+        let resting = RestingSessions.make(library(paused: [session("claude:new", days: 1), session("claude:old", days: 5),
+                                                            session("claude:put-away", days: 1)]), running: [])
+        let sections = SidebarSections.make(resting.paused, choices: .init(archived: ["claude:put-away": .now]))
+        XCTAssertEqual(sections.active.map(\.id), ["claude:new"])
+        XCTAssertEqual(Set(sections.archived.map(\.id)), ["claude:old", "claude:put-away"])
     }
 
-    func testArchivedByHandIsOutOfTheClosed() {
-        let resting = RestingSessions.make(library(paused: [session("claude:p", days: 1)], closed: [session("claude:c", days: 1)]), running: [])
-        XCTAssertEqual(resting.shelved(choices: .init(archived: ["claude:p": .now, "claude:c": .now])), [])
-        let before = Date(timeIntervalSinceNow: -5 * 86_400)
-        XCTAssertEqual(resting.shelved(choices: .init(archived: ["claude:c": before])).map(\.id), ["claude:c"], "at work since")
+    func testWhatClosedIsListedLatestFirst() {
+        let resting = RestingSessions.make(library(closed: [session("claude:older", days: 9), session("claude:shut", days: 2)]), running: [])
+        XCTAssertEqual(resting.listedClosed.map(\.id), ["claude:shut", "claude:older"])
     }
 
     func testSavedProjectsShowWithNothingRunning() {
@@ -108,14 +110,11 @@ final class SavedSessionsTests: XCTestCase {
         XCTAssertFalse(groups.contains { $0.id == "/r/removed" }, "what closed doesn't bring a removed project back")
     }
 
-    func testAFewClosedShowUntilAskedForMore() {
-        let closed = (0..<5).map { session("claude:c\($0)") }
-        let group = ProjectGroup(id: "/r/shop", name: "shop", folder: "/r/shop", sessions: [session("claude:a")], closed: closed)
-        XCTAssertEqual(ProjectGroups.closedRows(group, all: false).count, 3)
-        XCTAssertEqual(ProjectGroups.shown(groups: [group], closed: [], earlier: nil).map(\.id),
-                       ["claude:a", "claude:c0", "claude:c1", "claude:c2"])
-        XCTAssertEqual(ProjectGroups.shown(groups: [group], closed: [], expanded: ["/r/shop"], earlier: nil).count, 6)
-        XCTAssertEqual(ProjectGroups.shown(groups: [group], closed: ["/r/shop"], expanded: ["/r/shop"], earlier: nil), [])
+    func testClosedShowOnlyWhenFilteredToTheirProject() {
+        let group = ProjectGroup(id: "/r/shop", name: "shop", folder: "/r/shop", sessions: [session("claude:a")],
+                                 closed: [session("claude:c0"), session("claude:c1", days: 4)])
+        XCTAssertEqual(ProjectGroups.shown(groups: [group], closed: [], earlier: nil).map(\.id), ["claude:a"])
+        XCTAssertEqual(ProjectGroups.earlier(in: group, archived: [], recorded: []).map(\.id), ["claude:c0", "claude:c1"])
     }
 
     func testFilteredAConversationIsListedOnce() {
@@ -244,7 +243,6 @@ extension SiteShotsTests {
         defer {
             ThemeChoice.shared.theme = theme
             UserDefaults.standard.set(folded, forKey: Sidebar.hiddenKey)
-            Sidebar.pictureExpanded = []
             SidebarRail.pictureProject = nil
         }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -306,11 +304,11 @@ extension SiteShotsTests {
             }
         }
         ThemeChoice.shared.theme = .classic
-        Sidebar.pictureExpanded = [ProjectGroups.project(of: try restarted().folders["storefront"]!.path).id]
-        let more = try restarted()
-        more.store.selection = .agent("claude:c0")
-        try shoot(ContentView(), size: size, dark: false, store: more.store, to: shots.appendingPathComponent("restart-more.png"))
-        Sidebar.pictureExpanded = []
+        // Filtered to a project: what closed there too.
+        let one = try restarted()
+        one.store.projectFilter = ProjectFilter(folder: one.folders["storefront"]!.path)
+        one.store.selection = .agent("claude:c0")
+        try shoot(ContentView(), size: size, dark: false, store: one.store, to: shots.appendingPathComponent("restart-one-project.png"))
         // Straight after the Mac starts: nothing runs at all.
         let nothing = try restarted(running: false)
         nothing.store.selection = .manager

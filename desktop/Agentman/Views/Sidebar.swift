@@ -14,15 +14,11 @@ struct Sidebar: View {
     /// The project whose name is being edited in place.
     @State private var renamingProject: String?
     @AppStorage(Sidebar.closedKey) private var closedProjects = ""
-    /// The projects showing every closed session, not the last few.
-    @State private var expanded: Set<String> = Sidebar.pictureExpanded
     /// The project about to be taken off, with paused sessions in it.
     @State private var removing: ProjectGroup?
 
     /// For pictures: the filter's menu open.
     nonisolated(unsafe) static var pictureFilterMenu = false
-    /// For pictures: the projects showing every closed session.
-    nonisolated(unsafe) static var pictureExpanded: Set<String> = []
 
     // Its width as T3 Code's: dragged, kept, double-click for the default;
     // never so wide that the conversation is squeezed.
@@ -50,10 +46,10 @@ struct Sidebar: View {
         // set show at once.
         let prefs = ProjectPrefs.shared
         let _ = prefs.revision
-        // Every project saved, with an agent in it or not, and the last
-        // sessions closed there in grey.
+        // Every project saved, with an agent in it or not. What closed there
+        // or is archived shows only when filtered to it.
         let live = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active,
-                                      saved: store.library?.projects ?? [], closed: store.resting.shelved(choices: store.sidebarChoices))
+                                      saved: store.library?.projects ?? [], closed: store.resting.listedClosed)
         let filter = store.projectFilter
         // Unfiltered, every project at work but the hidden; filtered, the
         // one, hidden or not, with what ran there before.
@@ -70,7 +66,7 @@ struct Sidebar: View {
         } ?? []
         let closed = closed
         let order = chosen.map { $0.sessions.map(\.id) + earlier.map(\.id) }
-            ?? ProjectGroups.shown(groups: groups, closed: closed, expanded: expanded, earlier: nil).map(\.id)
+            ?? ProjectGroups.shown(groups: groups, closed: closed, earlier: nil).map(\.id)
         List {
             if let group = chosen {
                 ProjectHeader(group: group, open: true, renaming: $renamingProject) {}
@@ -88,23 +84,18 @@ struct Sidebar: View {
                 }
             } else {
                 ForEach(groups) { group in
-                    ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) { toggle(group.id) }
+                    // With nothing in it to fold, a project opens on what
+                    // ran there before.
+                    ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) {
+                        if group.sessions.isEmpty { store.projectFilter = ProjectFilter(folder: group.folder) } else { toggle(group.id) }
+                    }
                         .agentContextMenu(width: 262) {
                             projectMenuHeader(group)
                         } content: {
                             projectMenu(group)
                         }
                     if !closed.contains(group.id) {
-                        let all = expanded.contains(group.id)
                         ForEach(group.sessions) { row($0) }
-                        ForEach(ProjectGroups.closedRows(group, all: all)) { row($0) }
-                        if group.closed.count > ProjectGroups.closedShown {
-                            MoreRow(hidden: group.closed.count - ProjectGroups.closedShown, open: all) {
-                                withAnimation(.easeOut(duration: 0.15)) {
-                                    if all { expanded.remove(group.id) } else { expanded.insert(group.id) }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -304,15 +295,18 @@ struct Sidebar: View {
                     }
                 }
                 DropMenuSection("Organize")
-                if store.isPinned(session.id) {
-                    DropMenuRow("Unpin", glyph: .pin) { store.unpin(session.id) }
-                } else {
-                    DropMenuRow("Pin", glyph: .pin) { store.pin(session.id) }
-                }
-                if store.isArchived(session) {
-                    DropMenuRow("Unarchive", glyph: .stash) { store.unarchive(session.id) }
-                } else {
-                    DropMenuRow("Archive", glyph: .stash) { store.archive(session.id) }
+                // One that closed is in neither list until it is resumed.
+                if store.sidebarSessions.contains(where: { $0.id == session.id }) {
+                    if store.isPinned(session.id) {
+                        DropMenuRow("Unpin", glyph: .pin) { store.unpin(session.id) }
+                    } else {
+                        DropMenuRow("Pin", glyph: .pin) { store.pin(session.id) }
+                    }
+                    if store.isArchived(session) {
+                        DropMenuRow("Unarchive", glyph: .stash) { store.unarchive(session.id) }
+                    } else {
+                        DropMenuRow("Archive", glyph: .stash) { store.archive(session.id) }
+                    }
                 }
                 // Agentman speaks for the agents while it is on;
                 // this one can speak for itself as well.
@@ -581,7 +575,8 @@ private struct FilterChip: View {
 }
 
 /// A project's name over its agents, with its tile. Clicking folds it; shut,
-/// it says how many agents it holds and whether one needs you.
+/// it says how many agents it holds and whether one needs you. With none,
+/// there is nothing to fold, and clicking shows what ran there before.
 private struct ProjectHeader: View {
     let group: ProjectGroup
     let open: Bool
@@ -629,10 +624,12 @@ private struct ProjectHeader: View {
                         .foregroundStyle(Palette.faint)
                 }
             }
-            VectorIcon(glyph: .forward, size: 10.5)
-                .foregroundStyle(Palette.faint)
-                .rotationEffect(.degrees(open ? 90 : 0))
-                .opacity(hovering || !open ? 1 : 0)
+            if !group.sessions.isEmpty {
+                VectorIcon(glyph: .forward, size: 10.5)
+                    .foregroundStyle(Palette.faint)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .opacity(hovering || !open ? 1 : 0)
+            }
         }
         .padding(.horizontal, SidebarMetrics.inset)
         .frame(height: 30)
@@ -708,33 +705,6 @@ private struct EarlierHeading: View {
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
         .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// Under a project's last closed sessions: the rest of them.
-private struct MoreRow: View {
-    let hidden: Int
-    let open: Bool
-    let toggle: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: toggle) {
-            Text(open ? "Show less" : "Show \(hidden) more")
-                .font(Fonts.sans(12.5))
-                .foregroundStyle(hovering ? Palette.text : Palette.faint)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Under the names, past the agents' logos.
-                .padding(.leading, TaskRow.indent + 21)
-                .frame(height: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
-        .listRowBackground(Color.clear)
-        .accessibilityLabel(open ? "Show fewer closed sessions" : "Show \(hidden) more closed sessions")
     }
 }
 
