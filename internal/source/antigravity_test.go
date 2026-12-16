@@ -66,6 +66,8 @@ func newTestAntigravity(t *testing.T, home string, pid int, held map[int]antigra
 	}
 	s.openConversations = func(context.Context, string, []int) map[int]antigravityProcess { return held }
 	s.capturePane = func(context.Context, string) (string, error) { return "", nil }
+	// The pids here are made up, and one may be a real process on this Mac.
+	s.processCwd = func(int) string { return "" }
 	// Never the real `agy models`: it would start agy and ask its service.
 	s.models.list = func(context.Context) ([]byte, error) { return nil, errors.New("no agy in tests") }
 	return s
