@@ -113,7 +113,7 @@ func (d *Daemon) resolveParentSession(ctx context.Context, sessionID string) (pr
 			return s, true
 		}
 	}
-	return protocol.Session{}, false
+	return d.savedSession(sessionID)
 }
 
 func formatMessageForHandoff(m protocol.Message) (handoffTurn, bool) {

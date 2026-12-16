@@ -190,8 +190,11 @@ func (d *Daemon) renameSession(req protocol.Request) protocol.Event {
 	session, known := d.sessions[req.SessionID]
 	names := d.names
 	d.mu.Unlock()
+	resting := false
 	if !known {
-		return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: "no such session"}
+		if session, resting = d.savedSession(req.SessionID); !resting {
+			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: "no such session"}
+		}
 	}
 	if names == nil {
 		names = loadSessionNames("")
@@ -220,6 +223,12 @@ func (d *Daemon) renameSession(req protocol.Request) protocol.Event {
 	}
 	d.mu.Unlock()
 	update := session
+	// One that isn't running is on no app's list of sessions to update, only
+	// in the library.
+	if resting {
+		d.announceLibrary()
+		return protocol.Event{Type: protocol.EvtSessionUpdate, Session: &update}
+	}
 	_ = d.sink.Send(protocol.Event{Type: protocol.EvtSessionUpdate, Session: &update})
 	d.managerSessionsChanged()
 	return protocol.Event{Type: protocol.EvtSessionUpdate, Session: &update}

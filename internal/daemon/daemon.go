@@ -95,6 +95,9 @@ type Daemon struct {
 	folderIcons *folderIcons
 	// projects is each folder's repository, for the apps to group by.
 	projects *projectRoots
+	// library keeps the projects and sessions seen across restarts; nil
+	// until SetLibrary.
+	library *libraryKeeper
 	// usage reads what the agents spent, for ReqUsage.
 	usage     *usage.Scanner
 	usageOnce sync.Once
@@ -511,6 +514,7 @@ func (d *Daemon) Run(ctx context.Context, hooks <-chan hook.Event) error {
 	d.refresh(ctx, true)
 	go d.warmUsage(ctx)
 	go d.runSearch(ctx)
+	go d.fillLibrary(ctx)
 
 	d.mu.Lock()
 	watcher, sharer := d.serverWatcher, d.sharer
@@ -644,6 +648,10 @@ func (d *Daemon) refresh(ctx context.Context, initial bool) {
 	}
 	d.mu.Unlock()
 	sharedNotes.observe(found)
+	// A sweep cut short as the daemon stops finds fewer agents than run.
+	if ctx.Err() == nil {
+		d.keepLibrary(current, time.Now())
+	}
 	for _, wait := range arrived {
 		_ = d.startFollow(wait.subscriber, wait.session)
 	}
@@ -1249,8 +1257,14 @@ func (d *Daemon) HandleFrom(
 	// locked: that can take up to 30 seconds each, and Stop must not wait for
 	// it.
 	var attachmentPaths []string
-	if req.Type == protocol.ReqSendMessage && len(req.UploadIDs) > 0 {
+	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession) && len(req.UploadIDs) > 0 {
 		saved, saveErr := d.saveAttachments(ctx, req.SessionID, req.UploadIDs, req.UploadKeys)
+		if saveErr != nil && req.Type == protocol.ReqResumeSession {
+			return protocol.Event{
+				Type: protocol.EvtError, SessionID: req.SessionID,
+				ClientID: req.ClientID, Error: saveErr.Error(),
+			}
+		}
 		if saveErr != nil {
 			return protocol.Event{
 				Type: protocol.EvtSendResult, SessionID: req.SessionID,
@@ -1262,10 +1276,10 @@ func (d *Daemon) HandleFrom(
 	}
 	// The Mac app sends its images with the message rather than through the
 	// relay; they are filed the same way and reach the agent the same way.
-	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqSwitchAgent) && len(req.Images) > 0 {
+	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqSwitchAgent || req.Type == protocol.ReqResumeSession) && len(req.Images) > 0 {
 		saved, saveErr := d.saveInlineImages(req.SessionID, req.Images)
 		if saveErr != nil {
-			if req.Type == protocol.ReqSwitchAgent {
+			if req.Type != protocol.ReqSendMessage {
 				return protocol.Event{
 					Type: protocol.EvtError, SessionID: req.SessionID,
 					ClientID: req.ClientID, Error: saveErr.Error(),
@@ -1335,11 +1349,37 @@ func (d *Daemon) HandleFrom(
 		return protocol.Event{Type: protocol.EvtDirectorySessions, Path: dir, Sessions: sessions}
 
 	case protocol.ReqResumeSession:
-		id, err := d.resumeSession(ctx, req.SessionID)
-		if err != nil {
-			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
+		var message *resumeMessage
+		if req.Text != "" || len(attachmentPaths) > 0 {
+			// A retried request must not tell the agent twice.
+			d.mu.Lock()
+			told := d.launches[req.ClientID]
+			d.mu.Unlock()
+			if told != "" {
+				return protocol.Event{Type: protocol.EvtSessionStarted, SessionID: told, ClientID: req.ClientID}
+			}
+			message = &resumeMessage{text: req.Text, paths: attachmentPaths}
+			if session, ok := d.resumable(req.SessionID); ok {
+				message.text = d.appendMentionContext(ctx, session.Cwd, req.Text, req.References)
+			}
 		}
-		return protocol.Event{Type: protocol.EvtSessionStarted, SessionID: id}
+		id, err := d.resumeSession(ctx, req.SessionID, message)
+		if err != nil {
+			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, ClientID: req.ClientID, Error: err.Error()}
+		}
+		if message != nil {
+			d.mu.Lock()
+			d.launches[req.ClientID] = id
+			d.mu.Unlock()
+		}
+		return protocol.Event{Type: protocol.EvtSessionStarted, SessionID: id, ClientID: req.ClientID}
+
+	case protocol.ReqLibrary:
+		current := d.Library()
+		return protocol.Event{Type: protocol.EvtLibrary, Library: &current}
+
+	case protocol.ReqRemoveProject:
+		return d.removeProject(req.Path)
 
 	case protocol.ReqHandoffSession:
 		id, err := d.handoffSession(ctx, req.SessionID)
@@ -1356,9 +1396,22 @@ func (d *Daemon) HandleFrom(
 
 	case protocol.ReqEndSession:
 		_, closes := d.registry.PaneFor(req.SessionID)
+		d.mu.Lock()
+		ending, running := d.sessions[req.SessionID]
+		d.mu.Unlock()
+		// A paused session has nothing to stop: it only joins the closed.
+		if !running {
+			if closed, err := d.closeSaved(req.SessionID); closed {
+				if err != nil {
+					return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
+				}
+				return protocol.Event{Type: protocol.EvtSessionEnded, SessionID: req.SessionID}
+			}
+		}
 		if err := d.endSession(ctx, req.SessionID); err != nil {
 			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
 		}
+		d.noteEnded(ending)
 		return protocol.Event{Type: protocol.EvtSessionEnded, SessionID: req.SessionID, Closed: closes}
 
 	case protocol.ReqCreateDirectory:
@@ -1792,7 +1845,22 @@ func validateRequest(req protocol.Request) error {
 		if req.SessionID == "" || len(req.SessionID) > 512 {
 			return fmt.Errorf("daemon: invalid session")
 		}
+		if req.Type != protocol.ReqResumeSession || (req.Text == "" && len(req.Images)+len(req.UploadIDs) == 0) {
+			return nil
+		}
+		// A message to tell it as it reopens, held to what a message is.
+		if req.ClientID == "" || len(req.ClientID) > maxClientIDBytes || len(req.Text) > maxMessageBytes ||
+			containsTerminalControl(req.Text) || len(req.Images) > maxUploadIDs || len(req.UploadIDs) > maxUploadIDs {
+			return fmt.Errorf("daemon: invalid message")
+		}
+		return validateMentionRefs(req.References)
+	case protocol.ReqLibrary:
 		return nil
+	case protocol.ReqRemoveProject:
+		if !filepath.IsAbs(req.Path) {
+			return fmt.Errorf("daemon: invalid project")
+		}
+		return validateFolderPath(req.Path)
 	case protocol.ReqStartSession:
 		if req.ClientID == "" || validateLaunchPath(req.Path, false) != nil ||
 			!isLaunchableKind(req.Kind) ||

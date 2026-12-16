@@ -135,22 +135,23 @@ func (d *Daemon) searchKey(sessionID string) string {
 }
 
 // reopenFromSearch helps a page of an ended conversation that was found by
-// a search but has since been forgotten: adapters remember where a finished
+// a search, or kept in the library, but has since been forgotten: adapters remember where a finished
 // transcript is only once a listing has named it, and keep the latest
 // thousands. Listing the conversation's folder again names it. Reports
 // whether there was anything to try.
 func (d *Daemon) reopenFromSearch(ctx context.Context, sessionID string) bool {
-	indexer := d.searchIndexer()
-	if indexer == nil {
-		return false
-	}
 	d.mu.Lock()
 	_, running := d.sessions[sessionID]
 	d.mu.Unlock()
 	if running {
 		return false
 	}
-	session, ok := indexer.Index().Session(ctx, sessionID)
+	// The library first: right after a restart, when its paused sessions are
+	// what gets opened, the search index isn't up yet.
+	session, ok := d.savedSession(sessionID)
+	if indexer := d.searchIndexer(); !ok && indexer != nil {
+		session, ok = indexer.Index().Session(ctx, sessionID)
+	}
 	if !ok || session.Cwd == "" {
 		return false
 	}

@@ -187,7 +187,7 @@ func (d *Daemon) startCodexSession(ctx context.Context, dir, prompt string) (str
 	naming := func(native, pane string) (string, string) {
 		return d.registry.ResumedSession(sessionID, native, pane)
 	}
-	return startResumedSession(ctx, protocol.KindCodex, dir, resume, naming)
+	return startResumedSession(ctx, protocol.KindCodex, dir, resume, "", naming)
 }
 
 // startKiroSession starts Kiro through its ACP server, which streams the
@@ -235,10 +235,11 @@ type resumeNaming func(native, defaultPane string) (pane, sessionID string)
 // startResumedSession reopens an existing session in a pane of its own.
 //
 // Unlike a launch, nothing is being created: the agent is pointed at a
-// transcript it already wrote, in the directory it wrote it in. The prompt is
-// the user's to type once it is up, which is why none is sent here.
+// transcript it already wrote, in the directory it wrote it in. prompt is what
+// to tell it, as a launch's first message is; "" leaves it waiting for the
+// user.
 func startResumedSession(
-	ctx context.Context, kind protocol.Kind, dir string, resume []string, naming resumeNaming,
+	ctx context.Context, kind protocol.Kind, dir string, resume []string, prompt string, naming resumeNaming,
 ) (string, error) {
 	command, nameKind := agentCommand(kind)
 	binary, err := exec.LookPath(command)
@@ -293,8 +294,15 @@ func startResumedSession(
 		name, id = namedPane, namedID
 	}
 
+	ready := firstPromptReady(kind)
+	if prompt != "" && ready == nil {
+		argv = append(argv, "--", prompt)
+	}
 	if err := startResumedPane(ctx, name, dir, argv, command); err != nil {
 		return "", err
+	}
+	if prompt != "" && ready != nil {
+		go deliverFirstPrompt(name, prompt, ready)
 	}
 	return id, nil
 }

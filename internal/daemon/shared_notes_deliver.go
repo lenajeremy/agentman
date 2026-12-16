@@ -164,10 +164,20 @@ func sharedNotesMessage(add []knowledge.Note, stop []string) string {
 // withSharedNotes is attach for a session by ID.
 func (d *Daemon) withSharedNotes(ctx context.Context, sessionID, text string) (string, func()) {
 	d.mu.Lock()
-	notes := d.sharedNotes
 	session, known := d.sessions[sessionID]
 	d.mu.Unlock()
-	if notes == nil || !known {
+	if !known {
+		return text, func() {}
+	}
+	return d.withSharedNotesFor(ctx, session, text)
+}
+
+// withSharedNotesFor is attach for a session, on the list or about to be.
+func (d *Daemon) withSharedNotesFor(ctx context.Context, session protocol.Session, text string) (string, func()) {
+	d.mu.Lock()
+	notes := d.sharedNotes
+	d.mu.Unlock()
+	if notes == nil {
 		return text, func() {}
 	}
 	if _, ok := notesTargetFor(session); !ok {
@@ -175,7 +185,7 @@ func (d *Daemon) withSharedNotes(ctx context.Context, sessionID, text string) (s
 	}
 	return notes.attach(session, func() int {
 		// A chat in a pane is named after the pane; its transcript, the chat.
-		id := sessionID
+		id := session.ID
 		if session.NativeID != "" {
 			id = string(session.Kind) + ":" + session.NativeID
 		}

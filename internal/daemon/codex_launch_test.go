@@ -87,7 +87,7 @@ func TestAKiroLaunchAndResumeGoThroughACP(t *testing.T) {
 	}
 	const sid = "7a2e3d4c-5b6f-4a70-9c8d-0e1f2a3b4c5d"
 	d.folders.remember([]protocol.Session{{ID: "kiro:" + sid, Kind: protocol.KindKiro, NativeID: sid, Cwd: dir, State: protocol.StateEnded}})
-	id, err = d.resumeSession(context.Background(), "kiro:"+sid)
+	id, err = d.resumeSession(context.Background(), "kiro:"+sid, nil)
 	if err != nil || id != "kiro:"+sid || resumed != "kiro:"+sid+"|"+dir {
 		t.Fatalf("resume = %q %v (%q)", id, err, resumed)
 	}

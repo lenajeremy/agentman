@@ -102,6 +102,24 @@ func (r *Registry) RunningUnreachable(sessionID string) bool {
 	return false
 }
 
+// Stopped reports whether a session on the list is known not to be running:
+// Codex lists a conversation for days after its agent has exited, or the
+// computer restarted. False where that can't be told.
+func (r *Registry) Stopped(session protocol.Session) bool {
+	if session.Inject == protocol.InjectTmux || session.Inject == protocol.InjectAPI {
+		return false
+	}
+	r.mu.RLock()
+	source := r.sources[session.Kind]
+	r.mu.RUnlock()
+	opener, ok := source.(conversationOpener)
+	if !ok {
+		return false
+	}
+	open, known := opener.ConversationOpen(session)
+	return known && !open
+}
+
 // ForgetEnded lists a session again: it is being picked back up.
 func (r *Registry) ForgetEnded(sessionID string) {
 	r.ended.forget(sessionID)

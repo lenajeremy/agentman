@@ -248,6 +248,31 @@ func applyChoice(prefs *protocol.Prefs, id, choice string, now time.Time) error 
 	return nil
 }
 
+// Move carries what the user chose for an agent, pinned or archived, to the
+// id it is listed under now.
+func (s *PrefsStore) Move(from, to string) error {
+	s.mu.Lock()
+	next := clonePrefs(s.prefs)
+	moved := false
+	for i, id := range next.Pinned {
+		if id == from && !contains(next.Pinned, to) {
+			next.Pinned[i], moved = to, true
+		}
+	}
+	for _, times := range []map[string]int64{next.Archived, next.Unarchived} {
+		if at, ok := times[from]; ok {
+			delete(times, from)
+			times[to], moved = at, true
+		}
+	}
+	if !moved {
+		s.mu.Unlock()
+		return nil
+	}
+	_, err := s.commitLocked(next)
+	return err
+}
+
 // trimChoices lets the oldest choices go past maxAgentChoices.
 func trimChoices(prefs *protocol.Prefs) {
 	if len(prefs.Pinned) > maxAgentChoices {

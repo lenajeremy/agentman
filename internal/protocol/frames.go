@@ -518,6 +518,9 @@ type Event struct {
 	// Prefs answers ReqPrefs, ReqChangePrefs and ReqSeedPrefs, and comes
 	// to every app when they change.
 	Prefs *Prefs `json:"prefs,omitempty"`
+	// Library answers ReqLibrary and ReqRemoveProject, and comes to the apps
+	// on this Mac when it changes.
+	Library *Library `json:"library,omitempty"`
 	// ProjectPicture answers ReqProjectPicture.
 	ProjectPicture *ProjectPicture `json:"projectPicture,omitempty"`
 	// Relay answers ReqRelay, ReqCheckRelay and ReqSetRelay.

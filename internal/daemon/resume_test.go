@@ -250,7 +250,7 @@ func resumeWithoutTmux(t *testing.T, adapter source.Source) (string, openedPane,
 	d.folders.remember([]protocol.Session{{
 		ID: "kiro:abc", Kind: protocol.KindKiro, NativeID: "abc", Cwd: dir, State: protocol.StateEnded,
 	}})
-	id, err := d.resumeSession(context.Background(), "kiro:abc")
+	id, err := d.resumeSession(context.Background(), "kiro:abc", nil)
 	if err == nil && opened.dir != dir {
 		t.Errorf("reopened in %q, want the session's own directory %q", opened.dir, dir)
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/lenajeremy/agentman/internal/daemon"
 	"github.com/lenajeremy/agentman/internal/hook"
 	"github.com/lenajeremy/agentman/internal/knowledge"
+	"github.com/lenajeremy/agentman/internal/library"
 	"github.com/lenajeremy/agentman/internal/lsp"
 	"github.com/lenajeremy/agentman/internal/manager"
 	"github.com/lenajeremy/agentman/internal/protocol"
@@ -394,6 +395,26 @@ func runServe(ctx context.Context, args []string) error {
 		agent.SetAlertsFile(filepath.Join(dir, "alerts.json"))
 		// Every conversation's words, for search in the apps.
 		agent.SetSearchFile(filepath.Join(dir, "search.db"))
+	}
+	// The projects and sessions seen, kept for after a restart, by the one
+	// daemon that owns this config's am.sock.
+	if dir, dirErr := hook.ConfigDir(*configHome); dirErr == nil && local != nil {
+		if saved, openErr := library.Open(filepath.Join(dir, "library.db")); openErr != nil {
+			fmt.Printf("%s\n", dim("projects   not saved: "+openErr.Error()))
+		} else {
+			defer saved.Close()
+			agent.SetLibrary(saved, daemon.LibraryHooks{
+				// Only the apps on this Mac are told of each change: it is a
+				// long list to send a phone that may not show it.
+				Changed: func(current protocol.Library) {
+					_ = local.Send(protocol.Event{Type: protocol.EvtLibrary, Library: &current})
+				},
+				Moved: func(from, to string) { _ = prefs.Move(from, to) },
+				Hidden: func(project string) bool {
+					return prefs.Prefs().Projects[project].Hidden
+				},
+			})
+		}
 	}
 	// Language servers for the editor in Agentman for Mac: started on first
 	// use, stopped when idle, and all stopped with am serve.

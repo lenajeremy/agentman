@@ -50,6 +50,14 @@ func (a *agentAlerts) has(id string) bool {
 	return ok
 }
 
+// move carries the choice for an agent to the id it is listed under now.
+func (a *agentAlerts) move(from, to string) {
+	if a.has(from) {
+		_ = a.set(to, true)
+		_ = a.set(from, false)
+	}
+}
+
 func (a *agentAlerts) set(id string, on bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
