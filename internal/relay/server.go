@@ -603,11 +603,15 @@ func (c *wsConn) writeLoop() {
 	}
 }
 
-func (s *Server) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+// accept upgrades the request. subprotocols are the ones this route may
+// select; the first a client offers is echoed back, and a browser that offered
+// some refuses a handshake that selects none.
+func (s *Server) accept(w http.ResponseWriter, r *http.Request, subprotocols ...string) (*websocket.Conn, error) {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// The app is a native client, not a browser page, so there is no
-		// origin to check against.
+		// Clients authenticate with a bearer token, never a cookie, so a
+		// foreign origin gains nothing by opening the socket.
 		InsecureSkipVerify: true,
+		Subprotocols:       subprotocols,
 	})
 	if err != nil {
 		return nil, err
@@ -680,7 +684,7 @@ func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
 
 // handleApp serves a phone connection.
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
-	token := bearer(r)
+	token := appToken(r)
 	account, pairing, tokenID, err := VerifyDeviceTokenID(s.secret, token)
 	if err != nil {
 		http.Error(w, "invalid device token", http.StatusUnauthorized)
@@ -692,7 +696,7 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.releaseConnection(client)
 
-	ws, err := s.accept(w, r)
+	ws, err := s.accept(w, r, AppSubprotocol)
 	if err != nil {
 		return
 	}
@@ -1096,15 +1100,40 @@ func bearerHeader(r *http.Request) string {
 	return ""
 }
 
-func bearer(r *http.Request) string {
+// The app's socket subprotocols. A browser's WebSocket cannot set an
+// Authorization header, but it can offer subprotocols, so the web build offers
+// AppSubprotocol and AppTokenSubprotocolPrefix+<device token>. The relay only
+// ever selects AppSubprotocol: the token is never echoed back. A device token
+// is base64url and '.', all of which are legal in a subprotocol name.
+const (
+	AppSubprotocol            = "agentman.v1"
+	AppTokenSubprotocolPrefix = "agentman.token."
+)
+
+// appToken is the device token /ws/app was opened with: the Authorization
+// header (native builds), else a token subprotocol (the web build), else the
+// query string. Proxies commonly log URLs, so the query string is only kept
+// for web builds that predate the subprotocol and should be removed once those
+// are gone. Nothing but /ws/app should accept any of these but the header.
+func appToken(r *http.Request) string {
 	if token := bearerHeader(r); token != "" {
 		return token
 	}
-	// Native websocket clients can set headers, but a browser's WebSocket
-	// cannot, so the app's socket accepts a query parameter as a fallback for
-	// the web build. Every native build since b27e208 sends the header; only
-	// /ws/app uses this, and nothing else should.
+	if token := subprotocolToken(r); token != "" {
+		return token
+	}
 	return r.URL.Query().Get("token")
+}
+
+func subprotocolToken(r *http.Request) string {
+	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for _, offered := range strings.Split(header, ",") {
+			if token, ok := strings.CutPrefix(strings.TrimSpace(offered), AppTokenSubprotocolPrefix); ok && token != "" {
+				return token
+			}
+		}
+	}
+	return ""
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

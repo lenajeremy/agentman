@@ -18,6 +18,7 @@ import { nativeAead, nativeRandom } from "./e2e-native";
 import { newFrameId } from "./id";
 import { installId } from "./install";
 import { normalizeCredentials, normalizeRelayUrl, type StoredSealing, pairingProblem } from "./pairing";
+import { webSocketProtocols } from "./socket-auth";
 
 const STORAGE_KEY = "agentman.credentials";
 const PAIR_TIMEOUT_MS = 15_000;
@@ -264,12 +265,13 @@ export class Client {
 
 	// React Native can authenticate the upgrade with a header, keeping the
 	// year-long device token out of proxy access logs. Browsers cannot set
-	// websocket headers, so web retains the query fallback supported by relay.
+	// websocket headers, so web offers the token as a subprotocol instead of
+	// putting it in the URL; the relay selects only the non-secret one.
 	let ws: WebSocket;
 	try {
 	  const endpoint = `${normalizeRelayUrl(this.creds.relayUrl).replace(/^http/, "ws")}/ws/app`;
 	  ws = Platform.OS === "web"
-	    ? new WebSocket(`${endpoint}?token=${encodeURIComponent(this.creds.token)}`)
+	    ? new WebSocket(endpoint, webSocketProtocols(this.creds.token))
 	    : new NativeWebSocket(endpoint, null, {
 	        headers: { Authorization: `Bearer ${this.creds.token}` },
 	      });
