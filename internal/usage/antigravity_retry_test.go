@@ -79,10 +79,27 @@ func TestAntigravityReadsAgainWhatTheCacheSaysFailed(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	u := NewScanner(home, WithCatalog(prices), WithCache(cachePath)).Summary(context.Background(), 1, time.Now())
+	s := NewScanner(home, WithCatalog(prices), WithCache(cachePath))
+	t.Cleanup(func() { waitForCacheSave(t, s) })
+	u := s.Summary(context.Background(), 1, time.Now())
 	if u.Skipped != 0 || u.Tokens.Input != 100 {
 		t.Fatalf("got %d input, %d skipped, want 100 and 0", u.Tokens.Input, u.Skipped)
 	}
+}
+
+// waitForCacheSave waits for the cache a summary saves in the background.
+// Called from t.Cleanup, it runs before the test's folders are removed.
+func waitForCacheSave(t *testing.T, s *Scanner) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		saving := s.saving
+		s.mu.Unlock()
+		if !saving {
+			return
+		}
+	}
+	t.Fatal("the cache was still being saved after 5s")
 }
 
 // A conversation that can't be read is counted as such, keeps what was read
