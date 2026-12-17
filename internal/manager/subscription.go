@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -204,6 +205,30 @@ type cliModel struct {
 	// what finished runs left there.
 	home    string
 	tidying sync.WaitGroup
+	// keep, when set, is used in place of the service's AgyUsageKeeper.
+	keep AgyUsageKeeper
+}
+
+// AgyUsageKeeper keeps what agy conversations cost, so Usage still counts
+// them once they are deleted, and returns the IDs it kept: only those may be
+// deleted.
+type AgyUsageKeeper func(ctx context.Context, ids ...string) ([]string, error)
+
+var agyKeeper atomic.Pointer[AgyUsageKeeper]
+
+// SetAgyUsageKeeper is how the service keeps what Agentman's own agy runs
+// cost before their conversations are deleted. Until it is set, they aren't
+// deleted.
+func SetAgyUsageKeeper(keep AgyUsageKeeper) { agyKeeper.Store(&keep) }
+
+func (c *cliModel) keeper() AgyUsageKeeper {
+	if c.keep != nil {
+		return c.keep
+	}
+	if keep := agyKeeper.Load(); keep != nil {
+		return *keep
+	}
+	return nil
 }
 
 func newCLIModel(sub string) Model {
@@ -300,22 +325,61 @@ const agyForgetTimeout = 30 * time.Second
 var agyConversationID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // forgetAgy deletes the conversation a finished run left in agy's history,
-// with agy's own command, in the background. agy has no way to run without
-// saving one, half a megabyte each, and Agentman makes thousands: a title for
-// every few steps an agent takes. Only an ID the run itself gave is deleted.
+// with agy's own command, in the background, once what it cost is kept for
+// Usage. agy has no way to run without saving one, half a megabyte each, and
+// Agentman makes thousands: a title for every few steps an agent takes. Only
+// an ID the run itself gave is deleted.
 func (c *cliModel) forgetAgy(binary, id string) {
 	if !agyConversationID.MatchString(id) {
+		return
+	}
+	keep := c.keeper()
+	if keep == nil {
 		return
 	}
 	c.tidying.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), agyForgetTimeout)
 		defer cancel()
-		_, _ = c.run(ctx, binary, []string{"conversations", "clean", "--yes", id}, os.TempDir(), cleanSubscriptionEnv(os.Environ()), "", nil)
-		// The command leaves the conversation's folder of notes.
-		if c.home != "" {
+		if kept, err := keep(ctx, id); err != nil || !slices.Equal(kept, []string{id}) {
+			return
+		}
+		_ = c.deleteAgy(ctx, binary, []string{id})
+	})
+}
+
+// deleteAgy deletes conversations with agy's own command, and the folders of
+// notes the command leaves.
+func (c *cliModel) deleteAgy(ctx context.Context, binary string, ids []string) error {
+	// With no IDs, agy's command would delete every conversation.
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, id := range ids {
+		if !agyConversationID.MatchString(id) {
+			return fmt.Errorf("manager: %q is no agy conversation", id)
+		}
+	}
+	_, err := c.run(ctx, binary, append([]string{"conversations", "clean", "--yes"}, ids...), os.TempDir(), cleanSubscriptionEnv(os.Environ()), "", nil)
+	if err != nil {
+		return err
+	}
+	if c.home != "" {
+		for _, id := range ids {
 			_ = os.RemoveAll(filepath.Join(c.home, ".gemini", "antigravity-cli", "brain", id))
 		}
-	})
+	}
+	return nil
+}
+
+// ForgetAgyConversations deletes agy conversations with agy's own command,
+// and the folders of notes it leaves. The caller keeps what they cost first.
+func ForgetAgyConversations(ctx context.Context, ids []string) error {
+	binary, err := lookUpSubscriptionBinary("agy")
+	if err != nil {
+		return err
+	}
+	c := &cliModel{sub: subAgy, binary: binary, run: runCLICommand, home: homeDir()}
+	return c.deleteAgy(ctx, binary, ids)
 }
 
 func (c *cliModel) commandSpec(wire claudeWire, prompt string) ([]string, []string, string) {

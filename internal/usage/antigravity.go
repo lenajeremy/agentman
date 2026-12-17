@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -90,6 +91,25 @@ type antigravityReader struct {
 	cachedSince   time.Time
 	cachedRecords []Record
 	cachedSkipped int
+	// kept are the calls of conversations kept before they were deleted, by
+	// the path each had; counted while that path is gone.
+	kept           map[string][]antigravityCall
+	cachedKeptGone int
+	// gone are databases read as if deleted, for tests on real records.
+	gone map[string]bool
+}
+
+// addKept takes the calls of conversations kept.
+func (a *antigravityReader) addKept(kept map[string][]antigravityCall) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.kept == nil {
+		a.kept = map[string][]antigravityCall{}
+	}
+	for path, calls := range kept {
+		a.kept[path] = calls
+	}
+	a.rev++
 }
 
 func newAntigravityReader() *antigravityReader {
@@ -123,7 +143,7 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 				}
 				return nil
 			}
-			if !strings.HasSuffix(path, ".db") || present[path] {
+			if !strings.HasSuffix(path, ".db") || present[path] || a.gone[path] {
 				return nil
 			}
 			info, err := entry.Info()
@@ -189,10 +209,23 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 		a.rev++
 		a.dirty = true
 	}
-	if a.cachedReady && a.cachedRev == a.rev && a.cachedSince.Equal(since) {
+	// A kept conversation counts once it is gone, and its copy on disk
+	// until then.
+	keptGone := 0
+	for path := range a.kept {
+		if !present[path] {
+			keptGone++
+		}
+	}
+	if a.cachedReady && a.cachedRev == a.rev && a.cachedSince.Equal(since) && a.cachedKeptGone == keptGone {
 		return a.cachedRecords, a.cachedSkipped
 	}
 	var calls []antigravityCall
+	for _, path := range slices.Sorted(maps.Keys(a.kept)) {
+		if !present[path] {
+			calls = append(calls, a.kept[path]...)
+		}
+	}
 	skipped := 0
 	for _, path := range inRange {
 		db := a.dbs[path]
@@ -215,6 +248,7 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 	a.cachedSince = since
 	a.cachedRecords = out
 	a.cachedSkipped = skipped
+	a.cachedKeptGone = keptGone
 	return out, skipped
 }
 
