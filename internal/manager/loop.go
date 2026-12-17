@@ -42,6 +42,8 @@ type turnInput struct {
 }
 
 func (m *Manager) runTurn(ctx context.Context, model Model, input turnInput) {
+	// The user's own words, or a reminder or watch they set.
+	ctx = withAsked(ctx)
 	if input.autonomous {
 		ctx = withAutonomous(ctx)
 	}

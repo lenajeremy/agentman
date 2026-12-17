@@ -54,17 +54,53 @@ func validateCommit(message string, paths []string) error {
 	return nil
 }
 
-func (d *Daemon) gitAction(ctx context.Context, req protocol.Request) protocol.Event {
+// isGitAction reports whether a request is one of the git actions.
+func isGitAction(t protocol.RequestType) bool {
+	switch t {
+	case protocol.ReqGitStatus, protocol.ReqGitCommit, protocol.ReqGitPush, protocol.ReqGitCreatePR:
+		return true
+	}
+	return false
+}
+
+// validateGitFolder checks the folder a git action names when it names no
+// session: an absolute path, as the editor knows its folder by.
+func validateGitFolder(path string) error {
+	if err := validateFolderPath(path); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) {
+		return errors.New("daemon: invalid folder")
+	}
+	return nil
+}
+
+// gitFolder is where a git action runs: the session's folder, or the one
+// the request names when it names no session.
+func (d *Daemon) gitFolder(req protocol.Request) (string, error) {
+	if req.SessionID == "" {
+		folder := filepath.Clean(req.Path)
+		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+			return "", errors.New("that folder is no longer there")
+		}
+		return folder, nil
+	}
 	d.mu.Lock()
 	session, known := d.sessions[req.SessionID]
 	d.mu.Unlock()
 	if !known || session.Cwd == "" {
-		return workspaceError(req, "that session is no longer available")
+		return "", errors.New("that session is no longer available")
 	}
-	cwd := session.Cwd
+	return session.Cwd, nil
+}
+
+func (d *Daemon) gitAction(ctx context.Context, req protocol.Request) protocol.Event {
+	cwd, err := d.gitFolder(req)
+	if err != nil {
+		return workspaceError(req, err.Error())
+	}
 
 	var done, commit, message, url string
-	var err error
 	switch req.Type {
 	case protocol.ReqGitCommit:
 		done = "committed"

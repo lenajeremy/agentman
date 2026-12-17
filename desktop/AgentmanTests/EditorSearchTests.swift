@@ -100,37 +100,50 @@ final class EditorSearchTests: XCTestCase {
         XCTAssertEqual(store.searchQuery, "Two")
     }
 
-    // For screenshots: the search palette over the editor. Runs with
-    // TEST_RUNNER_AGENTMAN_SHOTS=<folder>.
-    func testRenderSearch() throws {
-        guard let out = ProcessInfo.processInfo.environment["AGENTMAN_SHOTS"] else { throw XCTSkip("for screenshots") }
-        let root = try folder([
-            "internal/source/opencode.go": "// OpenCodeSource talks to a local OpenCode server.\nfunc NewOpenCodeSource(baseURL string) *OpenCodeSource {\n",
-            "cmd/am/opencode.go": "func runOpenCode(ctx context.Context, args []string) error {\n\tsrc := source.NewOpenCodeSource(\"\")\n",
-            "README.md": "Start OpenCode with `am opencode`, and OpenCodeSource finds it.\n",
-        ])
-        let store = EditorStore(root: root)
-        store.searchQuery = "OpenCodeSource"
-        store.searchResults = FolderSearch.run("OpenCodeSource", options: SearchOptions(), files: ["README.md", "cmd/am/opencode.go", "internal/source/opencode.go"], root: root)
-        for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let page = GoToText(store: store)
-                .frame(width: 760, height: 460)
-                .background(Palette.paper)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
-                                  styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.alphaValue = 0
-            window.ignoresMouseEvents = true
-            window.appearance = NSAppearance(named: appearance)
-            window.contentView = NSHostingView(rootView: page)
-            window.orderFrontRegardless()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
-            let view = try XCTUnwrap(window.contentView)
-            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: out).appendingPathComponent("search-\(theme).png"))
-            window.close()
+    func testALongLineIsCutSoItsFirstMatchIsInSight() {
+        let near = SearchMatch.clip("const { pay } = useCheckout(cart);", [NSRange(location: 16, length: 11)])
+        XCTAssertEqual(near.text, "const { pay } = useCheckout(cart);", "in sight already")
+        let line = "const { total, pay, paid, paying, error } = useCheckout(cart) || useCheckout(old);"
+        let first = (line as NSString).range(of: "useCheckout")
+        let second = (line as NSString).range(of: "useCheckout", options: .backwards)
+        let cut = SearchMatch.clip(line, [first, second])
+        XCTAssertTrue(cut.text.hasPrefix("…"), cut.text)
+        XCTAssertEqual(cut.highlights.map { (cut.text as NSString).substring(with: $0) }, ["useCheckout", "useCheckout"])
+        XCTAssertLessThanOrEqual(cut.highlights[0].location, SearchMatch.lead + 1)
+        // An emoji before the cut isn't halved.
+        let emoji = "👩‍👩‍👧‍👦 family of four, then useCheckout"
+        let after = SearchMatch.clip(emoji, [(emoji as NSString).range(of: "useCheckout")])
+        XCTAssertEqual((after.text as NSString).substring(with: after.highlights[0]), "useCheckout")
+        XCTAssertFalse(after.text.contains("\u{FFFD}"))
+    }
+
+    /// ⇧⌘F shows the sidebar's search, the sidebar too if it was hidden, and
+    /// searches again: files may have changed since.
+    func testShowingTheSearchOpensTheSidebarAndSearchesAgain() async throws {
+        let defaults = UserDefaults.standard
+        let before = (defaults.object(forKey: EditorWindow.filesKey), defaults.object(forKey: EditorSide.key))
+        defer {
+            for (key, value) in [(EditorWindow.filesKey, before.0), (EditorSide.key, before.1)] {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
         }
+        let root = try folder(["a.go": "Two\n"])
+        let store = EditorStore(root: root)
+        func settle() async throws {
+            for _ in 0..<200 where store.searchRunning || store.searchResults == nil { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        store.runSearch("Two")
+        try await settle()
+        XCTAssertEqual(store.searchResults?.total, 1)
+        store.searchFolded = ["a.go"]
+        try Data("Two Two\n".utf8).write(to: root.appendingPathComponent("a.go"))
+        defaults.set(false, forKey: EditorWindow.filesKey)
+        defaults.set(EditorSide.files.rawValue, forKey: EditorSide.key)
+        store.showSearch()
+        XCTAssertEqual(defaults.string(forKey: EditorSide.key), "search")
+        XCTAssertTrue(defaults.bool(forKey: EditorWindow.filesKey))
+        for _ in 0..<200 where store.searchResults?.total != 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.searchResults?.total, 2)
+        XCTAssertEqual(store.searchFolded, ["a.go"], "the same words: what was folded stays folded")
     }
 }

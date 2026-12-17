@@ -11,9 +11,6 @@ struct PaletteItem: Identifiable {
     var fileIcon: String? = nil
     /// A shortcut shown at the row's end, such as "⌘P".
     var shortcut: String? = nil
-    /// A line of text shown instead of the title, with what matched marked,
-    /// as a search's result is; the detail then says where it is.
-    var line: AttributedString? = nil
     /// A second line under the title: what a conversation said that matched.
     var snippet: AttributedString? = nil
     /// The heading over a group of rows, shown above its first.
@@ -40,11 +37,6 @@ struct PaletteView: View {
     /// Told of every change to what is typed, for results that take a
     /// moment to find, as a search's do.
     var typed: ((String) -> Void)? = nil
-    /// Return before choosing: true when it was taken, as a search not run
-    /// yet takes it.
-    var submit: ((String) -> Bool)? = nil
-    /// Beside the box: a search's options.
-    var accessory: AnyView? = nil
     /// Under the rows, or instead of them: "Searching…", "12 results".
     var status: String? = nil
     /// ⌘Return: what was typed, used another way (a new task with it).
@@ -69,7 +61,6 @@ struct PaletteView: View {
                         .font(Fonts.sans(15))
                         .focused($focused)
                         .onSubmit {
-                            if submit?(query) == true { return }
                             if items.indices.contains(selection.index) { choose(items[selection.index]) }
                         }
                         .onKeyPress(.downArrow) {
@@ -91,7 +82,6 @@ struct PaletteView: View {
                             commandSubmit(query)
                             return .handled
                         }
-                    if let accessory { accessory }
                     KeyCap(text: "esc")
                 }
                 .padding(.horizontal, 14)
@@ -278,26 +268,16 @@ struct PaletteView: View {
     private func titleRow(_ item: PaletteItem, selected: Bool) -> some View {
         HStack(spacing: 10) {
             icon(item)
-            if let line = item.line {
-                Text(line)
-                    .font(Fonts.mono(12))
-                    .foregroundStyle(Palette.textSecondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-            } else {
-                Text(item.title)
-                    .font(Fonts.sans(13.5, .medium))
-                    .foregroundStyle(Palette.text)
-                    .lineLimit(1)
-            }
+            Text(item.title)
+                .font(Fonts.sans(13.5, .medium))
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
             if let detail = item.detail {
                 Text(detail)
                     .font(TextStyle.caption)
                     .foregroundStyle(Palette.faint)
                     .lineLimit(1)
                     .truncationMode(.head)
-                    // Where a line is: it keeps its room, the line gives way.
-                    .fixedSize(horizontal: item.line != nil, vertical: false)
             }
             Spacer(minLength: 8)
             trailing(item, selected: selected)

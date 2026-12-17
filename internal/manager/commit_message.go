@@ -36,7 +36,7 @@ func (m *Manager) CommitMessage(ctx context.Context, diff string) (string, error
 		System:    []anthropic.BetaTextBlockParam{{Text: commitPrompt}},
 		Messages:  []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock("The change:\n" + diff))},
 	}
-	message, err := model.Stream(ctx, params, nil)
+	message, err := model.Stream(withAsked(ctx), params, nil)
 	if err != nil {
 		return "", errors.New(describeAPIError(err))
 	}

@@ -146,13 +146,13 @@ struct ReviewDiff: View {
     @State private var canUndo = false
     @State private var problem: String?
     @State private var reread = 0
+    @State private var position = ScrollPosition(idType: String.self)
 
     nonisolated private static let maxFileBytes = 4 * 1024 * 1024
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(EditorInk.line).frame(height: 1)
             if let diff, changes.isEmpty {
                 Text(diff.isEmpty ? "No diff available (binary file or permissions change only)." : "Nothing to show.")
                     .font(Fonts.sans(13))
@@ -176,7 +176,8 @@ struct ReviewDiff: View {
                                     ReviewChangeHeader(
                                         span: change.span,
                                         title: titles[safe: changeID] ?? "",
-                                        canUndo: canUndo
+                                        canUndo: canUndo,
+                                        here: store.reviewChange == changeID
                                     ) {
                                         if let problem = store.undo(change, in: path) { self.problem = problem } else { reread += 1 }
                                     }
@@ -189,7 +190,14 @@ struct ReviewDiff: View {
                             }
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(.bottom, 12)
+                    // The first change's own top line on the line above it.
+                    .padding(.top, -1)
+                }
+                .scrollPosition($position, anchor: .top)
+                .onScrollPhaseChange { _, phase in
+                    if phase == .tracking || phase == .interacting { store.reviewChange = nil }
                 }
             }
             Rectangle().fill(EditorInk.line).frame(height: 1)
@@ -198,10 +206,20 @@ struct ReviewDiff: View {
         .background(EditorInk.code)
         .task(id: "\(path)·\(reread)") { await load() }
         .onChange(of: sideBySide) { _, _ in rebuildItems() }
+        .onAppear { store.reviewChange = nil }
+        .onChange(of: store.reviewStep) { _, step in if let step { go(step.by) } }
         .background(ReviewStampWatcher(store: store, path: path) { reread += 1 })
         .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) { problem = nil }
         }
+    }
+
+    /// To the change after or before the one at the top.
+    private func go(_ step: Int) {
+        let top = position.viewID(type: String.self).flatMap { id in items.firstIndex { $0.id == id } } ?? 0
+        guard let target = ReviewItem.change(items, from: top, at: store.reviewChange, step: step) else { return }
+        store.reviewChange = target
+        withAnimation(.easeOut(duration: 0.18)) { position.scrollTo(id: "h:\(target)", anchor: .top) }
     }
 
     private func rebuildItems() {
@@ -253,48 +271,90 @@ struct ReviewDiff: View {
     // MARK: - The bars
 
     private var header: some View {
-        HStack(spacing: 4) {
-            let parts = path.split(separator: "/").map(String.init)
-            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                if index > 0 {
-                    Image(systemName: "chevron.right").font(.system(size: 7.5, weight: .semibold)).foregroundStyle(Palette.faint)
+        EditorFileBar(store: store, path: path) { tight in
+            // Beside the file in Changes too, so the name has the room.
+            if !tight {
+                HStack(spacing: 5) {
+                    Text("+\(totalAdded)").foregroundStyle(Palette.ok)
+                    Text("−\(totalRemoved)").foregroundStyle(Palette.errorText)
                 }
-                Text(part).font(Fonts.sans(12)).foregroundStyle(index == parts.count - 1 ? Palette.text : Palette.muted).lineLimit(1)
+                .font(Fonts.mono(11.5))
+                .padding(.trailing, 4)
             }
-            Text("+\(totalAdded)").font(Fonts.mono(11.5)).foregroundStyle(Palette.ok).padding(.leading, 8)
-            Text("−\(totalRemoved)").font(Fonts.mono(11.5)).foregroundStyle(Palette.errorText)
-            Spacer(minLength: 12)
+            if changes.count > 1 {
+                HStack(spacing: 0) {
+                    jumpButton("Previous change (⇧F7)", icon: "chevron.up") { go(-1) }
+                    Rectangle().fill(EditorInk.edge).frame(width: 1)
+                    jumpButton("Next change (F7)", icon: "chevron.down") { go(1) }
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: 22)
+                .background(EditorInk.side, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(EditorInk.edge))
+            }
             HStack(spacing: 0) {
-                modeButton("Inline", on: !sideBySide) { sideBySide = false }
-                modeButton("Side by side", on: sideBySide) { sideBySide = true }
+                modeButton("Inline", icon: tight ? "list.bullet" : nil, on: !sideBySide) { sideBySide = false }
+                modeButton("Side by side", icon: tight ? "rectangle.split.2x1" : nil, on: sideBySide) { sideBySide = true }
             }
-            .padding(2)
-            .background(EditorInk.side, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(EditorInk.line))
-            Button("Back to code") { store.endReview() }
-                .buttonStyle(.plain)
-                .font(Fonts.sans(12.5, .medium))
-                .foregroundStyle(Palette.text)
-                .padding(.leading, 10)
-                .help("Open in editor")
+            .frame(height: 22)
+            .background(EditorInk.side, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(EditorInk.edge))
+            Button { store.endReview() } label: { EditorButtonLabel(title: tight ? "Back" : "Back to code", icon: "chevron.left") }
+                .buttonStyle(EditorButtonStyle())
+                .help("Back to code")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 34)
     }
 
-    private func modeButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+    private func jumpButton(_ help: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 10, weight: .semibold)) }
+            .buttonStyle(JumpButtonStyle())
+            .focusable(false)
+            .help(help)
+            .accessibilityLabel(help)
+    }
+
+    private func modeButton(_ title: String, icon: String?, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(Fonts.sans(11.5, on ? .medium : .regular))
+            Group {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 11))
+                } else {
+                    Text(title).font(Fonts.sans(11.5, on ? .medium : .regular))
+                }
+            }
                 .foregroundStyle(on ? Palette.text : Palette.muted)
                 .padding(.horizontal, 8)
-                .frame(height: 20)
-                .background { if on { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(EditorInk.code) } }
+                .frame(height: 22)
+                .background { if on { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(EditorInk.row).padding(2) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
+}
 
+/// Half of a pair of buttons: lit under the pointer, the pair's own edge
+/// around both.
+private struct JumpButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
+                .frame(width: 26, height: 22)
+                .background(hovering ? EditorInk.row : .clear)
+                .opacity(configuration.isPressed ? 0.7 : 1)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
 }
 
 /// Observes `store.changeRevision` and `store.marks[path]` in isolation so an
@@ -337,49 +397,65 @@ private struct ReviewFooter: View {
     let path: String
     let ready: Bool
 
+    @State private var width: CGFloat = 1000
+
     var body: some View {
-        let paths = store.marks.keys.sorted()
-        let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
+        let paths = store.changedPaths
+        let at = paths.firstIndex(of: path)
+        let next = at.flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
+        let previous = at.flatMap { $0 > 0 ? paths[$0 - 1] : nil }
         let _ = store.changeRevision
         let looked = store.isLookedCached(path)
-        HStack(spacing: 10) {
-            Button {
-                store.setLooked(path, !looked)
-            } label: {
-                HStack(spacing: 8) {
+        let tight = width < 520
+        HStack(spacing: 6) {
+            Button { store.setLooked(path, !looked) } label: {
+                HStack(spacing: 6) {
                     LookedBox(on: looked)
-                    Text("Mark as reviewed").font(Fonts.sans(12.5)).foregroundStyle(Palette.text)
+                    Text(looked ? "Reviewed" : "Mark as reviewed")
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(EditorButtonStyle())
+            .fixedSize()
             .disabled(!ready)
+            .help(looked ? "Mark as not reviewed" : "Mark as reviewed")
             Spacer(minLength: 8)
-            if let next {
-                Button { store.review(next) } label: {
-                    HStack(spacing: 6) {
-                        Text("Next file:").foregroundStyle(Palette.muted)
-                        Text((next as NSString).lastPathComponent).foregroundStyle(Palette.text)
-                        Text("⌘]").font(Fonts.sans(10.5)).foregroundStyle(Palette.faint)
-                            .padding(.horizontal, 4).frame(height: 16)
-                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(EditorInk.line))
-                    }
-                    .font(Fonts.sans(12.5))
+            if let at, paths.count > 1 {
+                Text("\(at + 1) of \(paths.count)")
+                    .font(Fonts.sans(12))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize()
+                    .padding(.trailing, 4)
+                Button { if let previous { store.review(previous) } } label: {
+                    if tight { Image(systemName: "chevron.left") } else { EditorButtonLabel(title: "Previous", icon: "chevron.left") }
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("]", modifiers: .command)
-            } else {
-                Text(paths.count == 1 ? "Only changed file" : "Last file").font(Fonts.sans(12.5)).foregroundStyle(Palette.faint)
+                .buttonStyle(EditorButtonStyle())
+                .fixedSize()
+                .disabled(previous == nil)
+                .help(previous.map { "Previous file: \($0) (⌘[)" } ?? "This is the first file")
+                .accessibilityLabel("Previous file")
+                // The one to press once this file has been looked at.
+                Button { if let next { store.review(next) } } label: {
+                    EditorButtonLabel(title: next.map { tight ? "Next" : "Next: \(($0 as NSString).lastPathComponent)" } ?? "Next",
+                                      icon: "chevron.right", iconLast: true)
+                        .frame(maxWidth: 220)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(EditorButtonStyle(kind: looked && next != nil ? .main : .plain))
+                .disabled(next == nil)
+                .help(next.map { "Next file: \($0) (⌘])" } ?? "This is the last file")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .frame(height: 38)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background(EditorInk.code)
     }
 }
 
 /// One virtualised row in `ReviewDiff`'s `LazyVStack` (line/pair granularity).
-private struct ReviewItem: Identifiable, Sendable {
+struct ReviewItem: Identifiable, Sendable {
     enum Kind: Sendable {
         case fold(id: String, count: Int)
         case header(changeID: Int)
@@ -389,6 +465,18 @@ private struct ReviewItem: Identifiable, Sendable {
 
     let id: String
     let kind: Kind
+
+    /// The change to go to: past the one the buttons last went to, or from
+    /// the row at the top of the screen. Nil at either end.
+    nonisolated static func change(_ items: [ReviewItem], from top: Int, at jumped: Int?, step: Int) -> Int? {
+        let heads = items.enumerated().compactMap { index, item -> (row: Int, change: Int)? in
+            if case .header(let change) = item.kind { (index, change) } else { nil }
+        }
+        if let jumped, let at = heads.firstIndex(where: { $0.change == jumped }) {
+            return heads[safe: at + step]?.change
+        }
+        return step > 0 ? heads.first { $0.row > top }?.change : heads.last { $0.row < top }?.change
+    }
 
     nonisolated static func build(changes: [ReviewChange], fileLines: [String], opened: Set<String>, sideBySide: Bool) -> [ReviewItem] {
         let gaps = ReviewChange.gaps(changes, lines: fileLines.count)
@@ -436,31 +524,34 @@ private struct ReviewChangeHeader: View, Equatable {
     let span: String
     let title: String
     let canUndo: Bool
+    /// The change the buttons just went to.
+    let here: Bool
     let undo: () -> Void
 
     nonisolated static func == (lhs: ReviewChangeHeader, rhs: ReviewChangeHeader) -> Bool {
-        lhs.span == rhs.span && lhs.title == rhs.title && lhs.canUndo == rhs.canUndo
+        lhs.span == rhs.span && lhs.title == rhs.title && lhs.canUndo == rhs.canUndo && lhs.here == rhs.here
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(span).font(Fonts.mono(11.5)).foregroundStyle(Palette.faint)
+            // Without a title the line numbers are the title.
+            if !title.isEmpty { Text(span).font(Fonts.mono(11.5)).foregroundStyle(Palette.faint) }
             Text(title.isEmpty ? (span.contains("–") ? "Lines \(span)" : "Line \(span)") : title)
                 .font(Fonts.sans(12.5, title.isEmpty ? .regular : .medium))
                 .foregroundStyle(title.isEmpty ? Palette.muted : Palette.text)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if canUndo {
-                Button("Undo", action: undo)
-                    .buttonStyle(.plain)
-                    .font(Fonts.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .help("Revert this change")
+                Button(action: undo) { EditorButtonLabel(title: "Undo", icon: "arrow.uturn.backward") }
+                    .buttonStyle(EditorButtonStyle())
+                    .fixedSize()
+                    .help("Put these lines back as they were")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 30)
-        .background(EditorInk.side)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(height: 32)
+        .background(here ? EditorInk.row : EditorInk.side)
         .overlay(alignment: .top) { Rectangle().fill(EditorInk.line).frame(height: 1) }
         .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
     }
@@ -469,6 +560,7 @@ private struct ReviewChangeHeader: View, Equatable {
 private struct ReviewFoldButton: View, Equatable {
     let count: Int
     let open: () -> Void
+    @State private var hovering = false
 
     nonisolated static func == (lhs: ReviewFoldButton, rhs: ReviewFoldButton) -> Bool {
         lhs.count == rhs.count
@@ -481,13 +573,15 @@ private struct ReviewFoldButton: View, Equatable {
                 Text(count == 1 ? "1 unchanged line" : "\(count) unchanged lines")
             }
             .font(Fonts.sans(11.5))
-            .foregroundStyle(Palette.faint)
+            .foregroundStyle(hovering ? Palette.text : Palette.muted)
             .frame(maxWidth: .infinity)
             .frame(height: 24)
+            .background(hovering ? EditorInk.hover : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Expand")
+        .onHover { hovering = $0 }
+        .help(count == 1 ? "Show the line" : "Show these lines")
     }
 }
 
@@ -599,84 +693,6 @@ private enum ReviewInk {
         case .add: Palette.ok.opacity(0.75)
         case .remove: Palette.errorText.opacity(0.75)
         default: Palette.faint
-        }
-    }
-}
-
-/// Beside a review, in place of the conversation: what the agent did, in
-/// Agentman's words, its check, and committing every file at once.
-struct ReviewSummary: View {
-    @Environment(AgentsStore.self) private var agents
-    let session: Session
-    let editor: EditorStore
-    @State private var work = TaskWork()
-
-    var body: some View {
-        let brief = agents.manager.briefs[session.id]
-        VStack(alignment: .leading, spacing: 12) {
-            Text("What \(AgentName.of(session.kind)) did")
-                .font(Fonts.sans(12))
-                .foregroundStyle(Palette.muted)
-            if let headline = TaskPanel.headline(brief: brief) {
-                Text(headline)
-                    .font(Fonts.heading(17, classic: Fonts.sans(17, .semibold)))
-                    .foregroundStyle(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let done = brief?.done, !done.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(done.prefix(5).enumerated()), id: \.offset) { _, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 9) {
-                            Circle().fill(Palette.faint).frame(width: 4, height: 4).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
-                            Text(inlineMarkdown(line))
-                                .font(Fonts.sans(13.5))
-                                .foregroundStyle(Palette.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-            if let check = agents.manager.verifications[session.id], ["passed", "verified"].contains(check.state) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Palette.muted)
-                    Text(check.summary ?? "Checks pass").foregroundStyle(Palette.textSecondary)
-                }
-                .font(Fonts.sans(13))
-            }
-            Spacer(minLength: 12)
-            if let outcome = work.outcome {
-                Text(outcome.text)
-                    .font(Fonts.sans(12.5))
-                    .foregroundStyle(outcome.failed ? Palette.errorText : Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            let count = work.changes.count
-            Button {
-                work.run([.commit(paths: work.changes.map(\.path), message: "")], store: agents, session: session.id)
-            } label: {
-                HStack(spacing: 7) {
-                    if let running = work.running {
-                        ProgressView().controlSize(.small)
-                        Text(running)
-                    } else {
-                        Text(work.state?.branch.map { "Commit to \($0)" } ?? "Commit")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.brand)
-            .controlSize(.large)
-            .disabled(count == 0 || work.running != nil || work.state?.branch == nil)
-            Text(count == 1 ? "Saves the file as one commit. Nothing is pushed." : "Saves all \(count) files as one commit. Nothing is pushed.")
-                .font(Fonts.sans(12))
-                .foregroundStyle(Palette.muted)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(16)
-        .task(id: "\(session.cwd)·\(editor.marks.count)·\(work.reread)") { await work.read(agents, session: session.id, cwd: session.cwd) }
-        // Committed: nothing left to review.
-        .onChange(of: work.changes.isEmpty) { _, empty in
-            if empty, work.loaded, work.outcome?.failed == false { editor.reviewPath = nil }
         }
     }
 }

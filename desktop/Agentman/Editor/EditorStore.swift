@@ -139,19 +139,30 @@ final class EditorStore {
     var selection: String?
     private(set) var expanded: Set<String> = []
     private(set) var children: [String: [FileEntry]] = [:]
-    private(set) var marks: [String: GitMark] = [:]
+    private(set) var marks: [String: GitMark] = [:] {
+        didSet { changedPaths = Self.byFolder(Array(marks.keys)) }
+    }
+    /// The changed files in the order Changes lists them and a review goes
+    /// through them: folder by folder, then by name.
+    private(set) var changedPaths: [String] = []
+    /// Where each renamed file came from: a commit takes both names.
+    private(set) var renamedFrom: [String: String] = [:]
     private(set) var untrackedFolders: [String] = []
     private(set) var changedFolders: Set<String> = []
     private(set) var branch: String?
     private(set) var isRepository = false
     var quickOpen = false
-    /// ⇧⌘F's search palette, and the search it shows: kept between
-    /// openings, as VS Code keeps it. See EditorSearch.swift.
-    var searchOpen = false
+    /// The sidebar's search: kept while it shows something else, as VS Code
+    /// keeps it. See EditorSearch.swift.
     var searchQuery = ""
     var searchOptions = SearchOptions()
     var searchResults: SearchResults?
     var searchRunning = false
+    /// Goes up to put the keyboard in the search field (⇧⌘F).
+    var searchFocus = 0
+    /// The files whose matches are folded away, and the match picked.
+    var searchFolded: Set<String> = []
+    var searchSelection: String?
     @ObservationIgnored var searching: SearchKey?
     @ObservationIgnored var searchWork: Task<SearchResults, Never>?
     /// Vim's mode in the editor while Vim is on ("normal", "insert",
@@ -175,6 +186,90 @@ final class EditorStore {
         let edit: Bool
     }
     var linesForAgent: LinesForAgent?
+    /// A file to ask the agent beside the code about, on its way there.
+    var fileForAgent: String?
+
+    /// The tab under the pointer, which the middle button closes.
+    @ObservationIgnored var tabUnderPointer: UUID?
+
+    // MARK: - The sidebar
+
+    /// The commit message being written in Changes.
+    var commitMessage = ""
+
+    /// Shows one of the sidebar's views, the sidebar itself too if it was
+    /// hidden.
+    func showSide(_ side: EditorSide) {
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: EditorSide.key) != side.rawValue { defaults.set(side.rawValue, forKey: EditorSide.key) }
+        if defaults.object(forKey: EditorWindow.filesKey) as? Bool == false { defaults.set(true, forKey: EditorWindow.filesKey) }
+    }
+
+    /// Every folder in the tree closed; a selected file's goes to the
+    /// folder at the top that holds it.
+    func collapseAll() {
+        expanded = []
+        if let top = selection?.split(separator: "/").first.map(String.init), top != selection { selection = top }
+    }
+
+    /// Asks the name of a new file or folder, in the tree where it will be.
+    func startCreating(in folder: String, isFolder: Bool) {
+        showSide(.files)
+        treeFilter = nil
+        renamingInTree = nil
+        if !folder.isEmpty { setExpanded(folder, true) }
+        creatingFolder = isFolder
+        creatingIn = folder
+    }
+
+    /// A file in a split beside the one in front.
+    func openToSide(_ path: String) {
+        guard active != nil else { return open(path) }
+        openToSide(openInBackground(path))
+        reveal(path)
+    }
+
+    /// Puts a file or folder in the agent's message box, the panel open.
+    func askAgent(about path: String) {
+        fileForAgent = path
+        showAgentPanel = true
+    }
+
+    /// What a commit of everything takes, and how many files it leaves out
+    /// because they may hold secrets.
+    var commitFiles: (paths: [String], hidden: Int) { Self.commitFiles(changedPaths, renamedFrom: renamedFrom) }
+
+    /// Which changed files a commit leaves out, said in full: their names,
+    /// or how many past two.
+    var leftOut: String? { Self.leftOut(changedPaths.filter(PrivatePaths.isPrivate)) }
+
+    nonisolated static func leftOut(_ paths: [String]) -> String? {
+        let names = paths.map { ($0 as NSString).lastPathComponent }
+        switch names.count {
+        case 0: return nil
+        case 1: return "\(names[0]) may hold secrets, so it’s left out."
+        case 2: return "\(names[0]) and \(names[1]) may hold secrets, so they’re left out."
+        default: return "\(names.count) files may hold secrets, so they’re left out."
+        }
+    }
+
+    /// Every changed file and the old names of renamed ones, less those that
+    /// may hold secrets, which the daemon refuses.
+    nonisolated static func commitFiles(_ changed: [String], renamedFrom: [String: String]) -> (paths: [String], hidden: Int) {
+        let all = changed + changed.compactMap { renamedFrom[$0] }
+        return (all.filter { !PrivatePaths.isPrivate($0) }, changed.filter(PrivatePaths.isPrivate).count)
+    }
+
+    /// Paths folder by folder, the project's own files first, then by name,
+    /// as Finder sorts them.
+    nonisolated static func byFolder(_ paths: [String]) -> [String] {
+        paths.map { (path: $0, folder: ($0 as NSString).deletingLastPathComponent, name: ($0 as NSString).lastPathComponent) }
+            .sorted {
+                if $0.folder != $1.folder { return $0.folder.localizedStandardCompare($1.folder) == .orderedAscending }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            .map(\.path)
+    }
 
     // MARK: - Reviewing what changed
 
@@ -185,6 +280,26 @@ final class EditorStore {
 
     /// The changed file being reviewed, in place of the code; nil while not.
     var reviewPath: String?
+    /// The change in the review its buttons last went to, until the next
+    /// scroll by hand.
+    var reviewChange: Int?
+    /// A step asked for with the keys: to the next change, or the one before.
+    struct ReviewStep: Equatable {
+        let by: Int
+        let count: Int
+    }
+    private(set) var reviewStep: ReviewStep?
+
+    func stepInReview(_ by: Int) {
+        reviewStep = ReviewStep(by: by, count: (reviewStep?.count ?? 0) + 1)
+    }
+
+    /// The changed file after the one reviewed, or before it; nil at the end.
+    func reviewNeighbour(_ by: Int) -> String? {
+        let paths = changedPaths
+        guard let path = reviewPath, let at = paths.firstIndex(of: path) else { return nil }
+        return paths.indices.contains(at + by) ? paths[at + by] : nil
+    }
     /// How many changes the file being reviewed has, for the status bar.
     var reviewChangeCount = 0
     /// The files looked at, each with the diff it had then: changed again,
@@ -194,17 +309,18 @@ final class EditorStore {
 
     /// Starts reviewing a file, or the first changed one not looked at yet.
     func review(_ path: String? = nil) {
-        let paths = marks.keys.sorted()
+        let paths = changedPaths
         guard let path = path ?? paths.first(where: { !isLooked($0) }) ?? paths.first else { return }
-        UserDefaults.standard.set("changes", forKey: "editorLeftTab")
+        showSide(.changes)
         window?.makeFirstResponder(nil)
         reviewPath = path
     }
 
     /// Back to the code: the file reviewed, open.
     func endReview() {
-        if let path = reviewPath, marks[path] != .deleted { open(path) }
+        guard let path = reviewPath else { return }
         reviewPath = nil
+        if marks[path] != .deleted, entryExists(path) { open(path) }
     }
 
     /// Whether the file was looked at as it is now: its size and time on
@@ -241,6 +357,11 @@ final class EditorStore {
             looked[path] = nil
         }
         UserDefaults.standard.set(looked, forKey: lookedKey)
+    }
+
+    /// Every changed file ticked, or none of them.
+    func setAllLooked(_ on: Bool) {
+        for path in changedPaths { setLooked(path, on) }
     }
 
     func loadLooked() {
@@ -356,8 +477,10 @@ final class EditorStore {
     var marked: Set<String> = []
     /// What y, c or x took, for p to put somewhere.
     var treeClipboard: TreeClipboard?
-    /// The folder a new file or folder goes in, while a asks its name.
+    /// The folder a new file or folder goes in, while its name is asked in
+    /// the tree, and whether it is a folder.
     var creatingIn: String?
+    var creatingFolder = false
     /// The row being renamed in place, after r.
     var renamingInTree: String?
     /// What / filters the tree to; nil when not filtering.
@@ -370,9 +493,12 @@ final class EditorStore {
     var trashing: [FileEntry] = []
     /// Keys typed toward a command of more than one: g, then g or y.
     @ObservationIgnored var treeKeys = ""
-    /// Set while a key moves the tree's selection, so moving over a file
-    /// doesn't open it.
-    @ObservationIgnored var movingInTree = false
+    /// The tree has the keyboard: its row is outlined.
+    var treeFocused = false
+    /// The tree should take the keyboard once it is on screen.
+    @ObservationIgnored var treeWantsKeys = false
+    /// Letters typed to find a row by its name, and when the last was.
+    @ObservationIgnored var treeTyped: (text: String, at: Date) = ("", .distantPast)
     /// The tree's file changes, newest last, for undo and redo.
     @ObservationIgnored var treeUndo: [TreeChange] = []
     @ObservationIgnored var treeRedo: [TreeChange] = []
@@ -395,7 +521,7 @@ final class EditorStore {
     @ObservationIgnored private var allFilesAt: Date?
     @ObservationIgnored weak var window: NSWindow?
     /// The tree's own view, for giving it the keyboard.
-    @ObservationIgnored weak var treeView: NSOutlineView?
+    @ObservationIgnored weak var treeView: NSView?
     /// The page the files are edited in, kept while the window is closed,
     /// for a while, so each tab's undo and scroll are there when it opens.
     @ObservationIgnored var monaco: MonacoController?
@@ -443,10 +569,20 @@ final class EditorStore {
 
     // MARK: - Tabs
 
-    /// Opens a file in a tab, or brings its tab to the front.
+    /// Opens a file in a tab, or brings its tab to the front, in place of
+    /// the changes being reviewed, if any were.
     func open(_ path: String) {
+        if reviewPath != nil { reviewPath = nil }
         activeID = openInBackground(path).id
         reveal(path)
+    }
+
+    /// Opens a file at a line: its code, where its preview was showing.
+    func open(_ path: String, line: Int, column: Int = 1, length: Int = 0) {
+        open(path)
+        guard let document = active else { return }
+        if document.previewing { document.previewing = false }
+        monaco?.reveal(document.id, line: line, column: column, length: length)
     }
 
     /// Opens a file in a tab behind the one in front, or finds its tab.
@@ -469,6 +605,7 @@ final class EditorStore {
     /// one from outside it (a dependency, the standard library) read-only.
     func open(fileAt url: URL) {
         let path = url.standardizedFileURL.path
+        if reviewPath != nil { reviewPath = nil }
         if let inside = relativePath(of: url) {
             open(inside)
         } else if let document = documents.first(where: { $0.readOnly && $0.url.standardizedFileURL.path == path }) {
@@ -489,6 +626,7 @@ final class EditorStore {
     }
 
     func activate(_ document: EditorDocument) {
+        if reviewPath != nil { reviewPath = nil }
         activeID = document.id
         if !document.readOnly { reveal(document.path) }
     }
@@ -503,6 +641,15 @@ final class EditorStore {
         selection = path
     }
 
+    /// Opens the sidebar's files at a file or a folder, the folder open.
+    func showInTree(_ path: String) {
+        guard entryExists(path) else { return }
+        showSide(.files)
+        treeFilter = nil
+        reveal(path)
+        if entries(in: (path as NSString).deletingLastPathComponent).contains(where: { $0.path == path && $0.isDirectory }) { setExpanded(path, true) }
+    }
+
     /// Closes a tab, asking first when it has unsaved edits.
     func requestClose(_ document: EditorDocument) {
         if document.isDirty {
@@ -512,9 +659,49 @@ final class EditorStore {
         }
     }
 
+    /// The files whose tabs were closed, the last at the end, for ⇧⌘T.
+    private(set) var closedTabs: [String] = []
+
+    /// Opens the tab closed last, passing over files that are gone.
+    func reopenClosed() {
+        while let path = closedTabs.popLast() {
+            guard FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path),
+                  !documents.contains(where: { $0.path == path }) else { continue }
+            return open(path)
+        }
+    }
+
+    /// Whether Escape is another's: typed in a field or a terminal, or with
+    /// something in the file list to put away first.
+    var escapeIsElsewhere: Bool {
+        guard let responder = window?.firstResponder else { return false }
+        if responder is NSTextView { return true }
+        if let view = responder as? NSView {
+            if terminals.contains(where: { view.isDescendant(of: $0.view) }) { return true }
+            if view === treeView {
+                return !trashing.isEmpty || showTreeKeys || treeFilter != nil || !marked.isEmpty || treeClipboard != nil
+            }
+        }
+        return false
+    }
+
+    /// The tab so many to the right of the open one, round from the last to
+    /// the first.
+    func showTab(_ step: Int) {
+        guard !documents.isEmpty else { return }
+        let shown = reviewPath.flatMap { path in documents.firstIndex { $0.path == path } } ?? documents.firstIndex { $0.id == activeID }
+        guard let shown else { return activate(documents[step > 0 ? 0 : documents.count - 1]) }
+        activate(documents[(shown + step + documents.count) % documents.count])
+    }
+
     func close(_ document: EditorDocument) {
         guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
         documents.remove(at: index)
+        if !document.readOnly {
+            closedTabs.removeAll { $0 == document.path }
+            closedTabs.append(document.path)
+            if closedTabs.count > 30 { closedTabs.removeFirst() }
+        }
         // A split that showed it shows another file, one no split shows,
         // or, with none left to show, closes.
         for pane in panes.indices.reversed() where panes[pane] == document.id {
@@ -640,11 +827,17 @@ final class EditorStore {
     /// Puts the keyboard in the file tree, at the file in front, as Vim's
     /// Ctrl-W h does.
     func focusTree() {
-        guard let window, let tree = treeView, tree.window === window else { return }
+        guard let window else { return }
+        showSide(.files)
         if selection == nil || !(entryExists(selection!)) {
             selection = active.flatMap { $0.readOnly ? nil : $0.path } ?? entries(in: "").first?.path
         }
-        window.makeFirstResponder(tree)
+        if let tree = treeView, tree.window === window {
+            window.makeFirstResponder(tree)
+        } else {
+            // The sidebar was hidden, or on another view: once it's there.
+            treeWantsKeys = true
+        }
     }
 
     /// Puts the keyboard back in the editor.
@@ -820,32 +1013,6 @@ final class EditorStore {
 
     // MARK: - Files
 
-    /// A new empty file, opened in a tab. Returns the problem, if any.
-    func newFile(in folder: String, named name: String) -> String? {
-        guard let path = childPath(folder, name) else { return "Invalid file name." }
-        let url = root.appendingPathComponent(path)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return "\(name) already exists." }
-        guard FileManager.default.createFile(atPath: url.path, contents: Data()) else { return "Couldn't create \(name)." }
-        record(TreeChange(steps: [.made(url)], label: "new \(name)"))
-        relist(folder)
-        open(path)
-        return nil
-    }
-
-    func newFolder(in folder: String, named name: String) -> String? {
-        guard let path = childPath(folder, name) else { return "Invalid folder name." }
-        do {
-            try FileManager.default.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: false)
-        } catch {
-            return error.localizedDescription
-        }
-        record(TreeChange(steps: [.made(root.appendingPathComponent(path))], label: "new \(name)"))
-        relist(folder)
-        setExpanded(path, true)
-        selection = path
-        return nil
-    }
-
     func rename(_ entry: FileEntry, to name: String) -> String? {
         let folder = (entry.path as NSString).deletingLastPathComponent
         guard let path = childPath(folder, name) else { return "Invalid name." }
@@ -891,6 +1058,12 @@ final class EditorStore {
     }
 
     /// Says what just happened in the status bar, for a moment.
+    /// Copies text, and says in the status bar what was copied.
+    func copy(_ text: String, _ what: String) {
+        Clipboard.copy(text)
+        flash("Copied \(what)")
+    }
+
     func flash(_ text: String) {
         notice = text
         noticeTask?.cancel()
@@ -928,8 +1101,13 @@ final class EditorStore {
 
         if let prefix = await Git.run(["rev-parse", "--show-prefix"], in: root) {
             isRepository = true
-            let status = await Git.run(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: root) ?? ""
+            // Every file in a new folder, not the folder alone: Changes lists
+            // them and a commit names them. A folder with thousands of files
+            // git doesn't know goes back to being named whole.
+            let status = await Git.run(["status", "--porcelain=v1", "-z", "--untracked-files=" + (listsEveryNewFile ? "all" : "normal")], in: root) ?? ""
             let parsed = GitStatus.parse(status, prefix: prefix.trimmingCharacters(in: .whitespacesAndNewlines))
+            if parsed.marks.count > Self.maxNewFiles { listsEveryNewFile = false }
+            if parsed.renamedFrom != renamedFrom { renamedFrom = parsed.renamedFrom }
             if parsed.marks != marks { marks = parsed.marks }
             // A changed file changed again (an agent editing it): stat off the
             // main thread so periodic polling never hitches scrolling.
@@ -944,12 +1122,17 @@ final class EditorStore {
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }
-            let head = await Git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: root)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            // Before the first commit the branch has a name but nothing to read.
+            var named = await Git.run(["rev-parse", "--abbrev-ref", "HEAD"], in: root)
+            if named == nil { named = await Git.run(["symbolic-ref", "--quiet", "--short", "HEAD"], in: root) }
+            let head = named?.trimmingCharacters(in: .whitespacesAndNewlines)
             if head != branch { branch = head }
         } else if isRepository {
             isRepository = false
             marks = [:]
+            renamedFrom = [:]
+            changedFolders = []
+            untrackedFolders = []
             branch = nil
         }
 
@@ -957,6 +1140,9 @@ final class EditorStore {
         window?.isDocumentEdited = hasUnsaved
         await updateGitBases()
     }
+
+    private static let maxNewFiles = 5000
+    @ObservationIgnored private var listsEveryNewFile = true
 
     /// The repository's index, whose change means git's version of a file
     /// may have changed: a commit, a file staged, a branch checked out.
@@ -1064,6 +1250,8 @@ enum GitStatus {
     struct Parsed: Equatable {
         var marks: [String: GitMark] = [:]
         var untrackedFolders: [String] = []
+        /// The old name of each file git knows was renamed.
+        var renamedFrom: [String: String] = [:]
         /// Every folder with a changed file somewhere inside it.
         var changedFolders: Set<String> {
             var folders = Set<String>()
@@ -1089,7 +1277,7 @@ enum GitStatus {
             let y = record[record.index(after: record.startIndex)]
             var path = String(record.dropFirst(3))
             // A rename or copy is followed by the path it came from.
-            if x == "R" || x == "C" { _ = records.popFirst() }
+            let source = x == "R" || x == "C" ? records.popFirst() : nil
             guard path.hasPrefix(prefix) else { continue }
             path = String(path.dropFirst(prefix.count))
             let mark: GitMark
@@ -1110,7 +1298,9 @@ enum GitStatus {
             } else {
                 mark = .modified
             }
-            if !path.isEmpty { parsed.marks[path] = mark }
+            guard !path.isEmpty else { continue }
+            parsed.marks[path] = mark
+            if x == "R", let source, source.hasPrefix(prefix) { parsed.renamedFrom[path] = String(source.dropFirst(prefix.count)) }
         }
         return parsed
     }

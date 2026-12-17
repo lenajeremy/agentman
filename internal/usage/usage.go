@@ -228,7 +228,9 @@ func (s *Scanner) Summary(ctx context.Context, days int, now time.Time) protocol
 	s.flights[days] = flight
 	s.flightMu.Unlock()
 
-	out := s.computeSummary(ctx, days, now)
+	// Read to the end though whoever asked leaves: others may be waiting on
+	// the same answer, and what is read is kept for the next to ask.
+	out := s.computeSummary(context.WithoutCancel(ctx), days, now)
 
 	s.flightMu.Lock()
 	flight.out = out

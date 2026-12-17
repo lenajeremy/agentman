@@ -38,10 +38,13 @@ extension AgentsStore {
         return result
     }
 
-    /// A git action in an agent's folder, or, with .gitStatus, where its
-    /// branch stands. A push or a pull request can take a while.
-    func git(_ type: RequestType, session: String, message: String? = nil, paths: [String]? = nil) async throws -> GitState {
+    /// A git action in an agent's folder, or in the folder named, as the
+    /// editor asks; with .gitStatus, where its branch stands. A push or a
+    /// pull request can take a while.
+    func git(_ type: RequestType, session: String? = nil, folder: String? = nil, message: String? = nil,
+             paths: [String]? = nil) async throws -> GitState {
         var request = DaemonRequest(type, sessionId: session)
+        request.path = folder
         request.text = message
         request.paths = paths
         let reply = try await client.request(request, timeout: type == .gitStatus ? 20 : 150)

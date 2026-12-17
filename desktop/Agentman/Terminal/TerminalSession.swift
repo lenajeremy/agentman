@@ -261,6 +261,11 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
     /// Movement not yet a whole line (or report), carried to the next event.
     private var wheel: CGFloat = 0
 
+    /// Under an editor's code, whose colour it takes.
+    var inEditor = false {
+        didSet { if inEditor != oldValue { applyTheme() } }
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyTheme()
@@ -270,9 +275,9 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: "Google Sans Code"]), size: 12.5 * Fonts.scale)
             ?? .monospacedSystemFont(ofSize: 12.5, weight: .regular)
-        // The code's own ground beside it: the New look's warm near-black in
-        // dark, Classic's black.
-        nativeBackgroundColor = NSColor(rgb: dark ? (Look.site ? 0x1A1816 : 0x000000) : 0xFFFFFF)
+        // The ground it is on: in the New look and in an editor the code's,
+        // in Classic's main window black.
+        nativeBackgroundColor = NSColor(rgb: dark ? (Look.site ? 0x1A1816 : inEditor ? 0x0D0D0D : 0x000000) : 0xFFFFFF)
         nativeForegroundColor = NSColor(rgb: dark ? 0xE6E7EA : 0x1E2025)
         caretColor = NSColor(rgb: dark ? 0x6B80FF : 0x2E4BFF)
         selectedTextBackgroundColor = NSColor(rgb: dark ? 0x6B80FF : 0x2E4BFF).withAlphaComponent(0.3)

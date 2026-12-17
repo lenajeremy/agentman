@@ -235,7 +235,7 @@ func (m *Manager) WriteReviewGuide(
 		},
 	}
 
-	message, err := model.Stream(ctx, params, nil)
+	message, err := model.Stream(withAsked(ctx), params, nil)
 	if err != nil {
 		return nil, errors.New(describeAPIError(err))
 	}

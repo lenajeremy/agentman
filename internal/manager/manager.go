@@ -110,7 +110,9 @@ type Manager struct {
 	engineKeys    map[string]bool
 	subscriptions []protocol.SubscriptionOption
 	activeSub     string
-	subUnhealthy  map[string]time.Time
+	// subUnhealthy are the subscriptions that lately refused, as one out of
+	// credits or signed out does.
+	subUnhealthy map[string]subPause
 	// keySet is whether Agentman has an active subscription or API key.
 	keySet bool
 	// promptTokens is how large the last request to the model was; zero
@@ -640,7 +642,31 @@ func (m *Manager) model(ctx context.Context) (Model, error) {
 // its model runs on.
 type engineRouter struct{ m *Manager }
 
+// subUnhealthyCooldown is how long a subscription that refused is left alone
+// before Agentman's own work tries it again.
 const subUnhealthyCooldown = 10 * time.Minute
+
+// subPause is why a subscription is left alone, and until when.
+type subPause struct {
+	until time.Time
+	err   error
+}
+
+type askedKey struct{}
+
+// withAsked marks work the user is waiting on. It is always tried: they may
+// have just signed in or bought credits. Agentman's own work, the titles and
+// briefs it writes unasked, waits out a subscription's pause instead: each
+// screen showing steps asks for their titles again every minute, and each try
+// starts the subscription's whole program to hear the same refusal.
+func withAsked(ctx context.Context) context.Context {
+	return context.WithValue(ctx, askedKey{}, true)
+}
+
+func isAsked(ctx context.Context) bool {
+	asked, _ := ctx.Value(askedKey{}).(bool)
+	return asked
+}
 
 func (r engineRouter) Stream(ctx context.Context, params anthropic.BetaMessageNewParams, onText func(string)) (*anthropic.BetaMessage, error) {
 	r.m.mu.Lock()
@@ -654,7 +680,11 @@ func (r engineRouter) Stream(ctx context.Context, params anthropic.BetaMessageNe
 			r.m.activeSub = next
 		}
 	}
+	pause, paused := r.m.subUnhealthy[sub]
 	r.m.mu.Unlock()
+	if sub != "" && paused && now.Before(pause.until) && !isAsked(ctx) {
+		return nil, pause.err
+	}
 
 	if sub != "" {
 		tried := map[string]bool{}
@@ -671,16 +701,24 @@ func (r engineRouter) Stream(ctx context.Context, params anthropic.BetaMessageNe
 			client := r.m.subscriptionClient(sub)
 			msg, err := client.Stream(ctx, params, wrappedOnText)
 			if err == nil {
+				r.m.mu.Lock()
+				delete(r.m.subUnhealthy, sub)
+				r.m.mu.Unlock()
 				return msg, nil
 			}
 			var subErr *subscriptionError
-			if !pinned && !streamed && errors.As(err, &subErr) && subErr.isAuthOrQuota() {
+			if errors.As(err, &subErr) && subErr.isAuthOrQuota() {
 				r.m.mu.Lock()
 				if r.m.subUnhealthy == nil {
-					r.m.subUnhealthy = map[string]time.Time{}
+					r.m.subUnhealthy = map[string]subPause{}
 				}
-				r.m.subUnhealthy[sub] = r.m.now().Add(subUnhealthyCooldown)
-				next := r.m.nextHealthySubLocked(r.m.subscriptions, tried, r.m.now())
+				r.m.subUnhealthy[sub] = subPause{until: r.m.now().Add(subUnhealthyCooldown), err: err}
+				// One the user picked is kept to: only Agentman's own pick
+				// gives way to another.
+				next := ""
+				if !pinned && !streamed {
+					next = r.m.nextHealthySubLocked(r.m.subscriptions, tried, r.m.now())
+				}
 				if next != "" {
 					r.m.activeSub = next
 				}
@@ -702,8 +740,8 @@ func (r engineRouter) Stream(ctx context.Context, params anthropic.BetaMessageNe
 }
 
 func (m *Manager) isSubUnhealthyLocked(sub string, now time.Time) bool {
-	until, ok := m.subUnhealthy[sub]
-	return ok && now.Before(until)
+	pause, ok := m.subUnhealthy[sub]
+	return ok && now.Before(pause.until)
 }
 
 func (m *Manager) nextHealthySubLocked(options []protocol.SubscriptionOption, tried map[string]bool, now time.Time) string {

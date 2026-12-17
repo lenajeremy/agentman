@@ -72,18 +72,7 @@ extension EditorStore {
         let key = event.charactersIgnoringModifiers ?? ""
         let pending = treeKeys
         treeKeys = ""
-        // Asked whether to trash: y or Return does, n or Escape doesn't,
-        // and nothing else happens until one of them is pressed.
-        if !trashing.isEmpty {
-            if flags.isSubset(of: .shift) {
-                if key == "y" || event.keyCode == 36 || event.keyCode == 76 {
-                    problem = trashConfirmed()
-                } else if key == "n" || event.keyCode == 53 {
-                    trashing = []
-                }
-            }
-            return true
-        }
+        if !trashing.isEmpty { return answerTrash(event) }
         if flags == .control {
             // Back to the editor, as Ctrl-B came from it.
             if key == "b" {
@@ -126,7 +115,7 @@ extension EditorStore {
         case "l", "o": openTreeRow(focus: true)
         case "h": closeTreeRow()
         case "/": treeFilter = treeFilter ?? ""
-        case "a": creatingIn = targetFolder
+        case "a": startCreating(in: targetFolder, isFolder: false)
         case "r":
             if let entry = currentTreeEntry { renamingInTree = entry.path }
         case "d": askToTrash()
@@ -140,6 +129,62 @@ extension EditorStore {
         default: return false
         }
         return true
+    }
+
+    /// Asked whether to trash: y or Return does, n or Escape doesn't, and
+    /// nothing else happens until one of them is pressed.
+    private func answerTrash(_ event: NSEvent) -> Bool {
+        let key = event.charactersIgnoringModifiers ?? ""
+        if key == "y" || event.keyCode == 36 || event.keyCode == 76 {
+            problem = trashConfirmed()
+        } else if key == "n" || event.keyCode == 53 {
+            trashing = []
+        }
+        return true
+    }
+
+    /// The tree's keys with Vim or without: the arrows, Return, Home and
+    /// End, ⌘⌫ for the Trash, and letters that find a row by its name.
+    func handleTreeArrow(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if !trashing.isEmpty { return answerTrash(event) }
+        if flags == .command, event.keyCode == 51 {
+            askToTrash()
+            return !trashing.isEmpty
+        }
+        guard flags.isSubset(of: .shift) else { return false }
+        switch event.keyCode {
+        case 126: moveTree(by: -1)
+        case 125: moveTree(by: 1)
+        case 123: closeTreeRow()
+        case 124: if currentTreeEntry?.isDirectory == true { openTreeRow(focus: false) }
+        case 36, 76: toggleTreeRow()
+        case 53: return clearTreeState()
+        case 115: moveTree(to: 0)
+        case 119: moveTree(to: Int.max)
+        case 116: moveTree(by: -20)
+        case 121: moveTree(by: 20)
+        default:
+            guard let typed = event.characters, let scalar = typed.unicodeScalars.first,
+                  CharacterSet.alphanumerics.union(.punctuationCharacters).union(.symbols).contains(scalar) else { return false }
+            findTreeRow(typed)
+        }
+        return true
+    }
+
+    /// Goes to the next row whose name starts with the letters typed within
+    /// a second of each other; one letter again goes on to the one after.
+    func findTreeRow(_ typed: String, now: Date = Date()) {
+        let more = now.timeIntervalSince(treeTyped.at) < 1 && treeTyped.text != typed
+        treeTyped = (more ? treeTyped.text + typed : typed, now)
+        let rows = visibleTreeRows()
+        guard !rows.isEmpty else { return }
+        let at = selection.flatMap { path in rows.firstIndex { $0.path == path } } ?? -1
+        let start = more ? max(at, 0) : at + 1
+        let wanted = treeTyped.text.lowercased()
+        if let found = (0..<rows.count).map({ rows[(start + $0) % rows.count] }).first(where: { $0.name.lowercased().hasPrefix(wanted) }) {
+            selectInTree(found.path)
+        }
     }
 
     /// The row under the tree's cursor.
@@ -156,13 +201,7 @@ extension EditorStore {
 
     /// Moves the cursor without opening what it lands on.
     func selectInTree(_ path: String?) {
-        guard selection != path else { return }
-        movingInTree = true
-        selection = path
-        DispatchQueue.main.async { [weak self] in
-            guard let tree = self?.treeView else { return }
-            if tree.selectedRow >= 0 { tree.scrollRowToVisible(tree.selectedRow) }
-        }
+        if selection != path { selection = path }
     }
 
     func moveTree(by step: Int) {
@@ -531,12 +570,11 @@ struct TreeFilterBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 10.5, weight: .semibold))
+            VectorIcon(glyph: .filter, size: 13, weight: .regular)
                 .foregroundStyle(Palette.muted)
             TextField("Filter files", text: Binding(get: { store.treeFilter ?? "" }, set: { store.treeFilter = $0 }))
                 .textFieldStyle(.plain)
-                .font(Fonts.sans(12.5))
+                .font(Fonts.sans(13))
                 .focused($focused)
                 .onSubmit {
                     // Return goes down into what was found.
@@ -553,64 +591,19 @@ struct TreeFilterBar: View {
                     store.focusTree()
                     return .handled
                 }
-            Button {
+            CrossButton(help: "Stop filtering (Escape)") {
                 store.treeFilter = nil
                 store.focusTree()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(Palette.faint)
             }
-            .buttonStyle(.plain)
-            .help("Stop filtering (Escape)")
         }
-        .padding(.horizontal, 9)
+        .padding(.leading, 9)
+        .padding(.trailing, 4)
         .frame(height: 28)
-        .background(Palette.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(EditorInk.code, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(focused ? EditorInk.accent : EditorInk.edge))
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .onAppear { focused = true }
-    }
-}
-
-/// a in the tree: the name of what to make, at the foot of the tree.
-struct TreeCreateBar: View {
-    @Bindable var store: EditorStore
-    let folder: String
-    @State private var name = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("New in \(folder.isEmpty ? store.name : folder)")
-                .font(TextStyle.label)
-                .foregroundStyle(Palette.faint)
-                .lineLimit(1)
-                .truncationMode(.head)
-            TextField("name.ts, or folder/", text: $name)
-                .textFieldStyle(.plain)
-                .font(Fonts.mono(12))
-                .focused($focused)
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.working.opacity(0.6)))
-                .onSubmit {
-                    let problem = store.createInTree(name, in: folder)
-                    store.creatingIn = nil
-                    if let problem { store.problem = problem } else if name.hasSuffix("/") { store.focusTree() }
-                }
-                .onKeyPress(.escape) {
-                    store.creatingIn = nil
-                    store.focusTree()
-                    return .handled
-                }
-            Text("End with / to create a folder. Return to create, Esc to cancel.")
-                .font(Fonts.sans(10.5))
-                .foregroundStyle(Palette.faint)
-        }
-        .padding(10)
-        .background(Palette.paper)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .padding(.top, 10)
+        .padding(.bottom, 4)
         .onAppear { focused = true }
     }
 }
@@ -635,15 +628,10 @@ struct TreeTrashBar: View {
                     .foregroundStyle(Palette.muted)
                     .lineLimit(2)
             }
-            HStack(spacing: 6) {
-                answer("y", "Move to Trash", destructive: true) {
-                    store.problem = store.trashConfirmed()
-                    store.focusTree()
-                }
-                answer("n", "Cancel", destructive: false) {
-                    store.trashing = []
-                    store.focusTree()
-                }
+            // The keys beside the words where there's room for both.
+            ViewThatFits(in: .horizontal) {
+                answers(keys: true)
+                answers(keys: false)
             }
         }
         .padding(10)
@@ -653,24 +641,28 @@ struct TreeTrashBar: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func answer(_ key: String, _ title: String, destructive: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(key)
-                    .font(Fonts.mono(10.5, .semibold))
-                    .foregroundStyle(destructive ? Palette.errorText : Palette.muted)
-                    .frame(width: 15, height: 15)
-                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(Palette.line))
-                Text(title)
-                    .font(Fonts.sans(11.5, destructive ? .medium : .regular))
-                    .foregroundStyle(destructive ? Palette.errorText : Palette.textSecondary)
+    private func answers(keys: Bool) -> some View {
+        HStack(spacing: 6) {
+            answer(keys ? "y" : nil, "Move to Trash", destructive: true) {
+                store.problem = store.trashConfirmed()
+                store.focusTree()
             }
-            .padding(.horizontal, 6)
-            .frame(height: 24)
-            .contentShape(Rectangle())
+            answer(keys ? "n" : nil, "Cancel", destructive: false) {
+                store.trashing = []
+                store.focusTree()
+            }
         }
-        .buttonStyle(.plain)
+    }
+
+    private func answer(_ key: String?, _ title: String, destructive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if let key { Text(key).font(Fonts.mono(10.5)).foregroundStyle(Palette.faint) }
+            }
+        }
+        .buttonStyle(EditorButtonStyle(kind: destructive ? .destructive : .plain))
+        .help(destructive ? "\(title) (y or Return)" : "\(title) (n or Escape)")
         .accessibilityLabel(title)
     }
 }
@@ -686,11 +678,9 @@ struct TreeRenameField: View {
     var body: some View {
         TextField("", text: $name)
             .textFieldStyle(.plain)
-            .font(Fonts.sans(12.5))
+            .font(Fonts.sans(13))
             .focused($focused)
-            .padding(.horizontal, 4)
-            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Palette.working.opacity(0.7)))
+            .modifier(TreeFieldEdge())
             .onSubmit {
                 store.renamingInTree = nil
                 store.problem = store.rename(entry, to: name)
@@ -753,19 +743,13 @@ struct TreeKeysSheet: View {
                     .font(Fonts.heading(13))
                     .foregroundStyle(Palette.text)
                 Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Palette.muted)
-                }
-                .buttonStyle(.plain)
-                .help("Close (? or Escape)")
+                CrossButton(help: "Close (? or Escape)", action: close)
             }
             ForEach(Self.groups, id: \.0) { group in
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(group.0.uppercased())
-                        .font(TextStyle.label)
-                        .foregroundStyle(Palette.faint)
+                    Text(group.0)
+                        .font(Fonts.sans(11.5, .medium))
+                        .foregroundStyle(Palette.muted)
                     ForEach(group.1, id: \.0) { key, what in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(key)

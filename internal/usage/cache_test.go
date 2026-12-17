@@ -30,6 +30,7 @@ func TestDiskCachePersistsAndTracksChangesAcrossRestarts(t *testing.T) {
 
 	now := time.Now()
 	s1 := NewScanner(home, WithCatalog(prices), WithCache(cachePath))
+	t.Cleanup(func() { waitForCacheSave(t, s1) })
 	u1 := s1.Summary(context.Background(), 7, now)
 	if err := s1.SaveCache(); err != nil {
 		t.Fatalf("SaveCache: %v", err)
@@ -40,6 +41,7 @@ func TestDiskCachePersistsAndTracksChangesAcrossRestarts(t *testing.T) {
 
 	// A brand-new scanner restores state from disk and produces identical totals.
 	s2 := NewScanner(home, WithCatalog(prices), WithCache(cachePath))
+	t.Cleanup(func() { waitForCacheSave(t, s2) })
 	u2 := s2.Summary(context.Background(), 7, now)
 	if u2.Tokens != u1.Tokens || u2.Sessions != u1.Sessions || u2.Cost != u1.Cost {
 		t.Fatalf("reloaded mismatch:\n got  %+v\n want %+v", u2, u1)

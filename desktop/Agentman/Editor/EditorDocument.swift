@@ -33,6 +33,8 @@ final class EditorDocument: Identifiable {
     var selectedLines: ClosedRange<Int>?
     var column = 1
     private(set) var indent = "    "
+    /// The indent picked in the status bar, kept when the file is read again.
+    @ObservationIgnored private var chosenIndent: String?
     private(set) var crlf = false
     private(set) var image: NSImage?
     var problem: String?
@@ -116,7 +118,7 @@ final class EditorDocument: Identifiable {
         text = string
         saved = string
         crlf = string.contains("\r\n")
-        indent = Self.indentUnit(of: string, path: url.path)
+        indent = chosenIndent ?? Self.indentUnit(of: string, path: url.path)
         revision += 1
     }
 
@@ -255,6 +257,12 @@ final class EditorDocument: Identifiable {
             return
         }
         load()
+    }
+
+    /// What Tab types from now on; the lines there already stay as they are.
+    func indentWith(_ unit: String) {
+        chosenIndent = unit
+        indent = unit
     }
 
     /// What the file's lines are indented with: tabs, or the smallest step

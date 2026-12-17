@@ -1810,8 +1810,9 @@ func validateRequest(req protocol.Request) error {
 		(req.Type == protocol.ReqListPRs && req.Path == "") ||
 		(req.Type == protocol.ReqAttachFile && req.Path == "") ||
 		req.Type == protocol.ReqStartSideChat || req.Type == protocol.ReqForkSession || req.Type == protocol.ReqSwitchAgent ||
-		req.Type == protocol.ReqGitStatus || req.Type == protocol.ReqGitCommit ||
-		req.Type == protocol.ReqGitPush || req.Type == protocol.ReqGitCreatePR ||
+		// Git runs in a folder named instead when no agent is in it, as the
+		// editor's Changes asks.
+		(isGitAction(req.Type) && req.Path == "") ||
 		req.Type == protocol.ReqUndoChange || req.Type == protocol.ReqUndoFile ||
 		req.Type == protocol.ReqReviewGuide
 	if requiresSession && (req.SessionID == "" || len(req.SessionID) > maxSessionIDBytes) {
@@ -1914,10 +1915,16 @@ func validateRequest(req protocol.Request) error {
 		return nil
 	case protocol.ReqListBranches:
 		return nil
-	case protocol.ReqGitStatus, protocol.ReqGitPush, protocol.ReqGitCreatePR:
+	case protocol.ReqGitStatus, protocol.ReqGitCommit, protocol.ReqGitPush, protocol.ReqGitCreatePR:
+		if req.SessionID == "" {
+			if err := validateGitFolder(req.Path); err != nil {
+				return err
+			}
+		}
+		if req.Type == protocol.ReqGitCommit {
+			return validateCommit(req.Text, req.Paths)
+		}
 		return nil
-	case protocol.ReqGitCommit:
-		return validateCommit(req.Text, req.Paths)
 	case protocol.ReqUndoChange:
 		return validateUndo(req)
 	case protocol.ReqUndoFile:

@@ -82,7 +82,9 @@ extension SiteShotsTests {
         let content = try XCTUnwrap(window.contentView)
         let handles = findHandles(in: content)
         let vertical = try XCTUnwrap(handles.first(where: { $0.axis == .vertical }), "terminal horizontal divider handle missing")
-        let horizontal = try XCTUnwrap(handles.first(where: { $0.axis == .horizontal }), "agent column divider handle missing")
+        let columns = handles.filter { $0.axis == .horizontal }.sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+        XCTAssertEqual(columns.count, 2, "the sidebar's and the agent column's")
+        let horizontal = try XCTUnwrap(columns.last, "agent column divider handle missing")
 
         XCTAssertEqual(vertical.frame.height, 6, accuracy: 0.5)
         XCTAssertGreaterThan(vertical.frame.width, 200)

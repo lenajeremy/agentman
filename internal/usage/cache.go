@@ -450,6 +450,11 @@ func (a *antigravityReader) restore(dbs []diskAntigravityDB) {
 				calls[i] = antigravityCall{record: c.Record, keys: c.Keys, timed: c.Timed}
 			}
 		}
+		// One saved as unreadable is read again: versions before this one
+		// saved reads that were only cut off as failures.
+		if d.Err {
+			d.Fingerprint = ""
+		}
 		m[d.Path] = &antigravityDB{fingerprint: d.Fingerprint, calls: calls, err: d.Err}
 	}
 	a.dbs = m
