@@ -153,19 +153,28 @@ func (e *subscriptionError) isAuthOrQuota() bool {
 		"not logged in", "sign in", "authenticate", "unauthorized", "login",
 		"payment", "past due", "billing", "oauth_not_allowed", "oauth_org_not_allowed",
 		"permission_error", "403", "rate limit", "quota", "usage limit", "429",
-		"not found", "no such file", "subscription",
+		"not found", "no such file", "subscription", "exhausted",
 	} {
 		if strings.Contains(lower, needle) {
 			return true
 		}
 	}
-	return false
+	return outOfCredits(lower)
+}
+
+// outOfCredits reports whether a refusal, in lower case, is for want of
+// credits: "Your AI credits balance is too low to continue."
+func outOfCredits(lower string) bool {
+	return strings.Contains(lower, "credits balance") || strings.Contains(lower, "credit balance") ||
+		strings.Contains(lower, "out of credits") || strings.Contains(lower, "insufficient credits")
 }
 
 func (e *subscriptionError) UserMessage() string {
 	name := subscriptionName(e.Sub)
 	lower := strings.ToLower(e.Detail)
 	switch {
+	case outOfCredits(lower):
+		return fmt.Sprintf("%s is out of AI credits. Add credits, or pick another subscription in Settings.", name)
 	case strings.Contains(lower, "payment"), strings.Contains(lower, "past due"),
 		strings.Contains(lower, "billing"), strings.Contains(lower, "oauth_not_allowed"):
 		return fmt.Sprintf("%s billing or org access failed. Switch to another subscription in Settings.", name)
@@ -174,7 +183,7 @@ func (e *subscriptionError) UserMessage() string {
 		strings.Contains(lower, "login"):
 		return fmt.Sprintf("%s isn't signed in. Run `%s` to sign in, or pick another subscription in Settings.", name, e.Sub)
 	case strings.Contains(lower, "rate limit"), strings.Contains(lower, "quota"),
-		strings.Contains(lower, "usage limit"), strings.Contains(lower, "429"):
+		strings.Contains(lower, "usage limit"), strings.Contains(lower, "429"), strings.Contains(lower, "exhausted"):
 		return fmt.Sprintf("%s hit its usage limit. Try again shortly or pick another subscription in Settings.", name)
 	case strings.Contains(lower, "not found"), strings.Contains(lower, "no such file"):
 		return fmt.Sprintf("%s isn't installed on this Mac. Pick another subscription in Settings.", name)
