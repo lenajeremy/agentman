@@ -14,7 +14,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 
@@ -189,12 +191,17 @@ type cliModel struct {
 	sub    string
 	binary string
 	run    cliRunner
+	// home is where the CLIs keep their data; tidying is the deleting of
+	// what finished runs left there.
+	home    string
+	tidying sync.WaitGroup
 }
 
 func newCLIModel(sub string) Model {
 	return &cliModel{
-		sub: sub,
-		run: runCLICommand,
+		sub:  sub,
+		run:  runCLICommand,
+		home: homeDir(),
 	}
 }
 
@@ -237,6 +244,12 @@ func (c *cliModel) Stream(
 		acc.onText = onText
 	}
 
+	if c.sub == subAgy {
+		// agy's own log of the run goes with the run's folder.
+		args = append([]string{"--log-file", filepath.Join(dir, "agy.log")}, args...)
+		defer func() { c.forgetAgy(binary, acc.conversation) }()
+	}
+
 	stderr, runErr := c.run(ctx, binary, args, dir, env, stdinText, acc.consumeLine)
 	if runErr != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -269,6 +282,31 @@ func (c *cliModel) Stream(
 	}
 
 	return buildBetaMessage(string(params.Model), cleanText, toolCalls)
+}
+
+// agyForgetTimeout bounds deleting one conversation, which takes agy about a
+// second.
+const agyForgetTimeout = 30 * time.Second
+
+var agyConversationID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
+// forgetAgy deletes the conversation a finished run left in agy's history,
+// with agy's own command, in the background. agy has no way to run without
+// saving one, half a megabyte each, and Agentman makes thousands: a title for
+// every few steps an agent takes. Only an ID the run itself gave is deleted.
+func (c *cliModel) forgetAgy(binary, id string) {
+	if !agyConversationID.MatchString(id) {
+		return
+	}
+	c.tidying.Go(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agyForgetTimeout)
+		defer cancel()
+		_, _ = c.run(ctx, binary, []string{"conversations", "clean", "--yes", id}, os.TempDir(), cleanSubscriptionEnv(os.Environ()), "", nil)
+		// The command leaves the conversation's folder of notes.
+		if c.home != "" {
+			_ = os.RemoveAll(filepath.Join(c.home, ".gemini", "antigravity-cli", "brain", id))
+		}
+	})
 }
 
 func (c *cliModel) commandSpec(wire claudeWire, prompt string) ([]string, []string, string) {
@@ -420,6 +458,8 @@ type cliAccumulator struct {
 	final    string
 	plain    strings.Builder
 	errText  string
+	// conversation is the ID agy saved the run under.
+	conversation string
 }
 
 func (a *cliAccumulator) emitDelta(delta string) {
@@ -575,6 +615,8 @@ func (a *cliAccumulator) consumeCodex(eventType string, obj map[string]any) {
 
 func (a *cliAccumulator) consumeAgy(eventType string, obj map[string]any) {
 	switch eventType {
+	case "init":
+		a.conversation, _ = obj["conversation_id"].(string)
 	case "step_update":
 		su, _ := obj["step_update"].(map[string]any)
 		if su == nil {
