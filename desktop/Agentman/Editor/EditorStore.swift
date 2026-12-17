@@ -596,6 +596,15 @@ final class EditorStore {
         selection = path
     }
 
+    /// Opens the sidebar's files at a file or a folder, the folder open.
+    func showInTree(_ path: String) {
+        guard entryExists(path) else { return }
+        showSide(.files)
+        treeFilter = nil
+        reveal(path)
+        if entries(in: (path as NSString).deletingLastPathComponent).contains(where: { $0.path == path && $0.isDirectory }) { setExpanded(path, true) }
+    }
+
     /// Closes a tab, asking first when it has unsaved edits.
     func requestClose(_ document: EditorDocument) {
         if document.isDirty {

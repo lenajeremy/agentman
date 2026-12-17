@@ -59,7 +59,38 @@ extension SiteShotsTests {
         }
     }
 
-    private func shootEditorLook(open: Bool, review: Bool = false, split: Bool = false, dark: Bool, to url: URL,
+    /// The bar above a file: over Markdown, its preview, a file with edits,
+    /// a review, and with little room.
+    func testRenderEditorFileBar() throws {
+        let shots = try out
+        let theme = ThemeChoice.shared.theme
+        defer { ThemeChoice.shared.theme = theme }
+        for (look, dark) in [(AppTheme.classic, true), (.classic, false), (.site, false)] {
+            ThemeChoice.shared.theme = look
+            let name = "\(look == .site ? "new" : "classic")-\(dark ? "dark" : "light")"
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("bar-markdown-\(name).png")) { $0.open("README.md"); self.settle(1) }
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("bar-edits-\(name).png")) { editor in
+                editor.active?.text += "\n"
+                self.settle(1)
+            }
+            try shootEditorLook(open: true, review: true, dark: dark, to: shots.appendingPathComponent("bar-review-\(name).png"))
+        }
+        ThemeChoice.shared.theme = .classic
+        try shootEditorLook(open: true, dark: true, preview: true, to: shots.appendingPathComponent("bar-preview.png")) { editor in
+            editor.open("README.md")
+            editor.togglePreview()
+            self.settle(1)
+        }
+        try shootEditorLook(open: true, dark: true, width: 960, to: shots.appendingPathComponent("bar-narrow.png")) { _ in self.settle(1) }
+        try shootEditorLook(open: true, dark: true, width: 960, to: shots.appendingPathComponent("bar-narrow-edits.png")) { editor in
+            editor.open("README.md")
+            editor.active?.text += "\n"
+            self.settle(1)
+        }
+        try shootEditorLook(open: true, review: true, dark: true, width: 960, to: shots.appendingPathComponent("bar-narrow-review.png"))
+    }
+
+    private func shootEditorLook(open: Bool, review: Bool = false, split: Bool = false, dark: Bool, width: CGFloat = 1440, preview: Bool = false, to url: URL,
                                  then: ((EditorStore) -> Void)? = nil) throws {
         let world = try world(fresh: true)
         let root = world.folders["storefront"]!
@@ -84,10 +115,10 @@ extension SiteShotsTests {
         editor.setExpanded("src/checkout", true)
         editor.showSide(.files)
         defer { editor.showSide(.files) }
-        try shoot(EditorWindow(folder: root.path, client: world.store.client), size: CGSize(width: 1440, height: 900), dark: dark,
+        try shoot(EditorWindow(folder: root.path, client: world.store.client), size: CGSize(width: width, height: 900), dark: dark,
                   // With no file open the empty page is over the code's; a
                   // picture would draw the code's page over it.
-                  store: world.store, wait: 5.0, titled: false, webPages: open && !review, prepare: { _ in
+                  store: world.store, wait: 5.0, titled: false, webPages: open && !review && !preview, prepare: { _ in
                       editor.selection = open ? "src/checkout/CheckoutSheet.tsx" : nil
                       if let terminal = editor.terminals.first { terminal.view.feed(text: Self.testRun) }
                       if let then { return then(editor) }

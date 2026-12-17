@@ -271,31 +271,8 @@ final class EditorSidebarTests: XCTestCase {
     func testClicksInTheSidebar() throws {
         guard ProcessInfo.processInfo.environment["AGENTMAN_CLICKS"] != nil else { throw XCTSkip("run alone") }
         let root = try folder(["lib/c.ts", "b.ts"])
-        let agents = AgentsStore()
-        let editor = EditorRegistry.shared.store(for: root.path)
-        editor.showAgentPanel = false
-        editor.showSide(.files)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 700),
-                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.alphaValue = 0
-        let host = NSHostingView(rootView: EditorWindow(folder: root.path, client: agents.client).environment(agents))
-        window.contentView = host
-        window.orderFrontRegardless()
+        let (editor, window, click) = try clickable(root)
         defer { window.orderOut(nil) }
-        func settle() { for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } }
-        func click(_ x: CGFloat, _ down: CGFloat, count: Int = 1) {
-            let point = NSPoint(x: x, y: host.bounds.height - down)
-            for number in 1...count {
-                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: number, pressure: 1)!)
-                    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-                }
-            }
-            settle()
-        }
-        settle()
         // Under the title bar (38) and the buttons (36), rows of 22.
         let row: (Int) -> CGFloat = { 38 + 36 + 4 + 22 * CGFloat($0) + 11 }
         click(80, row(0))
@@ -316,5 +293,69 @@ final class EditorSidebarTests: XCTestCase {
         XCTAssertEqual(side(), "changes")
         click(22, 56)
         XCTAssertEqual(side(), "files")
+    }
+
+    /// The bar above the code: its buttons work wherever they're clicked,
+    /// between the icon and the word too, and a folder in the path shows
+    /// itself in the sidebar. Runs alone, as the test above.
+    func testClicksInTheBarAboveTheCode() throws {
+        guard ProcessInfo.processInfo.environment["AGENTMAN_CLICKS"] != nil else { throw XCTSkip("run alone") }
+        let root = try folder(["docs/guide/README.md", "b.ts"])
+        let (editor, window, click) = try clickable(root)
+        defer { window.orderOut(nil) }
+        editor.open("docs/guide/README.md")
+        click(700, 400)
+        // Under the title bar (38) and the tabs (36), 34 high.
+        let top: CGFloat = 38 + 36
+        let hits: (CGFloat) -> [CGFloat] = { down in
+            stride(from: 1080, through: 1198, by: 3).filter { x in
+                editor.active?.previewing = false
+                click(x, top + down)
+                return editor.active?.previewing == true
+            }
+        }
+        let middle = hits(17)
+        let width = try XCTUnwrap(middle.last) - (middle.first ?? 0)
+        XCTAssertGreaterThan(width, 65, "the eye, the word and the room around them")
+        XCTAssertEqual(CGFloat(middle.count - 1) * 3, width, "with no gap between them: \(middle)")
+        XCTAssertEqual(hits(8), middle, "along its top")
+        XCTAssertEqual(hits(26), middle, "along its bottom")
+        editor.active?.previewing = true
+        click(middle[middle.count / 2], top + 17)
+        XCTAssertEqual(editor.active?.previewing, false, "and Edit goes back")
+
+        editor.collapseAll()
+        editor.showSide(.search)
+        click(264 + 12 + 14, top + 17)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: EditorSide.key), "files", "a folder in the path opens the files")
+        XCTAssertEqual(editor.selection, "docs")
+        XCTAssertTrue(editor.isExpanded("docs"))
+        XCTAssertEqual(editor.active?.path, "docs/guide/README.md", "with the file still open")
+    }
+
+    /// An editor in a window, and clicks at a place in it, from its top left.
+    private func clickable(_ root: URL) throws -> (EditorStore, NSWindow, (CGFloat, CGFloat) -> Void) {
+        let agents = AgentsStore()
+        let editor = EditorRegistry.shared.store(for: root.path)
+        editor.showAgentPanel = false
+        editor.showSide(.files)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 700),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        let host = NSHostingView(rootView: EditorWindow(folder: root.path, client: agents.client).environment(agents))
+        window.contentView = host
+        window.orderFrontRegardless()
+        func settle(_ times: Int) { for _ in 0..<times { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } }
+        settle(10)
+        return (editor, window, { x, down in
+            let point = NSPoint(x: x, y: host.bounds.height - down)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                settle(1)
+            }
+            settle(8)
+        })
     }
 }

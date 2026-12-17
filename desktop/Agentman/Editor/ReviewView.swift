@@ -152,7 +152,6 @@ struct ReviewDiff: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(EditorInk.line).frame(height: 1)
             if let diff, changes.isEmpty {
                 Text(diff.isEmpty ? "No diff available (binary file or permissions change only)." : "Nothing to show.")
                     .font(Fonts.sans(13))
@@ -255,48 +254,46 @@ struct ReviewDiff: View {
     // MARK: - The bars
 
     private var header: some View {
-        HStack(spacing: 4) {
-            let parts = path.split(separator: "/").map(String.init)
-            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                if index > 0 {
-                    Image(systemName: "chevron.right").font(.system(size: 7.5, weight: .semibold)).foregroundStyle(Palette.faint)
-                }
-                Text(part).font(Fonts.sans(12)).foregroundStyle(index == parts.count - 1 ? Palette.text : Palette.muted).lineLimit(1)
+        EditorFileBar(store: store, path: path) { tight in
+            HStack(spacing: 5) {
+                Text("+\(totalAdded)").foregroundStyle(Palette.ok)
+                Text("−\(totalRemoved)").foregroundStyle(Palette.errorText)
             }
-            Text("+\(totalAdded)").font(Fonts.mono(11.5)).foregroundStyle(Palette.ok).padding(.leading, 8)
-            Text("−\(totalRemoved)").font(Fonts.mono(11.5)).foregroundStyle(Palette.errorText)
-            Spacer(minLength: 12)
+            .font(Fonts.mono(11.5))
+            .padding(.trailing, 4)
             HStack(spacing: 0) {
-                modeButton("Inline", on: !sideBySide) { sideBySide = false }
-                modeButton("Side by side", on: sideBySide) { sideBySide = true }
+                modeButton("Inline", icon: tight ? "list.bullet" : nil, on: !sideBySide) { sideBySide = false }
+                modeButton("Side by side", icon: tight ? "rectangle.split.2x1" : nil, on: sideBySide) { sideBySide = true }
             }
-            .padding(2)
-            .background(EditorInk.side, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(EditorInk.line))
-            Button("Back to code") { store.endReview() }
-                .buttonStyle(.plain)
-                .font(Fonts.sans(12.5, .medium))
-                .foregroundStyle(Palette.text)
-                .padding(.leading, 10)
-                .help("Open in editor")
+            .frame(height: 22)
+            .background(EditorInk.side, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(EditorInk.edge))
+            Button { store.endReview() } label: { FileBarLabel(title: tight ? "Back" : "Back to code", icon: "chevron.left") }
+                .buttonStyle(FileBarButtonStyle())
+                .help("Back to code")
         }
-        .padding(.horizontal, 14)
-        .frame(height: 34)
     }
 
-    private func modeButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+    private func modeButton(_ title: String, icon: String?, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(Fonts.sans(11.5, on ? .medium : .regular))
+            Group {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 11))
+                } else {
+                    Text(title).font(Fonts.sans(11.5, on ? .medium : .regular))
+                }
+            }
                 .foregroundStyle(on ? Palette.text : Palette.muted)
                 .padding(.horizontal, 8)
-                .frame(height: 20)
-                .background { if on { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(EditorInk.code) } }
+                .frame(height: 22)
+                .background { if on { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(EditorInk.row).padding(2) } }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
-
 }
 
 /// Observes `store.changeRevision` and `store.marks[path]` in isolation so an

@@ -671,84 +671,68 @@ private struct TabCross: View {
     }
 }
 
-/// Where the file sits, and Save and Revert while it has changes.
+/// The bar above the code: who changed the file last, a Markdown file's
+/// preview, and Save and Revert while it has edits.
 private struct PathBar: View {
     @Environment(AgentsStore.self) private var agents
     let store: EditorStore
     let document: EditorDocument
 
     var body: some View {
-        HStack(spacing: 4) {
-            let parts = document.readOnly
-                ? [(document.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath, document.name]
-                : document.path.split(separator: "/").map(String.init)
-            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                if index > 0 {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 7.5, weight: .semibold))
-                        .foregroundStyle(Palette.faint)
-                }
-                Text(part)
-                    .font(Fonts.sans(12))
-                    .foregroundStyle(index == parts.count - 1 ? Palette.text : Palette.muted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 12)
+        EditorFileBar(
+            store: store,
+            path: document.readOnly ? document.name : document.path,
+            outside: document.readOnly
+                ? (document.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath : nil
+        ) { tight in
             if !document.readOnly, !document.isDirty, store.mark(for: document.path) != nil,
                let change = EditorChanger.find(path: document.path, root: store.root.path, sessions: agents.sessions,
                                                briefs: agents.manager.briefs, now: Date()) {
-                HStack(spacing: 6) {
-                    AgentMark(kind: change.session.kind, size: 12)
-                    Text("Changed \(change.when)")
-                        .font(Fonts.sans(12))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                    Button("See changes") { store.review(document.path) }
-                        .buttonStyle(.plain)
-                        .font(Fonts.sans(12, .medium))
-                        .foregroundStyle(Palette.textSecondary)
+                let who = "Changed by \(AgentName.of(change.session.kind)), \(change.when)"
+                if !tight {
+                    HStack(spacing: 6) {
+                        AgentMark(kind: change.session.kind, size: 12)
+                        Text("Changed \(change.when)")
+                            .font(Fonts.sans(12))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .padding(.trailing, 4)
+                    .help(who)
                 }
-                .help("Changed by \(AgentName.of(change.session.kind)), \(change.when)")
-            }
-            if document.isMarkdown {
-                Button { store.togglePreview() } label: {
-                    Label(document.previewing ? "Edit" : "Preview", systemImage: document.previewing ? "pencil" : "eye")
-                        .font(TextStyle.caption)
-                        .foregroundStyle(Palette.muted)
-                }
-                .buttonStyle(.plain)
-                .help(document.previewing ? "Show Markdown source (⇧⌘V)" : "Preview Markdown (⇧⌘V)")
+                Button { store.review(document.path) } label: { FileBarLabel(title: "See changes", icon: "plus.forwardslash.minus") }
+                    .buttonStyle(FileBarButtonStyle())
+                    .help(who)
             }
             if document.readOnly {
                 Text("Read only")
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.faint)
+                    .font(Fonts.sans(12))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.trailing, 4)
                     .help("Read-only file outside this folder")
+            }
+            if document.isMarkdown {
+                Button { store.togglePreview() } label: {
+                    // As wide either way, so a second click in the same
+                    // place goes back.
+                    ZStack {
+                        FileBarLabel(title: "Preview", icon: "eye").opacity(document.previewing ? 0 : 1)
+                        if document.previewing { FileBarLabel(title: "Edit", icon: "pencil") }
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel(document.previewing ? "Edit" : "Preview")
+                }
+                .buttonStyle(FileBarButtonStyle())
+                .help(document.previewing ? "Show Markdown source (⇧⌘V)" : "Preview Markdown (⇧⌘V)")
             }
             if document.isDirty {
                 Button("Revert") { document.revert() }
-                    .buttonStyle(.plain)
-                    .font(TextStyle.caption)
-                    .foregroundStyle(Palette.muted)
+                    .buttonStyle(FileBarButtonStyle())
                     .help("Revert to saved version")
-                Button {
-                    document.save()
-                } label: {
-                    Text("Save")
-                        .font(TextStyle.captionMedium)
-                        .foregroundStyle(Palette.onInverse)
-                        .padding(.horizontal, 10)
-                        .frame(height: 20)
-                        .background(Capsule().hardShadowFill(Palette.inverse, shadow: Palette.inverseShadow, depth: 2))
-                }
-                .buttonStyle(.plain)
-                .help("Save (⌘S)")
+                Button("Save") { document.save() }
+                    .buttonStyle(FileBarButtonStyle(main: true))
+                    .help("Save (⌘S)")
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .frame(height: 28)
-        .background(EditorInk.code)
         .alert(document.problem ?? "", isPresented: Binding(get: { document.problem != nil }, set: { if !$0 { document.problem = nil } })) {
             Button("OK", role: .cancel) { document.problem = nil }
         }
