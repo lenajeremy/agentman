@@ -29,16 +29,24 @@ struct TerminalPanel: View {
         VStack(spacing: 0) {
             if topLine { Rectangle().fill(TerminalColors.line).frame(height: 1) }
             HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(store.terminals.filter { !store.isSplitHalf($0.id) }) { session in
-                            TerminalTab(store: store, session: session, active: session.id == store.activeTerminalID,
-                                        split: store.splitPartner(of: session.id) != nil, flat: inEditor)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(store.terminals.filter { !store.isSplitHalf($0.id) }) { session in
+                                TerminalTab(store: store, session: session, active: session.id == store.activeTerminalID,
+                                            split: store.splitPartner(of: session.id) != nil, flat: inEditor)
+                                    .id(session.id)
+                            }
+                            EditorBarButton(help: "New terminal (⌃⇧`)") { store.newTerminal() } label: {
+                                VectorIcon(glyph: .plus, size: 13.5)
+                            }
+                            .padding(.horizontal, 4)
                         }
-                        EditorBarButton(help: "New terminal (⌃⇧`)") { store.newTerminal() } label: {
-                            VectorIcon(glyph: .plus, size: 13.5)
-                        }
-                        .padding(.horizontal, 4)
+                    }
+                    // The open tab in view, a new one past the edge included.
+                    .task(id: store.activeTerminalID) {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        if let id = store.activeTerminalID { proxy.scrollTo(id) }
                     }
                 }
                 Spacer(minLength: 4)
