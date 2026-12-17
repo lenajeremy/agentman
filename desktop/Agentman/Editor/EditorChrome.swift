@@ -2,10 +2,10 @@ import SwiftUI
 
 /// How tall a row is in the sidebar: files, changes and search alike.
 enum SideRow {
-    static let height: CGFloat = 22
+    static let height: CGFloat = 28
     /// Kept clear above and below a lit row, so two beside each other don't
     /// run together.
-    static let gap: CGFloat = 0
+    static let gap: CGFloat = 1
 }
 
 /// The editor's own colours, as the board draws it: one flat surface split
