@@ -56,6 +56,9 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         values["TERM"] = "xterm-256color"
         values["COLORTERM"] = "truecolor"
         values["TERM_PROGRAM"] = "Agentman"
+        // As other terminals do, so a shell can tell this one from older ones:
+        // from this version on, a Nerd Font's icons draw (see fontDescriptor).
+        values["TERM_PROGRAM_VERSION"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         values["LANG"] = values["LANG"] ?? "en_US.UTF-8"
         for key in ["TMUX", "TMUX_PANE", "AGENTMAN_OPEN", "AGENTMAN_SOCKET"] { values[key] = nil }
         return values.map { "\($0.key)=\($0.value)" }
@@ -273,7 +276,7 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
 
     func applyTheme() {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: "Google Sans Code"]), size: 12.5 * Fonts.scale)
+        font = NSFont(descriptor: Self.fontDescriptor, size: 12.5 * Fonts.scale)
             ?? .monospacedSystemFont(ofSize: 12.5, weight: .regular)
         // The ground it is on: in the New look and in an editor the code's,
         // in Classic's main window black.
@@ -283,6 +286,21 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         selectedTextBackgroundColor = NSColor(rgb: dark ? 0x6B80FF : 0x2E4BFF).withAlphaComponent(0.3)
         installColors((dark ? Self.dark : Self.light).map(Self.color))
     }
+
+    /// Google Sans Code, with a Nerd Font for the characters it doesn't have.
+    /// Prompts and `ls` that show icons, and Powerline-style arrows, take them
+    /// from a Nerd Font's private-use characters; without one they draw as
+    /// empty boxes. Any installed Nerd Font will do, preferring a Mono one,
+    /// whose icons fit a single cell. Bold and italic keep the fallback.
+    static let fontDescriptor: NSFontDescriptor = {
+        var attributes: [NSFontDescriptor.AttributeName: Any] = [.family: "Google Sans Code"]
+        let nerd = NSFontManager.shared.availableFontFamilies.filter { $0.contains("Nerd Font") }
+        if let icons = nerd.first(where: { $0.hasPrefix("Symbols Nerd Font Mono") })
+            ?? nerd.first(where: { $0.hasSuffix("Nerd Font Mono") }) ?? nerd.first {
+            attributes[.cascadeList] = [NSFontDescriptor(fontAttributes: [.family: icons])]
+        }
+        return NSFontDescriptor(fontAttributes: attributes)
+    }()
 
     /// The 16 ANSI colours, quiet enough for the page and readable on it.
     static let dark: [UInt32] = [
