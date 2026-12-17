@@ -28,6 +28,8 @@ import (
 const antigravityQueryTimeout = 20 * time.Second
 
 // antigravityDB is what was read from one database, kept until it changes.
+// One that couldn't be read has no fingerprint, so the next read tries it
+// again, and keeps the calls read from it before.
 type antigravityDB struct {
 	fingerprint string
 	calls       []antigravityCall
@@ -104,7 +106,8 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 		fingerprint string
 		modified    time.Time
 		calls       []antigravityCall
-		err         bool
+		bad         bool
+		err         error
 	}
 	present := map[string]bool{}
 	var inRange []string
@@ -150,7 +153,7 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 			go func() {
 				defer wg.Done()
 				for j := range work {
-					j.calls, j.err = readAntigravityDB(ctx, j.path, j.modified)
+					j.calls, j.bad, j.err = readAntigravityDB(ctx, j.path, j.modified)
 				}
 			}()
 		}
@@ -160,9 +163,20 @@ func (a *antigravityReader) read(ctx context.Context, roots []string, since time
 		close(work)
 		wg.Wait()
 		for _, j := range jobs {
-			a.dbs[j.path] = &antigravityDB{fingerprint: j.fingerprint, calls: j.calls, err: j.err}
+			if j.err == nil {
+				a.dbs[j.path] = &antigravityDB{fingerprint: j.fingerprint, calls: j.calls, err: j.bad}
+				mutated = true
+				continue
+			}
+			db := a.dbs[j.path]
+			if db == nil {
+				db = &antigravityDB{}
+				a.dbs[j.path] = db
+			}
+			// Failing again as it did before is nothing new to save.
+			mutated = mutated || !db.err
+			db.fingerprint, db.err = "", true
 		}
-		mutated = true
 	}
 	// Databases gone are let go; those only past the range are kept.
 	for path := range a.dbs {
@@ -218,38 +232,40 @@ func dbFingerprint(path string, info fs.FileInfo) (string, time.Time) {
 	return fingerprint, changed
 }
 
-// readAntigravityDB reads one conversation's usage. A database that isn't a
-// conversation's is passed over; one that can't be read says so.
-func readAntigravityDB(ctx context.Context, path string, modified time.Time) ([]antigravityCall, bool) {
+// readAntigravityDB reads one conversation's usage, and whether some of it
+// made no sense. A database that isn't a conversation's is passed over. An
+// error is a read that didn't happen, as when it was cut off or the database
+// was busy: it says nothing about what the database holds.
+func readAntigravityDB(ctx context.Context, path string, modified time.Time) (calls []antigravityCall, bad bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, antigravityQueryTimeout)
 	defer cancel()
 	db, err := openReadOnlySQLite(path)
 	if err != nil {
-		return nil, true
+		return nil, false, err
 	}
 	defer db.Close()
 
 	tableRows, err := db.QueryContext(ctx,
 		`select name from sqlite_master where type = 'table' and name in ('gen_metadata', 'steps', 'trajectory_metadata_blob')`)
 	if err != nil {
-		return nil, true
+		return nil, false, err
 	}
 	has := map[string]bool{}
 	for tableRows.Next() {
 		var name string
 		if err := tableRows.Scan(&name); err != nil {
 			tableRows.Close()
-			return nil, true
+			return nil, false, err
 		}
 		has[name] = true
 	}
 	if err := tableRows.Err(); err != nil {
 		tableRows.Close()
-		return nil, true
+		return nil, false, err
 	}
 	tableRows.Close()
 	if !has["gen_metadata"] && !has["steps"] {
-		return nil, false
+		return nil, false, nil
 	}
 	var parts []string
 	if has["gen_metadata"] {
@@ -263,7 +279,7 @@ func readAntigravityDB(ctx context.Context, path string, modified time.Time) ([]
 	}
 	rows, err := db.QueryContext(ctx, strings.Join(parts, " union all "))
 	if err != nil {
-		return nil, true
+		return nil, false, err
 	}
 	defer rows.Close()
 	session := strings.TrimSuffix(filepath.Base(path), ".db")
@@ -273,7 +289,6 @@ func readAntigravityDB(ctx context.Context, path string, modified time.Time) ([]
 		meta antigravityMeta
 	}
 	var generations, steps []entry
-	bad := false
 	for rows.Next() {
 		var kind string
 		var idx int64
@@ -304,13 +319,12 @@ func readAntigravityDB(ctx context.Context, path string, modified time.Time) ([]
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, true
+		return nil, false, err
 	}
 	models := map[int64]string{}
 	for _, g := range generations {
 		models[g.idx] = g.meta.model
 	}
-	var calls []antigravityCall
 	for _, source := range []struct {
 		step    bool
 		entries []entry
@@ -353,7 +367,7 @@ func readAntigravityDB(ctx context.Context, path string, modified time.Time) ([]
 			}
 		}
 	}
-	return mergeAntigravityCalls(calls), bad
+	return mergeAntigravityCalls(calls), bad, nil
 }
 
 // mergeAntigravityCalls collapses calls that share an id into one call while
