@@ -216,7 +216,8 @@ const (
 	// order ("" for one it couldn't title).
 	ReqChangeTitles RequestType = "change_titles"
 	// The right panel's git actions, in the folder of the session named by
-	// SessionID. ReqGitStatus reads the branch and how it stands against its
+	// SessionID, or with no session in the folder at Path (absolute), as the
+	// Mac's editor asks. ReqGitStatus reads the branch and how it stands against its
 	// upstream and the default branch. ReqGitCommit commits the files in
 	// Paths with the message in Text; an empty Text has Agentman write one.
 	// ReqGitPush pushes the branch, setting its upstream the first time.

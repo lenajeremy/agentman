@@ -213,3 +213,32 @@ func TestCommitRefusesPathsOutsideTheFolder(t *testing.T) {
 		t.Errorf("a plain path was refused: %v", err)
 	}
 }
+
+// The editor commits in its own folder, whether or not an agent is there.
+func TestGitActionsRunInAFolderWithNoSession(t *testing.T) {
+	dir, _, git := gitActionRepo(t)
+	write(t, dir, "a.txt", "changed\n")
+	d := workspaceDaemon(t.TempDir())
+
+	commit := protocol.Request{Type: protocol.ReqGitCommit, Path: dir, Text: "From the editor", Paths: []string{"a.txt"}}
+	if err := validateRequest(commit); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	event := d.Handle(context.Background(), commit)
+	if event.Type != protocol.EvtGit || event.Git == nil || event.Git.Done != "committed" || event.Git.Ahead != 1 {
+		t.Fatalf("unexpected event: %+v", event)
+	}
+	if said := git("log", "-1", "--format=%s"); said != "From the editor" {
+		t.Errorf("committed %q", said)
+	}
+
+	gone := protocol.Request{Type: protocol.ReqGitStatus, Path: filepath.Join(dir, "gone")}
+	if event := d.Handle(context.Background(), gone); event.Type != protocol.EvtError {
+		t.Errorf("a folder that isn't there answered %+v", event)
+	}
+	for _, path := range []string{"", "Desktop/work"} {
+		if err := validateRequest(protocol.Request{Type: protocol.ReqGitStatus, Path: path}); err == nil {
+			t.Errorf("folder %q was accepted with no session", path)
+		}
+	}
+}
