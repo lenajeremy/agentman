@@ -485,10 +485,19 @@ private struct TabStrip: View {
         return AgentPanel.agent(for: store.root.path, in: agents.sessions)?.id
     }
 
+    /// The file whose tab is the open one: while a review is in front, the
+    /// file it's of.
+    private var front: UUID? {
+        if store.showingChanges { return nil }
+        guard let path = store.reviewPath else { return store.activeID }
+        return store.documents.first { $0.path == path }?.id
+    }
+
     var body: some View {
         // Two tabs with one name show their folders too.
         let names = Dictionary(grouping: store.documents, by: \.name)
         HStack(spacing: 0) {
+        ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 if !store.workspaceTabs.isEmpty, let agent {
@@ -505,13 +514,18 @@ private struct TabStrip: View {
                         Rectangle().fill(EditorInk.line).frame(width: 1, height: 18)
                     }
                 }
-                // While a review is in front, its file's tab is the open one.
                 ForEach(store.documents) { document in
-                    EditorTab(store: store, document: document,
-                              active: !store.showingChanges && (store.reviewPath.map { $0 == document.path } ?? (document.id == store.activeID)),
+                    EditorTab(store: store, document: document, active: document.id == front,
                               folder: (names[document.name]?.count ?? 0) > 1 ? (document.path as NSString).deletingLastPathComponent : nil)
+                        .id(document.id)
                 }
             }
+        }
+        // The open tab in view, once a new one has its place in the row.
+        .onChange(of: front, initial: true) { _, front in
+            guard let front else { return }
+            DispatchQueue.main.async { proxy.scrollTo(front) }
+        }
         }
             Spacer(minLength: 0)
             if store.active != nil {
