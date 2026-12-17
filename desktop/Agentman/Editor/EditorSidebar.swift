@@ -21,7 +21,7 @@ struct EditorSidebar: View {
         let side = EditorSide(rawValue: shown) ?? .files
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                SideButton(.folder, help: "Files", on: side == .files, width: 28) { shown = EditorSide.files.rawValue }
+                SideButton(.folder, help: "Files (⌃⇧E)", on: side == .files, width: 28) { shown = EditorSide.files.rawValue }
                 SideButton(.search, help: "Search (⇧⌘F)", on: side == .search, width: 28) { store.showSearch() }
                 SideButton(.gitBranch, help: "Changes (⌃⇧G)", on: side == .changes, width: 28, count: store.changedPaths.count) {
                     shown = EditorSide.changes.rawValue
@@ -195,6 +195,19 @@ private struct FileTree: View {
                         LazyVStack(spacing: 0) {
                             if filter.isEmpty {
                                 let inside = inside
+                                let lines = lines
+                                if lines.isEmpty {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text("This folder is empty.")
+                                            .font(Fonts.sans(12.5))
+                                            .foregroundStyle(Palette.muted)
+                                        Button { store.startCreating(in: "", isFolder: false) } label: { EditorButtonLabel(title: "New file", icon: "plus") }
+                                            .buttonStyle(EditorButtonStyle())
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 14)
+                                    .padding(.top, 8)
+                                }
                                 ForEach(lines) { line in
                                     switch line {
                                     case .entry(let entry, let depth):
@@ -252,7 +265,6 @@ private struct FileTree: View {
 
 /// The measures every row in the tree shares.
 private enum TreeMetrics {
-    static let height: CGFloat = 22
     static let inset: CGFloat = 12
     static let step: CGFloat = 14
     static let icon: CGFloat = 16
@@ -345,7 +357,7 @@ private struct TreeRow: View {
         .font(Fonts.sans(13))
         .padding(.leading, TreeMetrics.inset + CGFloat(depth) * TreeMetrics.step)
         .padding(.trailing, TreeMetrics.inset)
-        .frame(height: TreeMetrics.height)
+        .frame(height: SideRow.height)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { TreeGuides(path: entry.path, depth: depth, inside: inside) }
         .background {
@@ -358,6 +370,7 @@ private struct TreeRow: View {
                     }
                 }
                 .padding(.horizontal, 6)
+                .padding(.vertical, SideRow.gap)
         }
         // Cut with x: faded until p puts it somewhere.
         .opacity(store.treeClipboard.map { $0.cut && $0.paths.contains(entry.path) } == true ? 0.45 : 1)
@@ -392,17 +405,12 @@ private struct TreeRowButton: ViewModifier {
     func body(content: Content) -> some View {
         if on {
             Button(action: action) { content }
-                .buttonStyle(TreeRowStyle())
+                .buttonStyle(AsDrawnButtonStyle())
                 // The tree takes the keyboard, not its rows one by one.
                 .focusable(false)
         } else {
             content
         }
-    }
-
-    /// As it is, without a plain button's dimming while pressed.
-    private struct TreeRowStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View { configuration.label }
     }
 }
 
@@ -451,7 +459,7 @@ private struct TreeNewRow: View {
         }
         .padding(.leading, TreeMetrics.inset + CGFloat(depth) * TreeMetrics.step)
         .padding(.trailing, TreeMetrics.inset)
-        .frame(height: TreeMetrics.height)
+        .frame(height: SideRow.height)
         .background { TreeGuides(path: folder + "/", depth: depth, inside: folder.isEmpty ? nil : folder) }
         .onAppear { DispatchQueue.main.async { focused = true } }
         // Clicked away: as Escape, when nothing was typed; made, as VS Code
@@ -526,8 +534,11 @@ private struct TreeMenu: View {
                 store.focusTree()
             }
         } else {
+            Button("Filter Files…") { store.treeFilter = "" }
+            Button("Collapse All Folders") { store.collapseAll() }
+            Divider()
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.root]) }
-            Button("Copy Path") { Clipboard.copy(store.root.path) }
+            Button("Copy Path") { store.copy(store.root.path, "path") }
         }
     }
 }
@@ -538,8 +549,8 @@ struct PathButtons: View {
     let path: String
 
     var body: some View {
-        Button("Copy Path") { Clipboard.copy(store.root.appendingPathComponent(path).path) }
-        Button("Copy Relative Path") { Clipboard.copy(path) }
+        Button("Copy Path") { store.copy(store.root.appendingPathComponent(path).path, "path") }
+        Button("Copy Relative Path") { store.copy(path, "relative path") }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.root.appendingPathComponent(path)]) }
     }
 }

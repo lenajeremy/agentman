@@ -90,7 +90,104 @@ extension SiteShotsTests {
         try shootEditorLook(open: true, review: true, dark: true, width: 960, to: shots.appendingPathComponent("bar-narrow-review.png"))
     }
 
-    private func shootEditorLook(open: Bool, review: Bool = false, split: Bool = false, dark: Bool, width: CGFloat = 1440, preview: Bool = false, to url: URL,
+    /// What a click or a question leads to: the tree's question before the
+    /// Trash, its filter, a search with nothing found, every agent, a review
+    /// already looked at, and no file open.
+    func testRenderEditorMoments() throws {
+        let shots = try out
+        let theme = ThemeChoice.shared.theme
+        defer { ThemeChoice.shared.theme = theme }
+        ThemeChoice.shared.theme = .classic
+        for dark in [true, false] {
+            let name = dark ? "dark" : "light"
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("moment-trash-\(name).png")) { editor in
+                editor.trashing = editor.entries(in: "src/checkout").suffix(1)
+                editor.panelRoute = .agents
+                self.settle(1)
+            }
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("moment-search-\(name).png")) { editor in
+                editor.searchOptions = SearchOptions(caseSensitive: true, wholeWord: true)
+                editor.searchQuery = "usecheckout"
+                editor.showSearch()
+                self.settle(1.5)
+            }
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("moment-filter-\(name).png")) { editor in
+                editor.searchOptions = SearchOptions()
+                editor.treeFilter = "check"
+                self.settle(1)
+            }
+            try shootEditorLook(open: true, review: true, looked: true, dark: dark, to: shots.appendingPathComponent("moment-reviewed-\(name).png"))
+            try shootEditorLook(open: false, dark: dark, to: shots.appendingPathComponent("moment-nofile-\(name).png")) { editor in
+                editor.open("src/App.tsx")
+                editor.close(editor.active!)
+                self.settle(1)
+            }
+            try shootEditorLook(open: true, dark: dark, preview: true, to: shots.appendingPathComponent("moment-goto-\(name).png")) { editor in
+                editor.quickOpen = true
+                self.settle(1)
+            }
+        }
+        try shootEditorLook(open: true, review: true, dark: true, width: 960, to: shots.appendingPathComponent("moment-narrow-review.png"))
+        // Two steps in a file with three changes far apart.
+        try shootEditorLook(open: true, dark: true, preview: true, to: shots.appendingPathComponent("moment-f7.png")) { editor in
+            let file = editor.root.appendingPathComponent("src/checkout/useCheckout.ts")
+            let old = (1...240).map { "const line\($0) = \($0);" }
+            try? Data(old.joined(separator: "\n").utf8).write(to: file)
+            for arguments in [["add", "-A"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Long"]] {
+                let git = Process()
+                git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                git.arguments = arguments
+                git.currentDirectoryURL = editor.root
+                try? git.run()
+                git.waitUntilExit()
+            }
+            var new = old
+            for line in [4, 120, 200] { new[line] = "const changed\(line) = true;" }
+            for line in 121...150 { new[line] = "const more\(line) = true;" }
+            try? Data(new.joined(separator: "\n").utf8).write(to: file)
+            editor.showTerminal = false
+            editor.review("src/checkout/useCheckout.ts")
+            self.settle(2)
+            for _ in 0..<2 {
+                editor.stepInReview(1)
+                self.settle(0.8)
+            }
+        }
+        try shootEditorLook(open: true, dark: true, to: shots.appendingPathComponent("moment-gotoline.png")) { editor in
+            editor.monaco?.run("editor.action.gotoLine")
+            self.settle(1)
+        }
+        try shootEditorLook(open: true, dark: true, width: 960, to: shots.appendingPathComponent("moment-narrow-trash.png")) { editor in
+            UserDefaults.standard.set(200.0, forKey: "editorSideWidth")
+            editor.trashing = editor.entries(in: "src/checkout").suffix(2)
+            self.settle(1)
+        }
+        UserDefaults.standard.removeObject(forKey: "editorSideWidth")
+    }
+
+    /// The terminal as the main window has it, under a conversation: its tabs
+    /// in boxes, three of them.
+    func testRenderTerminalTabs() throws {
+        let shots = try out
+        let theme = ThemeChoice.shared.theme
+        defer { ThemeChoice.shared.theme = theme }
+        let world = try world(fresh: true)
+        let store = EditorRegistry.shared.store(for: world.folders["storefront"]!.path)
+        for (index, title) in ["zsh", "npm run dev", "a server with a long name of its own"].enumerated() {
+            store.showAgentTerminal(SessionTerminal(name: title, argv: ["/bin/sleep", "\(600 + index)"]), title: title)
+        }
+        defer { for terminal in store.terminals { store.closeTerminal(terminal) } }
+        for (choice, dark) in [(AppTheme.classic, true), (.classic, false), (.site, false)] {
+            ThemeChoice.shared.theme = choice
+            for width in [760.0, 380.0] {
+                try shoot(TerminalPanel(store: store, hide: {}, topLine: true).padding(.top, 36), size: CGSize(width: width, height: 190), dark: dark,
+                          store: world.store, wait: 1.5, titled: false, webPages: false, prepare: { _ in },
+                          to: shots.appendingPathComponent("terminal-\(choice)-\(dark ? "dark" : "light")-\(Int(width)).png"))
+            }
+        }
+    }
+
+    private func shootEditorLook(open: Bool, review: Bool = false, looked: Bool = false, split: Bool = false, dark: Bool, width: CGFloat = 1440, preview: Bool = false, to url: URL,
                                  then: ((EditorStore) -> Void)? = nil) throws {
         let world = try world(fresh: true)
         let root = world.folders["storefront"]!
@@ -131,6 +228,8 @@ extension SiteShotsTests {
                           editor.showTerminal = false
                           editor.setLooked("src/checkout/ApplePayButton.tsx", true)
                           editor.review("src/checkout/CheckoutSheet.tsx")
+                          if looked { editor.setLooked("src/checkout/CheckoutSheet.tsx", true) }
+                          self.settle(1.2)
                           return
                       }
                       // Lines picked, and asked about: the hint beside them,
@@ -192,6 +291,27 @@ final class ReviewChangeTests: XCTestCase {
         let gaps = ReviewChange.gaps(changes, lines: 15)
         XCTAssertEqual(gaps.before, [0, 5])
         XCTAssertEqual(gaps.after, 3)
+    }
+
+    func testTheButtonsGoFromChangeToChange() {
+        let changes = ReviewChange.make(diff)
+        XCTAssertEqual(changes.count, 2)
+        let lines = (1...15).map { "line \($0)" }
+        for side in [false, true] {
+            let items = ReviewItem.build(changes: changes, fileLines: lines, opened: [], sideBySide: side)
+            let second = items.firstIndex { $0.id == "h:1" }!
+            let go = { (top: Int, at: Int?, step: Int) in ReviewItem.change(items, from: top, at: at, step: step) }
+            XCTAssertEqual(go(0, nil, 1), 1, "the first is at the top already")
+            XCTAssertNil(go(0, nil, -1))
+            XCTAssertEqual(go(second + 1, nil, -1), 1, "inside the second, back to its own start")
+            XCTAssertEqual(go(second, nil, -1), 0)
+            // Where the last change is too near the end to reach the top, the
+            // one gone to counts and not what the top shows.
+            XCTAssertNil(go(1, 1, 1))
+            XCTAssertEqual(go(1, 1, -1), 0)
+            XCTAssertEqual(go(1, 0, 1), 1)
+        }
+        XCTAssertNil(ReviewItem.change([], from: 0, at: nil, step: 1))
     }
 
     func testUndoPutsAChangeBack() throws {

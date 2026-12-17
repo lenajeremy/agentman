@@ -154,7 +154,7 @@ private struct FolderHeading: View {
             .lineLimit(1)
             .truncationMode(.head)
             .padding(.horizontal, 12)
-            .frame(height: 24)
+            .frame(height: SideRow.height)
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(name)
             .accessibilityAddTraits(.isHeader)
@@ -178,6 +178,39 @@ private struct ChangedFileRow: View, Equatable {
 
     var body: some View {
         let name = (path as NSString).lastPathComponent
+        Button { store.review(path) } label: { face(name) }
+            .buttonStyle(AsDrawnButtonStyle())
+            .focusable(false)
+            .help("\(path), \(mark?.word.lowercased() ?? "changed")")
+            .accessibilityLabel("\(path), \(mark?.word.lowercased() ?? "changed")")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .overlay(alignment: .trailing) {
+                Button { store.setLooked(path, !looked) } label: {
+                    LookedBox(on: looked)
+                        .frame(width: 26, height: SideRow.height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .padding(.trailing, 6)
+                .help(looked ? "Mark as not reviewed" : "Mark as reviewed")
+                .accessibilityLabel("\(name) reviewed")
+                .accessibilityAddTraits(looked ? .isSelected : [])
+            }
+            .onHover { hovering = $0 }
+            .contextMenu {
+                Button("See Changes") { store.review(path) }
+                if mark != .deleted {
+                    Button("Open File") { store.open(path) }
+                }
+                Button("Ask an Agent About This") { store.askAgent(about: path) }
+                Button(looked ? "Mark as Not Reviewed" : "Mark as Reviewed") { store.setLooked(path, !looked) }
+                Divider()
+                PathButtons(store: store, path: path)
+            }
+    }
+
+    private func face(_ name: String) -> some View {
         HStack(spacing: 6) {
             FileTypeIcon(name: name, size: 16)
             FileNameText(name: name)
@@ -200,41 +233,16 @@ private struct ChangedFileRow: View, Equatable {
             .font(Fonts.mono(11))
             .fixedSize()
             .layoutPriority(2)
-            Button { store.setLooked(path, !looked) } label: {
-                LookedBox(on: looked)
-                    .frame(width: 18, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.leading, 1)
-            .help(looked ? "Mark as not reviewed" : "Mark as reviewed")
-            .accessibilityLabel("\(name) reviewed")
-            .accessibilityAddTraits(looked ? .isSelected : [])
-            .layoutPriority(2)
         }
         .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .frame(height: 24)
+        // Room for the box.
+        .padding(.trailing, 35)
+        .frame(height: SideRow.height)
         .background {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(selected ? EditorInk.row : hovering ? EditorInk.hover : .clear)
                 .padding(.horizontal, 6)
-        }
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { store.review(path) }
-        .help("\(path), \(mark?.word.lowercased() ?? "changed")")
-        .accessibilityElement(children: .contain)
-        .accessibilityAction { store.review(path) }
-        .contextMenu {
-            Button("See Changes") { store.review(path) }
-            if mark != .deleted {
-                Button("Open File") { store.open(path) }
-            }
-            Button("Ask an Agent About This") { store.askAgent(about: path) }
-            Button(looked ? "Mark as Not Reviewed" : "Mark as Reviewed") { store.setLooked(path, !looked) }
-            Divider()
-            PathButtons(store: store, path: path)
+                .padding(.vertical, SideRow.gap)
         }
     }
 }
@@ -277,7 +285,7 @@ private struct CommitBox: View {
                     }
                     .buttonStyle(CommitButtonStyle(edge: .leading))
                     .disabled(running != nil || (!files.paths.isEmpty && branch == nil))
-                    .help(branch == nil ? "Check out a branch to commit" : title(next))
+                    .help(branch == nil ? "Check out a branch to commit" : files.paths.isEmpty ? title(next) : "\(title(next)) (⌘↩)")
                     Menu {
                         Button("Commit") { start(.commit(push: false)) }.disabled(files.paths.isEmpty || branch == nil)
                         Button("Commit and Push") { start(.commit(push: true)) }
@@ -297,11 +305,12 @@ private struct CommitBox: View {
                     .help("Commit, push or open a pull request")
                 }
             }
-            if files.hidden > 0 {
-                Text(files.hidden == 1 ? "1 file that may hold secrets is left out." : "\(files.hidden) files that may hold secrets are left out.")
-                    .font(Fonts.sans(11.5))
-                    .foregroundStyle(Palette.faint)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !files.paths.isEmpty, branch == nil, store.isRepository {
+                note("You’re on a single commit, not a branch. Check out a branch to commit.")
+            }
+            if let leftOut = store.leftOut {
+                note(leftOut)
+                    .help(store.changedPaths.filter(PrivatePaths.isPrivate).joined(separator: "\n"))
             }
             if let outcome { said(outcome) }
         }
@@ -340,6 +349,13 @@ private struct CommitBox: View {
 
     private var branch: String? { store.branch == "HEAD" ? nil : store.branch }
 
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(Fonts.sans(11.5))
+            .foregroundStyle(Palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     private var message: some View {
         TextField("", text: $store.commitMessage,
                   prompt: Text("Commit message. Leave it empty and Agentman writes one.").foregroundStyle(Palette.faint), axis: .vertical)
@@ -371,12 +387,11 @@ private struct CommitBox: View {
                 .textSelection(.enabled)
             Spacer(minLength: 4)
             if let url = outcome.url, let link = URL(string: url) {
-                Button("View") { NSWorkspace.shared.open(link) }.buttonStyle(.link)
+                Button("View") { NSWorkspace.shared.open(link) }
+                    .buttonStyle(EditorButtonStyle())
+                    .help(url)
             }
-            Button { self.outcome = nil } label: { VectorIcon(glyph: .close, size: 9.5) }
-                .buttonStyle(.plain)
-                .foregroundStyle(Palette.faint)
-                .help("Dismiss")
+            CrossButton(help: "Dismiss") { self.outcome = nil }
         }
         .font(Fonts.sans(12))
         .task(id: outcome) {

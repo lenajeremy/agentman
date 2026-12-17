@@ -27,50 +27,6 @@ struct EditorFileBar<Trailing: View>: View {
     }
 }
 
-/// A button in the bar above a file. Its icon, its words and the room around
-/// them are all the button.
-struct FileBarButtonStyle: ButtonStyle {
-    /// The one to press: Save, while there are edits.
-    var main = false
-
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, main: main) }
-
-    private struct Face: View {
-        let configuration: Configuration
-        let main: Bool
-        @State private var hovering = false
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-            configuration.label
-                .font(Fonts.sans(12, .medium))
-                .foregroundStyle(main ? Palette.onInverse : hovering ? Palette.text : Palette.textSecondary)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .background(main ? Palette.inverse.opacity(hovering ? 0.9 : 1) : hovering ? EditorInk.row : EditorInk.side, in: shape)
-                .overlay { if !main { shape.strokeBorder(EditorInk.edge) } }
-                .opacity(configuration.isPressed ? 0.7 : 1)
-                .contentShape(Rectangle())
-                .onHover { hovering = $0 }
-        }
-    }
-}
-
-/// An icon and a word, for a button in the bar above a file.
-struct FileBarLabel: View {
-    let title: String
-    let icon: String
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 10.5, weight: .medium))
-            Text(title)
-        }
-    }
-}
-
 /// The folders a file is in, then the file. A folder shows itself in the
 /// sidebar when clicked; with little room the folders fold into a "…".
 private struct FileCrumbs: View {

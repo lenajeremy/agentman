@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// How tall a row is in the sidebar: files, changes and search alike.
+enum SideRow {
+    static let height: CGFloat = 22
+    /// Kept clear above and below a lit row, so two beside each other don't
+    /// run together.
+    static let gap: CGFloat = 0
+}
+
 /// The editor's own colours, as the board draws it: one flat surface split
 /// by thin lines; the side columns and bars a warm off-white, the code, the
 /// terminal and the agent white (in dark, warm near-blacks). Classic keeps
@@ -66,4 +74,92 @@ struct EditorBarButton<Label: View>: View {
         .accessibilityLabel(help)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
+}
+
+/// A worded button anywhere in the editor. Its icon, its words and the room
+/// around them are all the button, and it looks like one.
+struct EditorButtonStyle: ButtonStyle {
+    enum Kind {
+        case plain
+        /// The one to press next.
+        case main
+        /// Throws something away.
+        case destructive
+    }
+
+    var kind = Kind.plain
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, kind: kind) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let kind: Kind
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            let over = hovering && enabled
+            configuration.label
+                .font(Fonts.sans(12, .medium))
+                .foregroundStyle(kind == .main ? Palette.onInverse : kind == .destructive ? Palette.errorText
+                    : over ? Palette.text : Palette.textSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(kind == .main ? Palette.inverse.opacity(over ? 0.9 : 1) : over ? EditorInk.row : EditorInk.side, in: shape)
+                .overlay { if kind != .main { shape.strokeBorder(EditorInk.edge) } }
+                .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// An icon and words, for a button.
+struct EditorButtonLabel: View {
+    let title: String
+    let icon: String
+    /// The icon after the words, for one that points the way on.
+    var iconLast = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if !iconLast { image }
+            Text(title).lineLimit(1)
+            if iconLast { image }
+        }
+    }
+
+    private var image: some View { Image(systemName: icon).font(.system(size: 10.5, weight: .medium)) }
+}
+
+/// A cross that closes or clears what it's beside: small to look at, with
+/// enough room around it to hit.
+struct CrossButton: View {
+    let help: String
+    var size: CGFloat = 20
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VectorIcon(glyph: .close, size: 10)
+                .foregroundStyle(hovering ? Palette.text : Palette.muted)
+                .frame(width: size, height: size)
+                .background(hovering ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// A row or a tab that is a button as it's drawn, without the dimming a
+/// plain button has while pressed.
+struct AsDrawnButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label.contentShape(Rectangle()) }
 }

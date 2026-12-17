@@ -189,6 +189,9 @@ final class EditorStore {
     /// A file to ask the agent beside the code about, on its way there.
     var fileForAgent: String?
 
+    /// The tab under the pointer, which the middle button closes.
+    @ObservationIgnored var tabUnderPointer: UUID?
+
     // MARK: - The sidebar
 
     /// The commit message being written in Changes.
@@ -236,6 +239,20 @@ final class EditorStore {
     /// because they may hold secrets.
     var commitFiles: (paths: [String], hidden: Int) { Self.commitFiles(changedPaths, renamedFrom: renamedFrom) }
 
+    /// Which changed files a commit leaves out, said in full: their names,
+    /// or how many past two.
+    var leftOut: String? { Self.leftOut(changedPaths.filter(PrivatePaths.isPrivate)) }
+
+    nonisolated static func leftOut(_ paths: [String]) -> String? {
+        let names = paths.map { ($0 as NSString).lastPathComponent }
+        switch names.count {
+        case 0: return nil
+        case 1: return "\(names[0]) may hold secrets, so it’s left out."
+        case 2: return "\(names[0]) and \(names[1]) may hold secrets, so they’re left out."
+        default: return "\(names.count) files may hold secrets, so they’re left out."
+        }
+    }
+
     /// Every changed file and the old names of renamed ones, less those that
     /// may hold secrets, which the daemon refuses.
     nonisolated static func commitFiles(_ changed: [String], renamedFrom: [String: String]) -> (paths: [String], hidden: Int) {
@@ -263,6 +280,26 @@ final class EditorStore {
 
     /// The changed file being reviewed, in place of the code; nil while not.
     var reviewPath: String?
+    /// The change in the review its buttons last went to, until the next
+    /// scroll by hand.
+    var reviewChange: Int?
+    /// A step asked for with the keys: to the next change, or the one before.
+    struct ReviewStep: Equatable {
+        let by: Int
+        let count: Int
+    }
+    private(set) var reviewStep: ReviewStep?
+
+    func stepInReview(_ by: Int) {
+        reviewStep = ReviewStep(by: by, count: (reviewStep?.count ?? 0) + 1)
+    }
+
+    /// The changed file after the one reviewed, or before it; nil at the end.
+    func reviewNeighbour(_ by: Int) -> String? {
+        let paths = changedPaths
+        guard let path = reviewPath, let at = paths.firstIndex(of: path) else { return nil }
+        return paths.indices.contains(at + by) ? paths[at + by] : nil
+    }
     /// How many changes the file being reviewed has, for the status bar.
     var reviewChangeCount = 0
     /// The files looked at, each with the diff it had then: changed again,
@@ -540,6 +577,14 @@ final class EditorStore {
         reveal(path)
     }
 
+    /// Opens a file at a line: its code, where its preview was showing.
+    func open(_ path: String, line: Int, column: Int = 1, length: Int = 0) {
+        open(path)
+        guard let document = active else { return }
+        if document.previewing { document.previewing = false }
+        monaco?.reveal(document.id, line: line, column: column, length: length)
+    }
+
     /// Opens a file in a tab behind the one in front, or finds its tab.
     @discardableResult
     func openInBackground(_ path: String) -> EditorDocument {
@@ -614,9 +659,49 @@ final class EditorStore {
         }
     }
 
+    /// The files whose tabs were closed, the last at the end, for ⇧⌘T.
+    private(set) var closedTabs: [String] = []
+
+    /// Opens the tab closed last, passing over files that are gone.
+    func reopenClosed() {
+        while let path = closedTabs.popLast() {
+            guard FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path),
+                  !documents.contains(where: { $0.path == path }) else { continue }
+            return open(path)
+        }
+    }
+
+    /// Whether Escape is another's: typed in a field or a terminal, or with
+    /// something in the file list to put away first.
+    var escapeIsElsewhere: Bool {
+        guard let responder = window?.firstResponder else { return false }
+        if responder is NSTextView { return true }
+        if let view = responder as? NSView {
+            if terminals.contains(where: { view.isDescendant(of: $0.view) }) { return true }
+            if view === treeView {
+                return !trashing.isEmpty || showTreeKeys || treeFilter != nil || !marked.isEmpty || treeClipboard != nil
+            }
+        }
+        return false
+    }
+
+    /// The tab so many to the right of the open one, round from the last to
+    /// the first.
+    func showTab(_ step: Int) {
+        guard !documents.isEmpty else { return }
+        let shown = reviewPath.flatMap { path in documents.firstIndex { $0.path == path } } ?? documents.firstIndex { $0.id == activeID }
+        guard let shown else { return activate(documents[step > 0 ? 0 : documents.count - 1]) }
+        activate(documents[(shown + step + documents.count) % documents.count])
+    }
+
     func close(_ document: EditorDocument) {
         guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
         documents.remove(at: index)
+        if !document.readOnly {
+            closedTabs.removeAll { $0 == document.path }
+            closedTabs.append(document.path)
+            if closedTabs.count > 30 { closedTabs.removeFirst() }
+        }
         // A split that showed it shows another file, one no split shows,
         // or, with none left to show, closes.
         for pane in panes.indices.reversed() where panes[pane] == document.id {
@@ -973,6 +1058,12 @@ final class EditorStore {
     }
 
     /// Says what just happened in the status bar, for a moment.
+    /// Copies text, and says in the status bar what was copied.
+    func copy(_ text: String, _ what: String) {
+        Clipboard.copy(text)
+        flash("Copied \(what)")
+    }
+
     func flash(_ text: String) {
         notice = text
         noticeTask?.cancel()

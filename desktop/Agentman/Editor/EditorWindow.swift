@@ -362,24 +362,48 @@ struct EditorWindow: View {
             SideButton(.panelLeft, help: showFiles ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)", width: 28) { showFiles.toggle() }
                 .padding(.trailing, 4)
             EditorHeaderTile(place: place, rootPath: store.root.path)
-            Text(place.name)
-                .font(Fonts.sans(13, .semibold))
-                .foregroundStyle(Palette.text)
-                .lineLimit(1)
+            HStack(spacing: 2) {
+                Menu {
+                    Button("Go to File…") { store.quickOpen = true }
+                    Button("Open Another Folder…") {
+                        if let folder = EditorOpener.chooseFolder() { EditorOpener.open(folder: folder, with: openWindow) }
+                    }
+                    Divider()
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([store.root]) }
+                    Button("Copy Path") { store.copy(store.root.path, "path") }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(place.name)
+                            .font(Fonts.sans(13, .semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 6)
+                }
+                .menuStyle(.button)
+                .buttonStyle(SideButtonStyle(width: nil))
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .layoutPriority(1)
                 .help((store.root.path as NSString).abbreviatingWithTildeInPath)
-            if let branch = store.branch {
-                HStack(spacing: 5) {
-                    VectorIcon(glyph: .gitBranch, size: 14, weight: .regular)
-                    Text(branch)
-                        .font(Fonts.sans(13))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                if let branch = store.branch {
+                    Button { store.showSide(.changes) } label: {
+                        HStack(spacing: 5) {
+                            VectorIcon(glyph: .gitBranch, size: 14, weight: .regular)
+                            Text(branch)
+                                .font(Fonts.sans(13))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(SideButtonStyle(width: nil))
+                    .help("On branch \(branch). Click to see what changed.")
+                    .contextMenu { Button("Copy Branch Name") { store.copy(branch, "branch name") } }
                 }
-                .foregroundStyle(Palette.muted)
-                .help("Current Git branch in \(store.name)")
-                .accessibilityElement(children: .combine)
             }
+            .padding(.leading, -4)
             Spacer(minLength: 8)
             HStack(spacing: 2) {
                 SideButton(.panelBottom, help: store.showTerminal ? "Hide terminal (⌃`)" : "Show terminal (⌃`)", width: 28) {
@@ -398,11 +422,20 @@ struct EditorWindow: View {
         .zIndex(2)
     }
 
-    /// ⌘W closes the tab in front, and the window once no tab is left.
+    /// ⌘W closes the tab in front, and the window once no tab is left; a
+    /// review in front closes first, and not the file behind it. The middle
+    /// button closes the tab under the pointer.
     private func installKeys() {
         guard keyMonitor == nil else { return }
         let store = self.store
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        let agents = self.agents
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseDown]) { event in
+            if event.type == .otherMouseDown {
+                guard event.window === store.window, event.buttonNumber == 2,
+                      let document = store.documents.first(where: { $0.id == store.tabUnderPointer }) else { return event }
+                store.requestClose(document)
+                return nil
+            }
             // ⌘Z and ⇧⌘Z in the tree undo and redo its file changes, as in
             // Finder, with Vim or without.
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
@@ -417,9 +450,35 @@ struct EditorWindow: View {
                store.handleTreeKey(event) {
                 return nil
             }
-            guard event.window === store.window,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                  event.charactersIgnoringModifiers == "w" else { return event }
+            guard event.window === store.window else { return event }
+            // ⌃Tab and ⌃⇧Tab go through the tabs, as in a browser.
+            if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
+                store.showTab(flags.contains(.shift) ? -1 : 1)
+                return nil
+            }
+            // Escape leaves a review, unless it's for something else.
+            if event.keyCode == 53, flags.isEmpty, store.reviewPath != nil, !store.quickOpen, !agents.showPalette,
+               agents.lightbox == nil, !store.escapeIsElsewhere {
+                store.endReview()
+                return nil
+            }
+            // In a review: F7 and ⇧F7 go from change to change, ⌘] and ⌘[
+            // from file to file.
+            if store.reviewPath != nil, !store.quickOpen, !agents.showPalette {
+                if event.keyCode == 98, flags.isEmpty || flags == .shift {
+                    store.stepInReview(flags == .shift ? -1 : 1)
+                    return nil
+                }
+                if flags == .command, let key = event.charactersIgnoringModifiers, key == "]" || key == "[" {
+                    if let path = store.reviewNeighbour(key == "]" ? 1 : -1) { store.review(path) }
+                    return nil
+                }
+            }
+            guard flags == .command, event.charactersIgnoringModifiers == "w" else { return event }
+            if store.reviewPath != nil {
+                store.endReview()
+                return nil
+            }
             if let tab = store.workspaceTab {
                 store.closeWorkspace(tab)
                 return nil
@@ -589,6 +648,49 @@ private struct EditorTab: View {
     @State private var hovering = false
 
     var body: some View {
+        Button { store.activate(document) } label: { face }
+            .buttonStyle(AsDrawnButtonStyle())
+            .focusable(false)
+            .accessibilityLabel(document.isDirty ? "\(document.name), unsaved" : document.name)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .overlay(alignment: .trailing) {
+                ZStack {
+                    if document.isDirty && !hovering {
+                        Circle().fill(Palette.textSecondary).frame(width: 7, height: 7)
+                            .allowsHitTesting(false)
+                    } else if hovering || active {
+                        CrossButton(help: "Close \(document.name) (⌘W)", size: 18) { store.requestClose(document) }
+                    }
+                }
+                .frame(width: 18, height: 18)
+                .padding(.trailing, 7)
+            }
+        .padding(.top, 4)
+        .zIndex(active ? 1 : 0)
+        .onHover { over in
+            hovering = over
+            // The middle button closes the tab it's over.
+            if over { store.tabUnderPointer = document.id } else if store.tabUnderPointer == document.id { store.tabUnderPointer = nil }
+        }
+        .help(document.path)
+        .contextMenu {
+            Button("Close") { store.requestClose(document) }
+            Button("Close Others") { store.closeOthers(than: document) }
+            Button("Close Saved") { store.closeSaved() }
+            Button("Close All") { store.closeAll() }
+            Button("Reopen Closed Tab") { store.reopenClosed() }
+                .disabled(store.closedTabs.isEmpty)
+            Divider()
+            Button("Open to the Side") { store.openToSide(document) }
+                .disabled(store.panes.count >= EditorStore.maxPanes)
+            Divider()
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([document.url]) }
+            Button("Copy Path") { store.copy(document.url.path, "path") }
+            Button("Copy Relative Path") { store.copy(document.path, "relative path") }
+        }
+    }
+
+    private var face: some View {
         HStack(spacing: 7) {
             FileTypeIcon(name: document.name, size: 15)
             Text(document.name)
@@ -604,51 +706,25 @@ private struct EditorTab: View {
                     .lineLimit(1)
                     .truncationMode(.head)
             }
-            ZStack {
-                if document.isDirty && !hovering {
-                    Circle().fill(Palette.textSecondary).frame(width: 7, height: 7)
-                } else {
-                    Button { store.requestClose(document) } label: { TabCross() }
-                        .buttonStyle(.plain)
-                        .opacity(hovering || active ? 1 : 0)
-                        .help("Close (⌘W)")
-                        .accessibilityLabel("Close \(document.name)")
-                }
-            }
-            .frame(width: 18, height: 18)
         }
         .padding(.leading, 11)
-        .padding(.trailing, 7)
+        // Room for the cross.
+        .padding(.trailing, 7 + 18 + 7)
         .frame(height: 32)
         // The open tab is the code's own colour and runs into it, its edge
         // the line that divides the tabs from the code.
         .background {
-            let shape = UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8, style: .continuous)
             if active {
-                shape.fill(EditorInk.code)
+                UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8, style: .continuous).fill(EditorInk.code)
                     .overlay { OpenTabEdge(radius: 8).stroke(EditorInk.line, lineWidth: 1) }
                     // Over the line along the bottom of the strip.
                     .padding(.bottom, -1)
+            } else if hovering {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(EditorInk.hover)
+                    .padding(.horizontal, 3)
+                    .padding(.top, 1)
+                    .padding(.bottom, 4)
             }
-        }
-        .padding(.top, 4)
-        .zIndex(active ? 1 : 0)
-        .contentShape(Rectangle())
-        .onTapGesture { store.activate(document) }
-        .onHover { hovering = $0 }
-        .help(document.path)
-        .contextMenu {
-            Button("Close") { store.requestClose(document) }
-            Button("Close Others") { store.closeOthers(than: document) }
-            Button("Close Saved") { store.closeSaved() }
-            Button("Close All") { store.closeAll() }
-            Divider()
-            Button("Open to the Side") { store.openToSide(document) }
-                .disabled(store.panes.count >= EditorStore.maxPanes)
-            Divider()
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([document.url]) }
-            Button("Copy Path") { Clipboard.copy(document.url.path) }
-            Button("Copy Relative Path") { Clipboard.copy(document.path) }
         }
     }
 }
@@ -668,20 +744,6 @@ private struct OpenTabEdge: Shape {
         path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.minY), tangent2End: CGPoint(x: box.maxX, y: box.minY + radius), radius: radius)
         path.addLine(to: CGPoint(x: box.maxX, y: rect.maxY))
         return path
-    }
-}
-
-/// A tab's cross, filled under the pointer.
-private struct TabCross: View {
-    @State private var hovering = false
-
-    var body: some View {
-        VectorIcon(glyph: .close, size: 10)
-            .foregroundStyle(hovering ? Palette.text : Palette.muted)
-            .frame(width: 18, height: 18)
-            .background(hovering ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .contentShape(Rectangle())
-            .onHover { hovering = $0 }
     }
 }
 
@@ -713,8 +775,8 @@ private struct PathBar: View {
                     .padding(.trailing, 4)
                     .help(who)
                 }
-                Button { store.review(document.path) } label: { FileBarLabel(title: "See changes", icon: "plus.forwardslash.minus") }
-                    .buttonStyle(FileBarButtonStyle())
+                Button { store.review(document.path) } label: { EditorButtonLabel(title: "See changes", icon: "plus.forwardslash.minus") }
+                    .buttonStyle(EditorButtonStyle())
                     .help(who)
             }
             if document.readOnly {
@@ -729,21 +791,21 @@ private struct PathBar: View {
                     // As wide either way, so a second click in the same
                     // place goes back.
                     ZStack {
-                        FileBarLabel(title: "Preview", icon: "eye").opacity(document.previewing ? 0 : 1)
-                        if document.previewing { FileBarLabel(title: "Edit", icon: "pencil") }
+                        EditorButtonLabel(title: "Preview", icon: "eye").opacity(document.previewing ? 0 : 1)
+                        if document.previewing { EditorButtonLabel(title: "Edit", icon: "pencil") }
                     }
                     .accessibilityElement()
                     .accessibilityLabel(document.previewing ? "Edit" : "Preview")
                 }
-                .buttonStyle(FileBarButtonStyle())
+                .buttonStyle(EditorButtonStyle())
                 .help(document.previewing ? "Show Markdown source (⇧⌘V)" : "Preview Markdown (⇧⌘V)")
             }
             if document.isDirty {
                 Button("Revert") { document.revert() }
-                    .buttonStyle(FileBarButtonStyle())
+                    .buttonStyle(EditorButtonStyle())
                     .help("Revert to saved version")
                 Button("Save") { document.save() }
-                    .buttonStyle(FileBarButtonStyle(main: true))
+                    .buttonStyle(EditorButtonStyle(kind: .main))
                     .help("Save (⌘S)")
             }
         }
@@ -772,6 +834,7 @@ private struct DiskBanner: View {
                 Spacer()
                 if document.deletedOnDisk {
                     Button("Close", action: close)
+                        .buttonStyle(.brandSecondary)
                 } else {
                     Button("Keep My Changes") { document.keepMine() }
                         .buttonStyle(.brandSecondary)
@@ -889,6 +952,7 @@ private struct NonTextView: View {
                         .foregroundStyle(Palette.textSecondary)
                     if document.kind != .missing {
                         Button("Open in Default App") { NSWorkspace.shared.open(document.url) }
+                            .buttonStyle(EditorButtonStyle())
                     }
                 }
             }
@@ -921,10 +985,10 @@ struct EditorEmpty: View {
                 VStack(spacing: 28) {
                     header
                     EmptyList {
-                        EmptyAction(symbol: "magnifyingglass", title: "Go to File…", keys: ["⌘", "P"]) {
+                        EmptyAction(symbol: "doc.text", title: "Go to File…", keys: ["⌘", "P"]) {
                             store.quickOpen = true
                         }
-                        EmptyAction(symbol: "text.magnifyingglass", title: "Search in Folder…", keys: ["⇧", "⌘", "F"]) {
+                        EmptyAction(symbol: "magnifyingglass", title: "Search in Folder…", keys: ["⇧", "⌘", "F"]) {
                             store.showSearch()
                         }
                         EmptyAction(symbol: "terminal", title: store.showTerminal ? "Hide Terminal" : "Open Terminal", keys: ["⌃", "`"]) {
@@ -932,6 +996,11 @@ struct EditorEmpty: View {
                         }
                         EmptyAction(symbol: "sidebar.right", title: store.showAgentPanel ? "Hide Agent Panel" : "Show Agent Panel", keys: ["⌘", "L"]) {
                             store.showAgentPanel.toggle()
+                        }
+                        if let last = store.closedTabs.last {
+                            EmptyAction(symbol: "clock.arrow.circlepath", title: "Reopen \((last as NSString).lastPathComponent)", keys: ["⇧", "⌘", "T"]) {
+                                store.reopenClosed()
+                            }
                         }
                     }
                     if !changed.isEmpty {
@@ -995,8 +1064,8 @@ struct EditorEmpty: View {
                     EmptyFile(path: path, mark: store.marks[path]) { store.open(path) }
                 }
                 if changed.count > 8 {
-                    EmptyAction(symbol: "ellipsis", title: "\(changed.count - 8) more in Go to File", keys: []) {
-                        store.quickOpen = true
+                    EmptyAction(symbol: "arrow.triangle.branch", title: "See all \(changed.count) changes", keys: ["⌃", "⇧", "G"]) {
+                        store.showSide(.changes)
                     }
                 }
             }
@@ -1162,13 +1231,20 @@ struct KeyCaps: View {
 private struct StatusBar: View {
     let store: EditorStore
 
+    /// The file whose text shows: not a picture, a preview or a review.
+    private var code: EditorDocument? {
+        guard store.reviewPath == nil, !store.showingChanges, let document = store.active,
+              document.kind == .text, !document.previewing else { return nil }
+        return document
+    }
+
     var body: some View {
-        HStack(spacing: 16) {
-            if let mode = store.vimMode {
-                VimModeLabel(mode: mode, keys: store.vimKeys)
+        HStack(spacing: 6) {
+            if let mode = store.vimMode, code != nil || !store.vimKeys.isEmpty {
+                VimModeLabel(store: store, mode: mode, keys: store.vimKeys)
             }
-            if store.reviewPath == nil, let document = store.active, document.kind == .text {
-                ProblemCount(store: store, problems: document.problems)
+            if let code {
+                ProblemCount(store: store, problems: code.problems)
             }
             if let notice = store.notice {
                 Text(notice)
@@ -1178,24 +1254,65 @@ private struct StatusBar: View {
             Spacer()
             if store.reviewPath != nil {
                 Text(store.reviewChangeCount == 1 ? "1 change" : "\(store.reviewChangeCount) changes")
-            } else if let document = store.active {
-                if document.kind == .text {
-                    Text(verbatim: "Ln \(document.line), Col \(document.column)" + (document.selectedLines.map {
-                        $0.count == 1 ? " (1 line selected)" : " (\($0.count) lines selected)"
-                    } ?? ""))
-                    Text(document.indent == "\t" ? "Tabs" : "Spaces: \(document.indent.count)")
-                    Text("UTF-8")
-                    if document.crlf { Text("CRLF") }
+                    .padding(.horizontal, 5)
+            } else if let document = store.active, !store.showingChanges {
+                if let code {
+                    Button { store.monaco?.run("editor.action.gotoLine") } label: {
+                        Text(verbatim: "Ln \(code.line), Col \(code.column)" + (code.selectedLines.map {
+                            $0.count == 1 ? " (1 line selected)" : " (\($0.count) lines selected)"
+                        } ?? ""))
+                    }
+                    .buttonStyle(StatusButtonStyle())
+                    .help("Go to a line (⌃G)")
+                    Menu {
+                        Picker("Indent With", selection: Binding(get: { code.indent }, set: { code.indentWith($0) })) {
+                            Text("2 Spaces").tag("  ")
+                            Text("4 Spaces").tag("    ")
+                            Text("Tabs").tag("\t")
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Text(code.indent == "\t" ? "Tabs" : "Spaces: \(code.indent.count)")
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(StatusButtonStyle())
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("What Tab types in this file")
+                    Text(code.crlf ? "UTF-8, CRLF" : "UTF-8").padding(.horizontal, 5)
                 }
                 LanguageLabel(store: store, document: document)
+                    .padding(.horizontal, 5)
             }
         }
         .font(Fonts.sans(11.5))
         .foregroundStyle(Palette.muted)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 7)
         .frame(height: 24)
         .background(EditorInk.side)
         .overlay(alignment: .top) { Rectangle().fill(EditorInk.line).frame(height: 1) }
+    }
+}
+
+/// Something in the status bar that can be clicked: lit under the pointer.
+private struct StatusButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(hovering && enabled ? Palette.text : Palette.muted)
+                .lineLimit(1)
+                .padding(.horizontal, 5)
+                .frame(height: 18)
+                .background(hovering && enabled ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+        }
     }
 }
 
@@ -1248,26 +1365,42 @@ private struct UsageItem: View {
 /// Vim's mode, as Vim shows it, tinted by kind: normal quiet, insert in the
 /// brand colour, visual in orange; then the keys of a command being typed.
 private struct VimModeLabel: View {
+    let store: EditorStore
     let mode: String
     let keys: String
+    @AppStorage("editorVim") private var vim = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(mode.uppercased())
-                .font(Fonts.mono(10, .semibold))
-                .tracking(0.6)
-                .foregroundStyle(tint)
-                .padding(.horizontal, 6)
-                .frame(height: 16)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            Menu {
+                Button("Keys for the File List") {
+                    store.focusTree()
+                    store.showTreeKeys = true
+                }
+                Divider()
+                Button("Turn Off Vim Mode") { vim = false }
+            } label: {
+                Text(mode.uppercased())
+                    .font(Fonts.mono(10, .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6)
+                    .frame(height: 16)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.horizontal, 5)
             if !keys.isEmpty {
                 Text(keys)
                     .font(Fonts.mono(11))
                     .foregroundStyle(Palette.textSecondary)
             }
         }
-        .help("Vim mode. Turn Vim off in the Editor menu.")
-        .accessibilityElement(children: .combine)
+        .help("Vim mode: click for its keys, or to turn it off")
         .accessibilityLabel("Vim \(mode) mode")
     }
 
@@ -1295,9 +1428,8 @@ private struct ProblemCount: View {
                 count(problems.errors, .xCircle, Palette.errorText)
                 count(problems.warnings, .alertTriangle, Palette.needsYouText)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StatusButtonStyle())
         .disabled(problems.errors + problems.warnings == 0)
         .help(problems.errors + problems.warnings == 0 ? "No problems in this file" : "Next problem (F8)")
         .accessibilityLabel("\(problems.errors) errors, \(problems.warnings) warnings")
@@ -1356,28 +1488,43 @@ private struct LanguageLabel: View {
 }
 
 /// ⌘P: any file in the folder by a few of its letters.
-private struct GoToFile: View {
+struct GoToFile: View {
     let store: EditorStore
 
     var body: some View {
         PaletteView(
-            placeholder: "Go to file",
+            placeholder: "Go to file, or file:line",
             results: results,
             choose: { item in
                 store.quickOpen = false
-                store.open(item.id)
+                let (path, line) = Self.place(item.id)
+                if let line { store.open(path, line: line) } else { store.open(path) }
             },
             dismiss: { store.quickOpen = false }
         )
         .task { await store.loadAllFiles() }
     }
 
-    private func results(_ query: String) -> [PaletteItem] {
+    /// The words for the file, and the line after them: "app.ts:12", or
+    /// ":12" for the file in front.
+    nonisolated static func place(_ typed: String) -> (file: String, line: Int?) {
+        guard let colon = typed.lastIndex(of: ":"), let line = Int(typed[typed.index(after: colon)...]), line > 0 else { return (typed, nil) }
+        return (String(typed[..<colon]), line)
+    }
+
+    private func results(_ typed: String) -> [PaletteItem] {
+        let (query, line) = Self.place(typed)
         let paths: [String]
+        var open: [String] = [], changed: [String] = []
         if query.trimmingCharacters(in: .whitespaces).isEmpty {
-            // Open files first, then what changed.
-            let open = store.documents.map(\.path)
-            paths = open + store.marks.keys.sorted().filter { !open.contains($0) }
+            if line != nil {
+                paths = store.active.flatMap { $0.readOnly ? nil : [$0.path] } ?? []
+            } else {
+                // Open files first, then what changed; any, with neither.
+                open = store.documents.filter { !$0.readOnly }.map(\.path)
+                changed = store.changedPaths.filter { !open.contains($0) && store.marks[$0] != .deleted }
+                paths = open.isEmpty && changed.isEmpty ? Array(store.allFiles.prefix(60)) : open + changed
+            }
         } else {
             paths = store.allFiles
                 .compactMap { path in Fuzzy.score(query, path).map { (path, $0) } }
@@ -1387,10 +1534,12 @@ private struct GoToFile: View {
         }
         return paths.prefix(60).map { path in
             let folder = (path as NSString).deletingLastPathComponent
-            return PaletteItem(id: path, title: (path as NSString).lastPathComponent,
+            let section = open.contains(path) ? "Open" : changed.contains(path) ? "Changed" : nil
+            return PaletteItem(id: line.map { "\(path):\($0)" } ?? path, title: (path as NSString).lastPathComponent,
                                detail: folder.isEmpty ? nil : folder,
                                icon: FileIcon.symbol(path), tint: FileIcon.tint(path),
-                               fileIcon: FileIcon.asset(path))
+                               fileIcon: FileIcon.asset(path), section: section,
+                               status: line.map { "line \($0)" })
         }
     }
 }
@@ -1506,6 +1655,9 @@ struct EditorCommands: Commands {
             Button("Ask Agent to Edit Selection") { editor?.sendSelectionToAgent(edit: true) }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(editor?.active?.selectedLines == nil)
+            Button("Show Files") { editor?.focusTree() }
+                .keyboardShortcut("e", modifiers: [.control, .shift])
+                .disabled(editor == nil)
             Button("Show Changes") { editor?.showSide(.changes) }
                 .keyboardShortcut("g", modifiers: [.control, .shift])
                 .disabled(editor == nil)
@@ -1541,6 +1693,16 @@ struct EditorCommands: Commands {
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(editor?.active?.isMarkdown != true)
             Divider()
+            Button("Next Tab") { editor?.showTab(1) }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .disabled((editor?.documents.count ?? 0) < 2)
+            Button("Previous Tab") { editor?.showTab(-1) }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .disabled((editor?.documents.count ?? 0) < 2)
+            Button("Reopen Closed Tab") { editor?.reopenClosed() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(editor?.closedTabs.isEmpty != false)
+            Divider()
             Button("Split Editor Right") { editor?.split() }
                 .keyboardShortcut("\\", modifiers: .command)
                 .disabled(editor == nil || (editor?.panes.count ?? 0) >= EditorStore.maxPanes)
@@ -1563,6 +1725,9 @@ struct EditorCommands: Commands {
                 .disabled(editor == nil)
             Button("Go to Symbol…") { perform("editor.action.quickOutline") { _ in } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(editor == nil)
+            Button("Go to Line…") { perform("editor.action.gotoLine") { _ in } }
+                .keyboardShortcut("g", modifiers: .control)
                 .disabled(editor == nil)
             Button("Next Problem") { perform("editor.action.marker.next") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF8FunctionKey)!)), modifiers: [])

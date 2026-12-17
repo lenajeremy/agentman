@@ -139,16 +139,30 @@ private struct PanelHeader: View {
     let editor: EditorStore
     let route: PanelRoute
     @State private var confirmNewChat = false
+    @State private var overTitle = false
 
     var body: some View {
         HStack(spacing: 6) {
             // The name is the way to every agent and Agentman.
-            Button {
-                if route != .agents { editor.panelRoute = .agents }
-            } label: { title.contentShape(Rectangle()) }
-            .buttonStyle(.plain)
-            .help(route == .agents ? "" : "All agents and Agentman")
-            .padding(.leading, 6)
+            if route == .agents {
+                title.padding(.leading, 6)
+            } else {
+                Button { editor.panelRoute = .agents } label: {
+                    HStack(spacing: 5) {
+                        title
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 24)
+                    .background(overTitle ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { overTitle = $0 }
+                .help("Switch agent: all agents and Agentman")
+            }
             Spacer(minLength: 6)
             if case .agent(let id) = route, let session = agents.session(id) {
                 PanelState(session: session)
@@ -214,7 +228,6 @@ private struct PanelHeader: View {
                         .truncationMode(.tail)
                         .layoutPriority(1)
                 }
-                .help("\(session.name) in \((session.cwd as NSString).abbreviatingWithTildeInPath)")
             }
         }
     }
@@ -258,7 +271,8 @@ private struct HeaderButton: View {
             AppIcon(symbol: symbol, size: 13.5)
                 .foregroundStyle(hovering ? Palette.text : Palette.muted)
                 .frame(width: 24, height: 24)
-                .background(hovering ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(hovering ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -270,6 +284,7 @@ private struct HeaderButton: View {
 /// Agentman, then the agents in the editor's folder, then the rest.
 private struct PanelAgentList: View {
     @Environment(AgentsStore.self) private var agents
+    @Environment(\.openWindow) private var openWindow
     let folder: String
     let choose: (PanelRoute) -> Void
 
@@ -281,21 +296,29 @@ private struct PanelAgentList: View {
             VStack(alignment: .leading, spacing: 2) {
                 AgentmanRow { choose(.agentman) }
                     .padding(.bottom, 8)
-                if !here.isEmpty {
-                    heading("This folder")
-                    ForEach(here) { row($0) }
+                heading("This folder")
+                ForEach(here) { row($0) }
+                PanelRow {
+                    openWindow(id: "main")
+                    agents.newAgent(in: folder)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 20)
+                        Text(here.isEmpty ? "Start an agent here" : "Start another agent here")
+                            .font(Fonts.sans(13))
+                            .foregroundStyle(Palette.textSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
                 }
+                .help("Opens New Agent in Agentman, set to this folder")
                 if !elsewhere.isEmpty {
-                    heading(here.isEmpty ? "Agents" : "Elsewhere")
-                        .padding(.top, here.isEmpty ? 0 : 10)
+                    heading("Elsewhere")
+                        .padding(.top, 10)
                     ForEach(elsewhere) { row($0) }
-                }
-                if running.isEmpty {
-                    Text("No agents running. Ask Agentman or start one from the main window.")
-                        .font(TextStyle.caption)
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.top, 6)
                 }
             }
             .padding(10)
@@ -408,6 +431,7 @@ private struct PanelGone: View {
                 .font(TextStyle.body)
                 .foregroundStyle(Palette.textSecondary)
             Button("All Agents", action: back)
+                .buttonStyle(EditorButtonStyle())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

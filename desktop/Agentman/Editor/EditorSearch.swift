@@ -10,6 +10,17 @@ nonisolated struct SearchOptions: Hashable, Sendable {
     var caseSensitive = false
     var wholeWord = false
     var regex = false
+
+    private var on: [String] {
+        [(caseSensitive, "Match case"), (wholeWord, "Whole word"), (regex, "Regular expression")].filter(\.0).map(\.1)
+    }
+    var narrowingCount: Int { on.count }
+    /// What is on, said as a sentence; nil with nothing on.
+    var narrowing: String? {
+        guard let first = on.first else { return nil }
+        let words = [first] + on.dropFirst().map { $0.lowercased() }
+        return words.count == 1 ? "\(first) is on." : "\(words.dropLast().joined(separator: ", ")) and \(words.last!) are on."
+    }
 }
 
 /// A line the words were found on, as many times as they are on it.
@@ -226,10 +237,7 @@ extension EditorStore {
     /// Opens a match's file with the match selected.
     func openMatch(_ match: SearchMatch) {
         searchSelection = match.id
-        open(match.path)
-        if let document = active {
-            monaco?.reveal(document.id, line: match.line, column: match.column, length: match.length)
-        }
+        open(match.path, line: match.line, column: match.column, length: match.length)
     }
 }
 
@@ -255,6 +263,16 @@ struct SearchList: View {
                         .foregroundStyle(store.searchResults?.problem == nil ? Palette.muted : Palette.errorText)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 2)
+                }
+                // Nothing found with the search narrowed: a way to widen it.
+                if nothing, let on = store.searchOptions.narrowing {
+                    Text(on)
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 2)
+                    Button("Search without \(store.searchOptions.narrowingCount == 1 ? "it" : "them")") { store.searchOptions = SearchOptions() }
+                        .buttonStyle(EditorButtonStyle())
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -305,6 +323,13 @@ struct SearchList: View {
                     return .handled
                 }
                 .accessibilityLabel("Search in \(store.name)")
+            if !store.searchQuery.isEmpty {
+                CrossButton(help: "Clear the search", size: 18) {
+                    typing?.cancel()
+                    store.runSearch("")
+                    focused = true
+                }
+            }
             toggle("Aa", \.caseSensitive, help: "Match case")
             toggle("ab", \.wholeWord, help: "Match whole word", underline: true)
             toggle(".*", \.regex, help: "Use regular expression")
@@ -354,8 +379,14 @@ struct SearchList: View {
         return .handled
     }
 
+    /// Whether the search is done and found nothing.
+    private var nothing: Bool {
+        guard !store.searchRunning, let results = store.searchResults, results.problem == nil else { return false }
+        return !results.query.isEmpty && results.query == store.searchQuery && results.total == 0
+    }
+
     private var status: String? {
-        if store.searchQuery.isEmpty { return nil }
+        if store.searchQuery.isEmpty { return "Finds words in every file in \(store.name)." }
         if store.searchRunning { return "Searching…" }
         if let problem = store.searchResults?.problem { return problem }
         guard let results = store.searchResults, !results.query.isEmpty else { return nil }
@@ -417,11 +448,12 @@ private struct SearchFileRow: View {
                     .foregroundStyle(Palette.muted)
             }
             .padding(.horizontal, 12)
-            .frame(height: 24)
+            .frame(height: SideRow.height)
             .background {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(hovering ? EditorInk.hover : .clear)
                     .padding(.horizontal, 6)
+                    .padding(.vertical, SideRow.gap)
             }
             .contentShape(Rectangle())
         }
@@ -453,7 +485,7 @@ private struct SearchMatchRow: View {
                 .truncationMode(.tail)
                 .padding(.leading, 34)
                 .padding(.trailing, 12)
-                .frame(height: 22)
+                .frame(height: SideRow.height - 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(alignment: .leading) {
                     Rectangle().fill(EditorInk.guide).frame(width: 1).padding(.leading, 19)
@@ -462,6 +494,7 @@ private struct SearchMatchRow: View {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .fill(selected ? EditorInk.row : hovering ? EditorInk.hover : .clear)
                         .padding(.horizontal, 6)
+                        .padding(.vertical, SideRow.gap)
                 }
                 .contentShape(Rectangle())
         }

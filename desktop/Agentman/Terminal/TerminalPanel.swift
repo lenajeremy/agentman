@@ -44,8 +44,10 @@ struct TerminalPanel: View {
                 Spacer(minLength: 4)
                 HStack(spacing: 2) {
                     if let session = focused, session.exited {
-                        Button("Restart") { session.restart() }
-                            .controlSize(.small)
+                        Button { session.restart() } label: { EditorButtonLabel(title: "Restart", icon: "arrow.clockwise") }
+                            .buttonStyle(EditorButtonStyle())
+                            .fixedSize()
+                            .help("Start this shell again")
                     }
                     if store.splitPartner(of: store.activeTerminalID) == nil {
                         EditorBarButton(help: "Split terminal right") { store.splitTerminal() } label: {
@@ -144,45 +146,43 @@ private struct TerminalTab: View {
     /// In an editor: a name and no box, the open one in full colour.
     var flat = false
     @State private var hovering = false
-    @State private var hoveringClose = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            VectorIcon(glyph: split ? .columns : .terminal, size: 12)
-                .foregroundStyle(active ? Palette.muted : Palette.faint)
-            Text(session.title)
-                .font(Fonts.sans(12, active ? .medium : .regular))
-                .foregroundStyle(active ? Palette.text : Palette.muted)
-                .lineLimit(1)
-            Button {
-                // A split tab closes whole, both its shells.
-                if let right = store.splitPartner(of: session.id) { store.closeTerminal(right) }
-                store.closeTerminal(session)
-            } label: {
-                VectorIcon(glyph: .close, size: 9.5, lineWidth: 1.6)
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 16, height: 16)
-                    .background(hoveringClose ? Palette.fill : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        Button { store.activeTerminalID = session.id } label: {
+            HStack(spacing: 6) {
+                VectorIcon(glyph: split ? .columns : .terminal, size: 12)
+                    .foregroundStyle(active ? Palette.muted : Palette.faint)
+                Text(session.title)
+                    .font(Fonts.sans(12, active ? .medium : .regular))
+                    .foregroundStyle(active || hovering ? Palette.text : Palette.muted)
+                    .lineLimit(1)
             }
-            .buttonStyle(.plain)
-            .onHover { hoveringClose = $0 }
-            .opacity(hovering || active ? 1 : 0)
-            .help("Close terminal")
+            .padding(.leading, 11)
+            // Room for the cross.
+            .padding(.trailing, 6 + 18 + 6)
+            .frame(height: 32)
+            .modifier(TerminalTabBox(active: active, hovering: hovering, shown: !flat))
         }
-        .padding(.leading, 11)
-        .padding(.trailing, 7)
-        .frame(height: 32)
-        .modifier(TerminalTabBox(active: active, hovering: hovering, shown: !flat))
-        .contentShape(Rectangle())
-        .onTapGesture { store.activeTerminalID = session.id }
+        .buttonStyle(AsDrawnButtonStyle())
+        .focusable(false)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .overlay(alignment: .trailing) {
+            if hovering || active {
+                CrossButton(help: split ? "Stop and close both" : "Stop and close", size: 18, action: close)
+                    .padding(.trailing, 6)
+            }
+        }
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Clear") { session.clear() }
-            Button("Stop and Close") {
-                if let right = store.splitPartner(of: session.id) { store.closeTerminal(right) }
-                store.closeTerminal(session)
-            }
+            Button("Stop and Close", action: close)
         }
+    }
+
+    /// A split tab closes whole, both its shells.
+    private func close() {
+        if let right = store.splitPartner(of: session.id) { store.closeTerminal(right) }
+        store.closeTerminal(session)
     }
 }
 

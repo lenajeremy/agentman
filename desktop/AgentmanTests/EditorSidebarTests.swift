@@ -166,6 +166,89 @@ final class EditorSidebarTests: XCTestCase {
         XCTAssertEqual(GitAction.next(committing: 3, state), .commit(push: false))
     }
 
+    func testWhatACommitLeavesOutIsNamed() {
+        XCTAssertNil(EditorStore.leftOut([]))
+        XCTAssertEqual(EditorStore.leftOut(["app/.env"]), ".env may hold secrets, so it’s left out.")
+        XCTAssertEqual(EditorStore.leftOut([".env", "id_rsa"]), ".env and id_rsa may hold secrets, so they’re left out.")
+        XCTAssertEqual(EditorStore.leftOut(["a/.env", "b/.env", "c/.env"]), "3 files may hold secrets, so they’re left out.")
+    }
+
+    func testASearchThatFindsNothingSaysWhatNarrowsIt() {
+        XCTAssertNil(SearchOptions().narrowing)
+        XCTAssertEqual(SearchOptions(wholeWord: true).narrowing, "Whole word is on.")
+        XCTAssertEqual(SearchOptions(caseSensitive: true, wholeWord: true, regex: true).narrowing,
+                       "Match case, whole word and regular expression are on.")
+    }
+
+    // MARK: - Tabs
+
+    func testClosedTabsComeBackLastFirst() throws {
+        let root = try folder(["a.ts", "b.ts", "c.ts", "d.ts"])
+        let store = EditorStore(root: root)
+        for name in ["a.ts", "b.ts", "c.ts", "d.ts"] { store.open(name) }
+        for name in ["b.ts", "c.ts", "a.ts"] { store.close(try XCTUnwrap(store.documents.first { $0.path == name })) }
+        // Gone since: passed over.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("a.ts"))
+        store.reopenClosed()
+        XCTAssertEqual(store.active?.path, "c.ts")
+        // Opened another way already: passed over too.
+        store.open("b.ts")
+        store.open("d.ts")
+        store.reopenClosed()
+        XCTAssertEqual(store.active?.path, "d.ts")
+        XCTAssertTrue(store.closedTabs.isEmpty)
+        store.reopenClosed()
+        XCTAssertEqual(store.documents.map(\.path).sorted(), ["b.ts", "c.ts", "d.ts"])
+    }
+
+    func testTabsGoRound() throws {
+        let store = EditorStore(root: try folder(["a.ts", "b.ts", "c.ts"]))
+        store.showTab(1)
+        XCTAssertNil(store.active, "with no tabs, nothing")
+        for name in ["a.ts", "b.ts", "c.ts"] { store.open(name) }
+        store.showTab(1)
+        XCTAssertEqual(store.active?.path, "a.ts", "from the last to the first")
+        store.showTab(1)
+        XCTAssertEqual(store.active?.path, "b.ts")
+        store.showTab(-1)
+        store.showTab(-1)
+        XCTAssertEqual(store.active?.path, "c.ts", "and back round")
+        // From a review, to the tab beside the file reviewed.
+        store.reviewPath = "a.ts"
+        store.showTab(1)
+        XCTAssertEqual(store.active?.path, "b.ts")
+        XCTAssertNil(store.reviewPath)
+    }
+
+    func testGoToFileTakesALine() {
+        XCTAssertTrue(GoToFile.place("src/app.ts:42") == ("src/app.ts", 42))
+        XCTAssertTrue(GoToFile.place(":7") == ("", 7))
+        for typed in ["app.ts", "app.ts:", "app.ts:x", "app.ts:0", ""] {
+            XCTAssertTrue(GoToFile.place(typed) == (typed, nil), typed)
+        }
+    }
+
+    func testGoingToALineShowsTheCodeAndNotThePreview() throws {
+        let store = EditorStore(root: try folder(["README.md"]))
+        store.open("README.md")
+        store.active?.previewing = true
+        store.open("README.md")
+        XCTAssertTrue(store.active?.previewing == true, "opened again, as it was")
+        store.open("README.md", line: 1)
+        XCTAssertTrue(store.active?.previewing == false)
+    }
+
+    func testTheIndentPickedStaysWhenTheFileIsReadAgain() throws {
+        let root = try folder([])
+        try write("a.ts", "if (a) {\n  b()\n}\n", in: root)
+        let document = EditorDocument(root: root, path: "a.ts")
+        XCTAssertEqual(document.indent, "  ")
+        document.indentWith("\t")
+        document.load()
+        XCTAssertEqual(document.indent, "\t")
+        XCTAssertFalse(document.isDirty, "the text is as it was")
+    }
+
     /// Before the first commit HEAD has nothing to read, but the branch has
     /// its name, and can be committed to.
     func testANewRepositoryHasItsBranch() async throws {
@@ -273,8 +356,8 @@ final class EditorSidebarTests: XCTestCase {
         let root = try folder(["lib/c.ts", "b.ts"])
         let (editor, window, click) = try clickable(root)
         defer { window.orderOut(nil) }
-        // Under the title bar (38) and the buttons (36), rows of 22.
-        let row: (Int) -> CGFloat = { 38 + 36 + 4 + 22 * CGFloat($0) + 11 }
+        // Under the title bar (38) and the buttons (36), then the rows.
+        let row: (Int) -> CGFloat = { 38 + 36 + 4 + SideRow.height * (CGFloat($0) + 0.5) }
         click(80, row(0))
         XCTAssertTrue(editor.isExpanded("lib"), "a click opens the folder")
         XCTAssertEqual(editor.selection, "lib")
@@ -331,6 +414,177 @@ final class EditorSidebarTests: XCTestCase {
         XCTAssertEqual(editor.selection, "docs")
         XCTAssertTrue(editor.isExpanded("docs"))
         XCTAssertEqual(editor.active?.path, "docs/guide/README.md", "with the file still open")
+    }
+
+    /// The rows of Changes, their boxes, the bar under a review, tabs and
+    /// the keys that close them. Runs alone, as the tests above.
+    func testClicksInChangesAReviewAndTheTabs() throws {
+        guard ProcessInfo.processInfo.environment["AGENTMAN_CLICKS"] != nil else { throw XCTSkip("run alone") }
+        let root = try folder(["a.ts", "b.ts"])
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["init", "-q", "-b", "trunk"]
+        git.currentDirectoryURL = root
+        try git.run()
+        git.waitUntilExit()
+        let (editor, window, click) = try clickable(root)
+        defer { window.orderOut(nil) }
+        let until = Date().addingTimeInterval(8)
+        while editor.changedPaths.count < 2, Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(editor.changedPaths, ["a.ts", "b.ts"])
+        // The branch in the title bar opens Changes.
+        let side = { UserDefaults.standard.string(forKey: EditorSide.key) }
+        XCTAssertEqual(side(), "files")
+        editor.open("b.ts")
+        editor.showSide(.changes)
+        click(700, 400)
+
+        // Down the column: every row under the commit box, found by trying.
+        var rows: [String: CGFloat] = [:]
+        for down in stride(from: CGFloat(150), through: 354, by: 6) {
+            editor.reviewPath = nil
+            click(70, down)
+            if let path = editor.reviewPath, rows[path] == nil { rows[path] = down + 6 }
+        }
+        XCTAssertEqual(Set(rows.keys), ["a.ts", "b.ts"], "a click anywhere along a row reviews its file")
+        let first = try XCTUnwrap(rows["a.ts"])
+        editor.reviewPath = nil
+        for x in stride(from: CGFloat(236), through: 254, by: 6) {
+            editor.setLooked("a.ts", false)
+            click(x, first)
+            XCTAssertTrue(editor.isLooked("a.ts"), "its box, at \(x)")
+            XCTAssertNil(editor.reviewPath, "and only its box")
+        }
+
+        // Under the review: to the next file and back, anywhere on each.
+        editor.setLooked("a.ts", false)
+        editor.review("a.ts")
+        click(700, 400)
+        let foot: CGFloat = 700 - 24 - 19
+        let redraw = { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+        var next: [CGFloat] = [], mark: [CGFloat] = []
+        for x in stride(from: CGFloat(1060), through: 1196, by: 4) {
+            editor.review("a.ts")
+            redraw()
+            click(x, foot)
+            if editor.reviewPath == "b.ts" { next.append(x) }
+        }
+        XCTAssertGreaterThan(next.count, 15, "\(next)")
+        XCTAssertEqual(CGFloat(next.count - 1) * 4, (next.last ?? 0) - (next.first ?? 0), "with no gap: \(next)")
+        editor.review("a.ts")
+        for x in stride(from: CGFloat(268), through: 410, by: 4) {
+            editor.setLooked("a.ts", false)
+            redraw()
+            click(x, foot)
+            if editor.isLooked("a.ts") { mark.append(x) }
+        }
+        XCTAssertGreaterThan(mark.count, 25, "\(mark)")
+        XCTAssertEqual(CGFloat(mark.count - 1) * 4, (mark.last ?? 0) - (mark.first ?? 0), "with no gap: \(mark)")
+
+        // ⌘W over a review goes back to the code and closes no file; the
+        // next closes the file.
+        func press(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16 = 0) {
+            NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, characters: characters,
+                                             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        }
+        editor.open("a.ts")
+        editor.review("b.ts")
+        press("w", .command)
+        XCTAssertNil(editor.reviewPath)
+        XCTAssertEqual(editor.documents.map(\.path).sorted(), ["a.ts", "b.ts"], "nothing closed")
+        XCTAssertEqual(editor.active?.path, "b.ts", "the file reviewed, open")
+        editor.review("a.ts")
+        // Escape is the file list's first while it has something to put away,
+        // and always a terminal's.
+        editor.showSide(.files)
+        redraw()
+        editor.focusTree()
+        redraw()
+        editor.trashing = Array(editor.entries(in: "").prefix(1))
+        XCTAssertEqual(editor.trashing.count, 1)
+        press("\u{1b}", [], code: 53)
+        XCTAssertTrue(editor.trashing.isEmpty, "the question goes")
+        XCTAssertEqual(editor.reviewPath, "a.ts", "and the review stays")
+        editor.showAgentTerminal(SessionTerminal(name: "escape", argv: ["/bin/sleep", "60"]), title: "zsh")
+        redraw()
+        let terminal = try XCTUnwrap(editor.terminals.first)
+        window.makeFirstResponder(terminal.view)
+        press("\u{1b}", [], code: 53)
+        XCTAssertEqual(editor.reviewPath, "a.ts", "Escape in a terminal is the terminal's")
+        editor.closeTerminal(terminal)
+        editor.showTerminal = false
+        redraw()
+        window.makeFirstResponder(nil)
+        press("\u{1b}", [], code: 53)
+        XCTAssertNil(editor.reviewPath, "Escape as well")
+        press("\t", .control, code: 48)
+        XCTAssertEqual(editor.active?.path, "b.ts", "⌃Tab to the other tab")
+
+        // A tab: the open one's cross, then the other by its name.
+        click(264 + 8 + 40, 38 + 18)
+        XCTAssertEqual(editor.active?.path, editor.documents.first?.path)
+        let closing = editor.documents[0].path
+        var gone: CGFloat?
+        for x in stride(from: CGFloat(264 + 8 + 50), through: 264 + 8 + 110, by: 3) where gone == nil {
+            click(x, 38 + 20)
+            if !editor.documents.contains(where: { $0.path == closing }) { gone = x }
+        }
+        XCTAssertNotNil(gone, "its cross closes it")
+        XCTAssertEqual(editor.documents.count, 1)
+    }
+
+    /// A review's own keys, pressed right after the code had the keyboard.
+    func testKeysInAReview() throws {
+        guard ProcessInfo.processInfo.environment["AGENTMAN_CLICKS"] != nil else { throw XCTSkip("run alone") }
+        let root = try folder(["b.ts"])
+        let old = (1...200).map { "line \($0)" }
+        try write("a.ts", old.joined(separator: "\n"), in: root)
+        for arguments in [["init", "-q", "-b", "trunk"], ["add", "a.ts"],
+                          ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "One"]] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = arguments
+            git.currentDirectoryURL = root
+            try git.run()
+            git.waitUntilExit()
+        }
+        var new = old
+        for line in [10, 100, 180] { new[line] = "changed" }
+        try write("a.ts", new.joined(separator: "\n"), in: root)
+        let (editor, window, _) = try clickable(root)
+        defer { window.orderOut(nil) }
+        let until = Date().addingTimeInterval(8)
+        while editor.changedPaths.count < 2, Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        editor.open("a.ts")
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        editor.focusEditor()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        editor.review("a.ts")
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        func press(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16) {
+            NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, characters: characters,
+                                             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        }
+        let f7 = String(UnicodeScalar(NSF7FunctionKey)!)
+        XCTAssertEqual(editor.reviewChangeCount, 3)
+        XCTAssertNil(editor.reviewChange)
+        for expected in [0, 1, 2, 2] {
+            press(f7, .function, code: 98)
+            XCTAssertEqual(editor.reviewChange, expected, "\(String(describing: window.firstResponder))")
+        }
+        press(f7, [.function, .shift], code: 98)
+        XCTAssertEqual(editor.reviewChange, 1)
+        press("]", .command, code: 30)
+        XCTAssertEqual(editor.reviewPath, "b.ts")
+        XCTAssertNil(editor.reviewChange, "from the start in the next file")
+        press("[", .command, code: 33)
+        XCTAssertEqual(editor.reviewPath, "a.ts")
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("a.ts"), encoding: .utf8), new.joined(separator: "\n"))
+        XCTAssertFalse(editor.documents.contains { $0.isDirty }, "nothing typed in the code behind")
     }
 
     /// An editor in a window, and clicks at a place in it, from its top left.

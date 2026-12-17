@@ -591,17 +591,13 @@ struct TreeFilterBar: View {
                     store.focusTree()
                     return .handled
                 }
-            Button {
+            CrossButton(help: "Stop filtering (Escape)") {
                 store.treeFilter = nil
                 store.focusTree()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(Palette.faint)
             }
-            .buttonStyle(.plain)
-            .help("Stop filtering (Escape)")
         }
-        .padding(.horizontal, 9)
+        .padding(.leading, 9)
+        .padding(.trailing, 4)
         .frame(height: 28)
         .background(EditorInk.code, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(focused ? EditorInk.accent : EditorInk.edge))
@@ -632,15 +628,10 @@ struct TreeTrashBar: View {
                     .foregroundStyle(Palette.muted)
                     .lineLimit(2)
             }
-            HStack(spacing: 6) {
-                answer("y", "Move to Trash", destructive: true) {
-                    store.problem = store.trashConfirmed()
-                    store.focusTree()
-                }
-                answer("n", "Cancel", destructive: false) {
-                    store.trashing = []
-                    store.focusTree()
-                }
+            // The keys beside the words where there's room for both.
+            ViewThatFits(in: .horizontal) {
+                answers(keys: true)
+                answers(keys: false)
             }
         }
         .padding(10)
@@ -650,24 +641,28 @@ struct TreeTrashBar: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func answer(_ key: String, _ title: String, destructive: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text(key)
-                    .font(Fonts.mono(10.5, .semibold))
-                    .foregroundStyle(destructive ? Palette.errorText : Palette.muted)
-                    .frame(width: 15, height: 15)
-                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(Palette.line))
-                Text(title)
-                    .font(Fonts.sans(11.5, destructive ? .medium : .regular))
-                    .foregroundStyle(destructive ? Palette.errorText : Palette.textSecondary)
+    private func answers(keys: Bool) -> some View {
+        HStack(spacing: 6) {
+            answer(keys ? "y" : nil, "Move to Trash", destructive: true) {
+                store.problem = store.trashConfirmed()
+                store.focusTree()
             }
-            .padding(.horizontal, 6)
-            .frame(height: 24)
-            .contentShape(Rectangle())
+            answer(keys ? "n" : nil, "Cancel", destructive: false) {
+                store.trashing = []
+                store.focusTree()
+            }
         }
-        .buttonStyle(.plain)
+    }
+
+    private func answer(_ key: String?, _ title: String, destructive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if let key { Text(key).font(Fonts.mono(10.5)).foregroundStyle(Palette.faint) }
+            }
+        }
+        .buttonStyle(EditorButtonStyle(kind: destructive ? .destructive : .plain))
+        .help(destructive ? "\(title) (y or Return)" : "\(title) (n or Escape)")
         .accessibilityLabel(title)
     }
 }
@@ -748,13 +743,7 @@ struct TreeKeysSheet: View {
                     .font(Fonts.heading(13))
                     .foregroundStyle(Palette.text)
                 Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Palette.muted)
-                }
-                .buttonStyle(.plain)
-                .help("Close (? or Escape)")
+                CrossButton(help: "Close (? or Escape)", action: close)
             }
             ForEach(Self.groups, id: \.0) { group in
                 VStack(alignment: .leading, spacing: 5) {
