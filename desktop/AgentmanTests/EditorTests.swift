@@ -96,8 +96,18 @@ final class EditorTests: XCTestCase {
         let environment = TerminalSession.environment
         XCTAssertTrue(environment.contains("TERM=xterm-256color"))
         XCTAssertTrue(environment.contains("TERM_PROGRAM=Agentman"))
+        XCTAssertTrue(environment.contains { $0.hasPrefix("TERM_PROGRAM_VERSION=") })
         XCTAssertFalse(environment.contains { $0.hasPrefix("TMUX=") })
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: TerminalSession.shell))
+    }
+
+    @MainActor
+    func testTheTerminalFontTakesIconsFromAnInstalledNerdFont() {
+        let descriptor = AgentmanTerminalView.fontDescriptor
+        XCTAssertEqual(descriptor.object(forKey: .family) as? String, "Google Sans Code")
+        let installed = NSFontManager.shared.availableFontFamilies.contains { $0.contains("Nerd Font") }
+        let fallback = descriptor.object(forKey: .cascadeList) as? [NSFontDescriptor] ?? []
+        XCTAssertEqual(!fallback.isEmpty, installed)
     }
 
     func testLettersTogetherBeatLettersScattered() {
