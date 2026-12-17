@@ -47,6 +47,16 @@ enum GitAction: Equatable {
         return .idle("Up to date", hint: "Nothing to commit or push.")
     }
 
+    /// What comes next in an editor's Changes, where `files` is how many a
+    /// commit would take: a file left out of it for holding secrets is
+    /// changed all the same, and isn't something to commit.
+    static func next(committing files: Int, _ state: GitState?) -> GitAction {
+        if files > 0 { return .commit(push: false) }
+        var state = state
+        state?.changes = 0
+        return quick(state)
+    }
+
     static func canPush(_ state: GitState?) -> Bool {
         guard let state, state.branch != nil else { return false }
         return state.behind == 0 && state.ahead > 0 && (state.upstream != nil || state.remote != nil)
@@ -66,6 +76,26 @@ extension GitAction {
     /// Why there is nothing to do, when there isn't.
     var hint: String? {
         if case .idle(_, let hint) = self { hint } else { nil }
+    }
+
+    /// What a push or a pull request asks before it goes, and what it does.
+    func question(_ state: GitState?) -> String {
+        guard let state, let branch = state.branch else { return "" }
+        if self == .createPR { return "Open a pull request from \(branch)?" }
+        if self == .commit(push: true) { return "Commit and push to \(branch), the default branch?" }
+        return state.onDefaultBranch ? "Push to \(branch), the default branch?" : "Push \(branch)?"
+    }
+
+    func explanation(_ state: GitState?) -> String {
+        guard let state, let branch = state.branch else { return "" }
+        let commits = "\(state.ahead) commit\(state.ahead == 1 ? "" : "s")"
+        let target = state.upstream ?? "\(state.remote ?? "origin")/\(branch)"
+        if self == .createPR {
+            let pushed = state.upstream == nil || state.ahead > 0 ? " Unpushed commits (\(commits)) will be pushed first." : ""
+            return "Opens a PR from \(branch) into \(state.defaultBranch ?? "the default branch") on GitHub with an auto-generated title and description.\(pushed)"
+        }
+        if self == .commit(push: true) { return "The commit goes to \(target) at once." }
+        return "Push \(commits) to \(target)."
     }
 
     /// Whether it sends work to a branch that is the user's to push, which
@@ -105,20 +135,26 @@ struct GitOutcome: Equatable {
     let text: String
     var url: String?
     var failed = false
+    /// A commit was made, whatever became of the steps after it.
+    var committed = false
 }
 
 extension AgentsStore {
     /// Takes the steps in order, saying which it is on, and stops at the
-    /// first that fails, saying what got done before it.
-    func run(_ steps: [GitStep], session: String, progress: (String) -> Void) async -> GitOutcome {
+    /// first that fails, saying what got done before it. In an agent's
+    /// folder, or the one named.
+    func run(_ steps: [GitStep], session: String? = nil, folder: String? = nil, progress: (String) -> Void) async -> GitOutcome {
         var said: [String] = []
         var url: String?
+        var committed = false
         for step in steps {
             progress(step.running)
             do {
-                let after = try await take(step, session: session)
+                let after = try await take(step, session: session, folder: folder)
                 switch after.done {
-                case "committed": said.append("Committed \(after.commit ?? "")")
+                case "committed":
+                    said.append("Committed \(after.commit ?? "")")
+                    committed = true
                 case "pushed": said.append("pushed to \(after.upstream ?? "the remote")")
                 case "pr_created":
                     said.append("opened the pull request")
@@ -127,21 +163,21 @@ extension AgentsStore {
                 }
             } catch {
                 let before = said.isEmpty ? "" : said.joined(separator: ", ") + ", but "
-                return GitOutcome(text: before + error.localizedDescription, failed: true)
+                return GitOutcome(text: before + error.localizedDescription, failed: true, committed: committed)
             }
         }
         let text = said.joined(separator: ", ")
-        return GitOutcome(text: text.prefix(1).uppercased() + text.dropFirst() + ".", url: url)
+        return GitOutcome(text: text.prefix(1).uppercased() + text.dropFirst() + ".", url: url, committed: committed)
     }
 
-    private func take(_ step: GitStep, session: String) async throws -> GitState {
+    private func take(_ step: GitStep, session: String?, folder: String?) async throws -> GitState {
         switch step {
         case .commit(let paths, let message):
-            return try await git(.gitCommit, session: session, message: message, paths: paths)
+            return try await git(.gitCommit, session: session, folder: folder, message: message, paths: paths)
         case .push:
-            return try await git(.gitPush, session: session)
+            return try await git(.gitPush, session: session, folder: folder)
         case .createPR:
-            return try await git(.gitCreatePR, session: session)
+            return try await git(.gitCreatePR, session: session, folder: folder)
         }
     }
 }
@@ -245,7 +281,7 @@ struct GitActionsRow: View {
                 committing = nil
             }
         }
-        .alert(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
+        .alert(confirming?.question(state) ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } })) {
             Button(confirming == .createPR ? "Create PR" : "Push") {
                 let action = confirming
                 confirming = nil
@@ -253,7 +289,7 @@ struct GitActionsRow: View {
             }
             Button("Cancel", role: .cancel) { confirming = nil }
         } message: {
-            Text(confirmMessage)
+            Text(confirming?.explanation(state) ?? "")
         }
         #if DEBUG
         // Test runs (crossplatform/scripts/teststack/compare.sh):
@@ -281,23 +317,6 @@ struct GitActionsRow: View {
         case .push, .createPR: confirming = action
         case .idle: break
         }
-    }
-
-    private var confirmTitle: String {
-        guard let state, let branch = state.branch else { return "" }
-        if confirming == .createPR { return "Open a pull request from \(branch)?" }
-        return state.onDefaultBranch ? "Push to \(branch), the default branch?" : "Push \(branch)?"
-    }
-
-    private var confirmMessage: String {
-        guard let state, let branch = state.branch else { return "" }
-        let commits = "\(state.ahead) commit\(state.ahead == 1 ? "" : "s")"
-        let target = state.upstream ?? "\(state.remote ?? "origin")/\(branch)"
-        if confirming == .createPR {
-            let pushed = state.upstream == nil || state.ahead > 0 ? " Unpushed commits (\(commits)) will be pushed first." : ""
-            return "Opens a PR from \(branch) into \(state.defaultBranch ?? "the default branch") on GitHub with an auto-generated title and description.\(pushed)"
-        }
-        return "Push \(commits) to \(target)."
     }
 
     private func run(_ steps: [GitStep]) {

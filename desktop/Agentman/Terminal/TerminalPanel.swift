@@ -15,22 +15,25 @@ struct TerminalPanel: View {
     /// Draws a hairline along the top edge (under the editor or conversation);
     /// omitted inside the side panel, whose own header already draws one.
     var topLine = true
+    /// Under an editor's code: its row of shells is flat on the code's own
+    /// colour, a line above it and no boxes.
+    var inEditor = false
 
     var body: some View {
         // Flat, joined to what's above it by a line, as the editor's tabs are.
         panel
-            .background(TerminalColors.surface)
+            .background(TerminalColors.surface(inEditor: inEditor))
     }
 
     private var panel: some View {
         VStack(spacing: 0) {
-            if topLine { Rectangle().fill(EditorInk.line).frame(height: 1) }
+            if topLine { Rectangle().fill(TerminalColors.line).frame(height: 1) }
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
                         ForEach(store.terminals.filter { !store.isSplitHalf($0.id) }) { session in
                             TerminalTab(store: store, session: session, active: session.id == store.activeTerminalID,
-                                        split: store.splitPartner(of: session.id) != nil)
+                                        split: store.splitPartner(of: session.id) != nil, flat: inEditor)
                         }
                         EditorBarButton(help: "New terminal (⌃⇧`)") { store.newTerminal() } label: {
                             VectorIcon(glyph: .plus, size: 13.5)
@@ -69,9 +72,11 @@ struct TerminalPanel: View {
             }
             .frame(height: 32)
             .background {
-                ZStack(alignment: .bottom) {
-                    EditorInk.side
-                    Rectangle().fill(EditorInk.line).frame(height: 1)
+                if !inEditor {
+                    ZStack(alignment: .bottom) {
+                        TerminalColors.bar
+                        Rectangle().fill(TerminalColors.line).frame(height: 1)
+                    }
                 }
             }
 
@@ -81,11 +86,11 @@ struct TerminalPanel: View {
                 let right = store.splitPartner(of: store.activeTerminalID)?.id
                 let half = right == nil ? geometry.size.width : (geometry.size.width - 1) / 2
                 ZStack(alignment: .topLeading) {
-                    TerminalColors.surface
+                    TerminalColors.surface(inEditor: inEditor)
                     ForEach(store.terminals) { session in
                         let isRight = session.id == right
-                        TerminalHost(session: session, visible: session.id == store.activeTerminalID || isRight)
-                            .padding(.leading, 10)
+                        TerminalHost(session: session, visible: session.id == store.activeTerminalID || isRight, inEditor: inEditor)
+                            .padding(.leading, inEditor ? 16 : 10)
                             .padding(.top, 6)
                             .frame(width: half, height: geometry.size.height)
                             .offset(x: isRight ? half + 1 : 0)
@@ -110,7 +115,10 @@ struct TerminalPanel: View {
 /// in both New and Classic themes so the active tab joins seamlessly into it.
 private enum TerminalColors {
     static let classic = Color(light: 0xFFFFFF, dark: 0x000000)
-    static var surface: Color { Look.site ? EditorInk.code : classic }
+    /// The row of shells in the main window, in the main window's colours.
+    static var bar: Color { Look.site ? EditorInk.side : Palette.sidebar }
+    static var line: Color { Look.site ? EditorInk.line : Palette.line }
+    static func surface(inEditor: Bool) -> Color { Look.site || inEditor ? EditorInk.code : classic }
 }
 
 /// Where a terminal in the main window can go instead, and how.
@@ -133,6 +141,8 @@ private struct TerminalTab: View {
     let active: Bool
     /// Split in two, a shell beside it.
     var split = false
+    /// In an editor: a name and no box, the open one in full colour.
+    var flat = false
     @State private var hovering = false
     @State private var hoveringClose = false
 
@@ -162,16 +172,7 @@ private struct TerminalTab: View {
         .padding(.leading, 11)
         .padding(.trailing, 7)
         .frame(height: 32)
-        // Matches EditorTab: tinted bar behind inactive tabs, active tab in
-        // the terminal's own surface with an accent top edge joined into it.
-        .background(active ? TerminalColors.surface : hovering ? EditorInk.row.opacity(0.5) : .clear)
-        .overlay(alignment: .top) {
-            if active { Rectangle().fill(EditorInk.accent).frame(height: 2) }
-        }
-        .overlay(alignment: .bottom) {
-            if !active { Rectangle().fill(EditorInk.line).frame(height: 1) }
-        }
-        .overlay(alignment: .trailing) { Rectangle().fill(EditorInk.line).frame(width: 1) }
+        .modifier(TerminalTabBox(active: active, hovering: hovering, shown: !flat))
         .contentShape(Rectangle())
         .onTapGesture { store.activeTerminalID = session.id }
         .onHover { hovering = $0 }
@@ -185,15 +186,38 @@ private struct TerminalTab: View {
     }
 }
 
+/// The main window's box around a shell's tab: the open one in the shell's
+/// own colour with an accent top edge, joined into it.
+private struct TerminalTabBox: ViewModifier {
+    let active: Bool
+    let hovering: Bool
+    let shown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(!shown ? .clear : active ? TerminalColors.surface(inEditor: false) : hovering ? EditorInk.row.opacity(0.5) : .clear)
+            .overlay(alignment: .top) {
+                if shown, active { Rectangle().fill(EditorInk.accent).frame(height: 2) }
+            }
+            .overlay(alignment: .bottom) {
+                if shown, !active { Rectangle().fill(TerminalColors.line).frame(height: 1) }
+            }
+            .overlay(alignment: .trailing) {
+                if shown { Rectangle().fill(TerminalColors.line).frame(width: 1) }
+            }
+    }
+}
+
 /// Holds a shell's view, which outlives any one window: closing the editor
 /// and opening it again moves the same view, screen and scrollback into the
 /// new window.
 private struct TerminalHost: NSViewRepresentable {
     let session: TerminalSession
     let visible: Bool
+    let inEditor: Bool
 
     func makeNSView(context: Context) -> TerminalContainer {
-        let host = TerminalContainer(session: session)
+        let host = TerminalContainer(session: session, inEditor: inEditor)
         host.arrive()
         return host
     }
@@ -241,6 +265,8 @@ struct TerminalHostReference {
 /// holding it goes, the one before it gets it.
 final class TerminalContainer: NSView {
     let session: TerminalSession
+    /// In an editor, whose colour the shell takes while it is here.
+    let inEditor: Bool
     /// The shell takes the keyboard as soon as it is in a window and shown.
     var wantsKeyboard = false
 
@@ -254,8 +280,9 @@ final class TerminalContainer: NSView {
         return label
     }()
 
-    init(session: TerminalSession) {
+    init(session: TerminalSession, inEditor: Bool) {
         self.session = session
+        self.inEditor = inEditor
         super.init(frame: .zero)
     }
 
@@ -296,6 +323,7 @@ final class TerminalContainer: NSView {
 
     private func adopt() {
         if !owns { addSubview(session.view) }
+        session.view.inEditor = inEditor
         if bounds.width > 0 && bounds.height > 0 { session.view.frame = bounds }
         for host in session.hosts.compactMap(\.container) { host.showWhereTheShellIs() }
         showWhereTheShellIs()
@@ -395,6 +423,8 @@ struct PanelDivider: View {
     let maximum: Double
     var minimum: Double = 120
     var defaultHeight: Double = 260
+    /// The colour of what is under it.
+    var under = Look.site ? EditorInk.side : Palette.sidebar
     @State private var start: Double?
     @State private var hovering = false
     @State private var dragging = false
@@ -411,7 +441,7 @@ struct PanelDivider: View {
         ZStack {
             VStack(spacing: 0) {
                 Color.clear
-                EditorInk.side
+                under
             }
             Rectangle()
                 .fill(dragging ? EditorInk.accent.opacity(0.6) : hovering ? Palette.muted.opacity(0.45) : EditorInk.line)

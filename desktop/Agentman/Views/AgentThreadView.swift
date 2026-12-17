@@ -15,9 +15,9 @@ struct AgentThreadView: View {
     var isSideChat = false
     /// What "4 files changed" does in an editor: its changes fill the editor.
     var openChanges: (() -> Void)? = nil
-    /// In place of the conversation, the box kept: what the agent did, while
-    /// its changes are reviewed in the editor beside it.
-    var review: AnyView? = nil
+    /// Its changes are being reviewed in the editor beside it: no card
+    /// offering to.
+    var reviewing = false
     /// Composer state kept apart from AgentThreadView's body so typing never
     /// re-evaluates the conversation, panels, or header.
     @State private var composer = ThreadComposerState()
@@ -535,9 +535,7 @@ struct AgentThreadView: View {
                 .frame(maxWidth: .infinity)
             }
             ZStack {
-                if let review {
-                    review.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                } else if isEmpty {
+                if isEmpty {
                     EmptyThread(session: session)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         // Just started from the first run: its word first.
@@ -626,7 +624,7 @@ struct AgentThreadView: View {
                             } : nil
                         )
                         .modifier(FollowsEnd(following: following, earlier: store.hasMore[session.id] == true ? { await store.loadOlder(session.id) } : nil))
-                        .modifier(TopFade())
+                        .modifier(TopFade(ground: inPanel ? EditorInk.code : Palette.paper))
                         .overlay(alignment: .bottom) {
                             JumpToLatestOverlay(following: following, hidden: false) {
                                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
@@ -712,7 +710,7 @@ struct AgentThreadView: View {
                 // In an editor's panel: the card the board draws there.
                 // Wrapped in small slots so work.changes updates never
                 // re-evaluate the entire conversation ScrollView above.
-                if inPanel, !isSideChat, review == nil, session.state == .idle, session.question == nil {
+                if inPanel, !isSideChat, !reviewing, session.state == .idle, session.question == nil {
                     PanelReadySlot(work: work) {
                         if let openChanges { openChanges() } else { RightPanel.show(.diff) }
                     }
@@ -1129,6 +1127,7 @@ private struct ThreadComposerBar: View {
             guard let words else { return }
             store.composerPrefill[session.id] = nil
             if !composer.draft.hasPrefix(words) { composer.draft = words + composer.draft }
+            composer.focusTick += 1
         }
         .onChange(of: store.pendingAttachments[session.id]?.count ?? 0) { _, _ in
             drainPendingAttachments()
@@ -1302,7 +1301,7 @@ private struct ThreadComposerBar: View {
 extension AgentThreadView: Equatable {
     nonisolated static func == (lhs: AgentThreadView, rhs: AgentThreadView) -> Bool {
         lhs.inPanel == rhs.inPanel && lhs.isSideChat == rhs.isSideChat
-            && (lhs.review == nil) == (rhs.review == nil) && lhs.session.identical(besidesActivityTo: rhs.session)
+            && lhs.reviewing == rhs.reviewing && lhs.session.identical(besidesActivityTo: rhs.session)
     }
 }
 

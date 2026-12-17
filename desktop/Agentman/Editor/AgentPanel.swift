@@ -36,7 +36,7 @@ struct AgentPanel: View {
                         Color.clear.onAppear { editor.panelRoute = .agent(next) }
                     } else if let session = agents.session(id) {
                         AgentThreadView(session: session, inPanel: true, openChanges: { editor.review() },
-                                        review: editor.reviewPath == nil ? nil : AnyView(ReviewSummary(session: session, editor: editor)))
+                                        reviewing: editor.reviewPath != nil)
                             .equatable()
                             .environment(\.openURL, OpenURLAction { [editor] in editor.followReplyLink($0, folder: session.cwd) })
                             .id(id)
@@ -65,9 +65,18 @@ struct AgentPanel: View {
                 id = agent.id
                 editor.panelRoute = .agent(agent.id)
             }
-            guard let id else { return }
+            guard let id else { return editor.flash("No agent is working in this folder") }
             agents.replyQuotes[id, default: []].append(ReplyQuote(text: lines.text, label: lines.label, raw: true))
             if lines.edit { agents.composerPrefill[id] = "Change these lines: " }
+        }
+        // A file from the sidebar's menu, named at the start of the message.
+        .onChange(of: editor.fileForAgent, initial: true) { _, path in
+            guard let path else { return }
+            editor.fileForAgent = nil
+            let agent = shown ?? Self.agent(for: editor.root.path, in: agents.sessions)
+            guard let agent else { return editor.flash("No agent is working in this folder") }
+            editor.panelRoute = .agent(agent.id)
+            agents.composerPrefill[agent.id] = Self.mention(path, root: editor.root.path, cwd: agent.cwd) + " "
         }
         .onAppear {
             // For screenshots and tests: the list, Agentman, or an agent.
@@ -78,6 +87,21 @@ struct AgentPanel: View {
                 editor.panelRoute = Self.agent(for: editor.root.path, in: agents.sessions).map { .agent($0.id) } ?? .agents
             }
         }
+    }
+
+    /// The agent whose thread the panel is on.
+    private var shown: Session? {
+        if case .agent(let id) = editor.panelRoute { agents.session(id) } else { nil }
+    }
+
+    /// A file as a message names it: with @, from the agent's own folder
+    /// when the file is in it; a path with a space in it, which @ would end
+    /// at, in backticks.
+    nonisolated static func mention(_ path: String, root: String, cwd: String) -> String {
+        let full = URL(fileURLWithPath: root).appendingPathComponent(path).standardizedFileURL.path
+        let base = URL(fileURLWithPath: cwd).standardizedFileURL.path
+        let named = full.hasPrefix(base + "/") ? String(full.dropFirst(base.count + 1)) : full
+        return named.contains(where: \.isWhitespace) ? "`\(named)`" : "@" + named
     }
 
     /// The agent working on a folder: one running in it, in a folder inside
@@ -149,7 +173,7 @@ private struct PanelHeader: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 36)
-        .background(EditorInk.code)
+        .background(EditorInk.side)
         .overlay(alignment: .bottom) { Rectangle().fill(EditorInk.line).frame(height: 1) }
         .confirmationDialog("Start a new chat?", isPresented: $confirmNewChat) {
             Button("New Chat") {
@@ -184,7 +208,7 @@ private struct PanelHeader: View {
                 HStack(spacing: 7) {
                     AgentMark(kind: session.kind, size: 14)
                     Text(session.name)
-                        .font(Fonts.sans(13.5, .semibold))
+                        .font(Fonts.sans(13, .medium))
                         .foregroundStyle(Palette.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -196,8 +220,8 @@ private struct PanelHeader: View {
     }
 }
 
-/// How the agent stands, at the header's end: "Done" in green once its
-/// turn is over, working, waiting on you.
+/// How the agent stands, at the header's end: done once its turn is over,
+/// working, waiting on you.
 private struct PanelState: View {
     let session: Session
 
@@ -211,8 +235,7 @@ private struct PanelState: View {
                 Circle().fill(Palette.needsYou).frame(width: 6, height: 6)
                 Text("Needs you").foregroundStyle(Palette.needsYouText)
             case .idle:
-                Circle().fill(Palette.ok).frame(width: 6, height: 6)
-                Text("Done").foregroundStyle(Palette.ok)
+                Text("Done").foregroundStyle(Palette.muted)
             default:
                 Text(PanelAgentList.state(session)).foregroundStyle(Palette.faint)
             }
@@ -391,8 +414,9 @@ private struct PanelGone: View {
 }
 
 /// The edge between the editor and the panel: drag it to resize the panel, or
-/// double-click to reset to its default width. Backed by an AppKit NSView in
-/// its own 5pt strip so Monaco's WKWebView never steals hover or drag events.
+/// double-click to reset to its default width. Backed by an AppKit NSView
+/// over the panel's own first 5pt, never over the code, where Monaco's
+/// WKWebView would take its hover and drag events.
 struct ColumnDivider: View {
     @Binding var width: Double
     let maximum: Double
@@ -408,10 +432,10 @@ struct ColumnDivider: View {
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .leading) {
             Color.clear
             Rectangle()
-                .fill(dragging ? EditorInk.accent.opacity(0.6) : hovering ? Palette.muted.opacity(0.45) : Palette.line)
+                .fill(dragging ? EditorInk.accent.opacity(0.6) : hovering ? Palette.muted.opacity(0.45) : EditorInk.line)
                 .frame(width: dragging || hovering ? 2 : 1)
             ResizeDragHandle(
                 axis: .horizontal,

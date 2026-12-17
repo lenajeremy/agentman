@@ -190,6 +190,8 @@ struct ReviewDiff: View {
                         }
                     }
                     .padding(.bottom, 12)
+                    // The first change's own top line on the line above it.
+                    .padding(.top, -1)
                 }
             }
             Rectangle().fill(EditorInk.line).frame(height: 1)
@@ -338,7 +340,7 @@ private struct ReviewFooter: View {
     let ready: Bool
 
     var body: some View {
-        let paths = store.marks.keys.sorted()
+        let paths = store.changedPaths
         let next = paths.firstIndex(of: path).flatMap { $0 + 1 < paths.count ? paths[$0 + 1] : nil }
         let _ = store.changeRevision
         let looked = store.isLookedCached(path)
@@ -599,84 +601,6 @@ private enum ReviewInk {
         case .add: Palette.ok.opacity(0.75)
         case .remove: Palette.errorText.opacity(0.75)
         default: Palette.faint
-        }
-    }
-}
-
-/// Beside a review, in place of the conversation: what the agent did, in
-/// Agentman's words, its check, and committing every file at once.
-struct ReviewSummary: View {
-    @Environment(AgentsStore.self) private var agents
-    let session: Session
-    let editor: EditorStore
-    @State private var work = TaskWork()
-
-    var body: some View {
-        let brief = agents.manager.briefs[session.id]
-        VStack(alignment: .leading, spacing: 12) {
-            Text("What \(AgentName.of(session.kind)) did")
-                .font(Fonts.sans(12))
-                .foregroundStyle(Palette.muted)
-            if let headline = TaskPanel.headline(brief: brief) {
-                Text(headline)
-                    .font(Fonts.heading(17, classic: Fonts.sans(17, .semibold)))
-                    .foregroundStyle(Palette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let done = brief?.done, !done.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(done.prefix(5).enumerated()), id: \.offset) { _, line in
-                        HStack(alignment: .firstTextBaseline, spacing: 9) {
-                            Circle().fill(Palette.faint).frame(width: 4, height: 4).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 4 }
-                            Text(inlineMarkdown(line))
-                                .font(Fonts.sans(13.5))
-                                .foregroundStyle(Palette.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-            if let check = agents.manager.verifications[session.id], ["passed", "verified"].contains(check.state) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold)).foregroundStyle(Palette.muted)
-                    Text(check.summary ?? "Checks pass").foregroundStyle(Palette.textSecondary)
-                }
-                .font(Fonts.sans(13))
-            }
-            Spacer(minLength: 12)
-            if let outcome = work.outcome {
-                Text(outcome.text)
-                    .font(Fonts.sans(12.5))
-                    .foregroundStyle(outcome.failed ? Palette.errorText : Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            let count = work.changes.count
-            Button {
-                work.run([.commit(paths: work.changes.map(\.path), message: "")], store: agents, session: session.id)
-            } label: {
-                HStack(spacing: 7) {
-                    if let running = work.running {
-                        ProgressView().controlSize(.small)
-                        Text(running)
-                    } else {
-                        Text(work.state?.branch.map { "Commit to \($0)" } ?? "Commit")
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.brand)
-            .controlSize(.large)
-            .disabled(count == 0 || work.running != nil || work.state?.branch == nil)
-            Text(count == 1 ? "Saves the file as one commit. Nothing is pushed." : "Saves all \(count) files as one commit. Nothing is pushed.")
-                .font(Fonts.sans(12))
-                .foregroundStyle(Palette.muted)
-                .frame(maxWidth: .infinity)
-        }
-        .padding(16)
-        .task(id: "\(session.cwd)·\(editor.marks.count)·\(work.reread)") { await work.read(agents, session: session.id, cwd: session.cwd) }
-        // Committed: nothing left to review.
-        .onChange(of: work.changes.isEmpty) { _, empty in
-            if empty, work.loaded, work.outcome?.failed == false { editor.reviewPath = nil }
         }
     }
 }

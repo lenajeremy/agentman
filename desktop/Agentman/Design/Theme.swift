@@ -201,9 +201,12 @@ struct AgentMark: View {
 /// A conversation fades out as it scrolls up to the title bar, rather than
 /// being cut off at its edge.
 struct TopFade: ViewModifier {
+    /// The colour it fades into: what the list is on.
+    var ground = Palette.paper
+
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
-            LinearGradient(colors: [Palette.paper, Palette.paper.opacity(0)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [ground, ground.opacity(0)], startPoint: .top, endPoint: .bottom)
                 .frame(height: 20)
                 .allowsHitTesting(false)
         }

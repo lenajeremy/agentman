@@ -3,13 +3,13 @@ import XCTest
 @testable import Agentman
 
 /// The editor as the board draws it: writing code with the agent beside it,
-/// with no file open, in New (light and dark) and Classic.
+/// with no file open, its sidebar's three views, in New and Classic.
 extension SiteShotsTests {
     func testRenderEditorLook() throws {
         let shots = try out
         let theme = ThemeChoice.shared.theme
         defer { ThemeChoice.shared.theme = theme }
-        for (look, dark) in [(AppTheme.site, false), (.site, true), (.classic, false)] {
+        for (look, dark) in [(AppTheme.classic, true), (.classic, false), (.site, false), (.site, true)] {
             ThemeChoice.shared.theme = look
             let name = "\(look == .site ? "new" : "classic")-\(dark ? "dark" : "light")"
             try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("editor-writing-\(name).png"))
@@ -24,7 +24,43 @@ extension SiteShotsTests {
         }
     }
 
-    private func shootEditorLook(open: Bool, review: Bool = false, split: Bool = false, dark: Bool, to url: URL) throws {
+    /// The sidebar's search, its changes, a name being typed in the tree,
+    /// what / finds there, and the sidebar as narrow as it goes.
+    func testRenderEditorSidebar() throws {
+        let shots = try out
+        let theme = ThemeChoice.shared.theme
+        defer { ThemeChoice.shared.theme = theme }
+        ThemeChoice.shared.theme = .classic
+        for dark in [true, false] {
+            let name = dark ? "dark" : "light"
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("side-search-\(name).png")) { editor in
+                editor.searchOptions = SearchOptions()
+                editor.searchQuery = "useCheckout"
+                editor.showSearch()
+                self.settle(1.5)
+                editor.searchSelection = editor.searchResults?.files.first?.matches.last?.id
+            }
+            try shootEditorLook(open: true, dark: dark, to: shots.appendingPathComponent("side-changes-\(name).png")) { editor in
+                editor.showSide(.changes)
+                editor.setLooked("src/checkout/ApplePayButton.tsx", true)
+            }
+        }
+        try shootEditorLook(open: true, dark: true, to: shots.appendingPathComponent("side-new.png")) { editor in
+            editor.startCreating(in: "src/checkout", isFolder: false)
+        }
+        try shootEditorLook(open: true, dark: true, to: shots.appendingPathComponent("side-filter.png")) { editor in
+            editor.treeFilter = "check"
+            self.settle(1)
+        }
+        UserDefaults.standard.set(200.0, forKey: "editorSideWidth")
+        defer { UserDefaults.standard.removeObject(forKey: "editorSideWidth") }
+        try shootEditorLook(open: true, dark: true, to: shots.appendingPathComponent("side-narrow.png")) { editor in
+            editor.showSide(.changes)
+        }
+    }
+
+    private func shootEditorLook(open: Bool, review: Bool = false, split: Bool = false, dark: Bool, to url: URL,
+                                 then: ((EditorStore) -> Void)? = nil) throws {
         let world = try world(fresh: true)
         let root = world.folders["storefront"]!
         let editor = EditorRegistry.shared.store(for: root.path)
@@ -46,12 +82,15 @@ extension SiteShotsTests {
         }
         editor.setExpanded("src", true)
         editor.setExpanded("src/checkout", true)
+        editor.showSide(.files)
+        defer { editor.showSide(.files) }
         try shoot(EditorWindow(folder: root.path, client: world.store.client), size: CGSize(width: 1440, height: 900), dark: dark,
                   // With no file open the empty page is over the code's; a
                   // picture would draw the code's page over it.
                   store: world.store, wait: 5.0, titled: false, webPages: open && !review, prepare: { _ in
                       editor.selection = open ? "src/checkout/CheckoutSheet.tsx" : nil
                       if let terminal = editor.terminals.first { terminal.view.feed(text: Self.testRun) }
+                      if let then { return then(editor) }
                       if split {
                           editor.split()
                           RunLoop.main.run(until: Date().addingTimeInterval(1.5))

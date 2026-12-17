@@ -1,10 +1,9 @@
 import SwiftUI
 
-// Search across the folder's files on ⇧⌘F, in the palette Go to File
-// opens: the words, how they match, and every line they are on, a match
-// opening its file at the match. It searches when typing stops for a
-// second, or at once on Return, never on every key: a big folder takes a
-// moment.
+// Search across the folder's files on ⇧⌘F, in the sidebar: the words, how
+// they match, and every line they are on under its file, a match opening its
+// file at the match. It searches when typing stops for a second, or at once
+// on Return, never on every key: a big folder takes a moment.
 
 /// How the words are matched.
 nonisolated struct SearchOptions: Hashable, Sendable {
@@ -175,18 +174,22 @@ nonisolated enum FolderSearch {
 // MARK: - Searching
 
 extension EditorStore {
-    /// ⇧⌘F: the search palette, with what was searched last.
+    /// ⇧⌘F: the sidebar's search, ready to type in, with what was searched
+    /// last. Files may have changed since, so it is searched again.
     func showSearch() {
         quickOpen = false
-        searchOpen = true
+        showSide(.search)
+        searchFocus += 1
+        if !searchQuery.isEmpty { runSearch(searchQuery, again: true) }
     }
 
-    /// Searches the folder for query, unless that search is already done or
-    /// under way. Files with unsaved edits are searched as edited.
-    func runSearch(_ query: String) {
+    /// Searches the folder for query, unless that search is already done
+    /// (`again` searches all the same) or under way. Files with unsaved
+    /// edits are searched as edited.
+    func runSearch(_ query: String, again: Bool = false) {
         let options = searchOptions
         searchQuery = query
-        if let results = searchResults, results.query == query, results.options == options { return }
+        if !again, let results = searchResults, results.query == query, results.options == options { return }
         if searchRunning, searching == SearchKey(query: query, options: options) { return }
         searchWork?.cancel()
         guard !query.isEmpty else {
@@ -211,6 +214,10 @@ extension EditorStore {
             self.searchWork = work
             let results = await work.value
             guard self.searching == SearchKey(query: query, options: options), !work.isCancelled else { return }
+            if self.searchResults?.query != query || self.searchResults?.options != options {
+                self.searchFolded = []
+                self.searchSelection = nil
+            }
             self.searchResults = results
             self.searchRunning = false
         }
@@ -218,7 +225,7 @@ extension EditorStore {
 
     /// Opens a match's file with the match selected.
     func openMatch(_ match: SearchMatch) {
-        searchOpen = false
+        searchSelection = match.id
         open(match.path)
         if let document = active {
             monaco?.reveal(document.id, line: match.line, column: match.column, length: match.length)
@@ -231,72 +238,131 @@ nonisolated struct SearchKey: Equatable {
     let options: SearchOptions
 }
 
-/// The search palette: Go to File's, for the words in the files.
-struct GoToText: View {
+/// The sidebar's search: the words and how they match, how many were found,
+/// then each file with the lines they are on.
+struct SearchList: View {
     @Bindable var store: EditorStore
     @State private var typing: Task<Void, Never>?
+    @FocusState private var focused: Bool
 
     var body: some View {
-        PaletteView(
-            placeholder: "Search in \(store.name)",
-            results: results,
-            choose: { item in
-                if let match = store.searchResults?.files.lazy.flatMap(\.matches).first(where: { $0.id == item.id }) {
-                    store.openMatch(match)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                field
+                if let status {
+                    Text(status)
+                        .font(Fonts.sans(12))
+                        .foregroundStyle(store.searchResults?.problem == nil ? Palette.muted : Palette.errorText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 2)
                 }
-            },
-            dismiss: { store.searchOpen = false },
-            typed: { query in
-                // A second after the typing stops.
-                typing?.cancel()
-                typing = Task {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled else { return }
-                    store.runSearch(query)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.searchResults?.files ?? []) { file in
+                            SearchFileRow(store: store, file: file)
+                            if !store.searchFolded.contains(file.path) {
+                                ForEach(file.matches) { match in
+                                    SearchMatchRow(store: store, match: match, selected: store.searchSelection == match.id)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.bottom, 10)
                 }
-            },
-            submit: { query in
-                // Return searches at once when what shows is for other words.
-                guard store.searchResults?.query != query || store.searchResults?.options != store.searchOptions else { return false }
-                typing?.cancel()
-                store.runSearch(query)
-                return true
-            },
-            accessory: AnyView(options),
-            status: status,
-            query: store.searchQuery
-        )
+                .scrollIndicators(.automatic)
+                .onChange(of: store.searchSelection) { _, id in if let id { proxy.scrollTo(id) } }
+            }
+        }
+        .onChange(of: store.searchFocus, initial: true) {
+            // Asked for with ⇧⌘F or its icon, the field takes the keyboard
+            // with the words in it picked, to type over.
+            DispatchQueue.main.async {
+                focused = true
+                DispatchQueue.main.async { (store.window?.firstResponder as? NSTextView)?.selectAll(nil) }
+            }
+        }
         .onChange(of: store.searchOptions) { store.runSearch(store.searchQuery) }
+        .onDisappear { typing?.cancel() }
     }
 
-    private func results(_ query: String) -> [PaletteItem] {
-        guard let results = store.searchResults, !results.query.isEmpty, !query.isEmpty else { return [] }
-        return results.files.flatMap { file in
-            file.matches.map { match in
-                PaletteItem(id: match.id, title: match.preview,
-                            detail: "\(Self.place(file.path)):\(match.line)",
-                            icon: FileIcon.symbol(file.path), tint: FileIcon.tint(file.path),
-                            fileIcon: FileIcon.asset(file.path), line: highlighted(match))
-            }
+    private var field: some View {
+        HStack(spacing: 1) {
+            TextField("", text: Binding(get: { store.searchQuery }, set: typed), prompt: Text("Search").foregroundStyle(Palette.faint))
+                .textFieldStyle(.plain)
+                .font(Fonts.sans(13))
+                .focused($focused)
+                .onSubmit(submitted)
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.escape) {
+                    store.focusEditor()
+                    return .handled
+                }
+                .accessibilityLabel("Search in \(store.name)")
+            toggle("Aa", \.caseSensitive, help: "Match case")
+            toggle("ab", \.wholeWord, help: "Match whole word", underline: true)
+            toggle(".*", \.regex, help: "Use regular expression")
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 4)
+        .frame(height: 28)
+        .background(EditorInk.code, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(focused ? EditorInk.accent : EditorInk.edge))
+    }
+
+    private func typed(_ query: String) {
+        guard query != store.searchQuery else { return }
+        store.searchQuery = query
+        typing?.cancel()
+        guard !query.isEmpty else { return store.runSearch("") }
+        // A second after the typing stops.
+        typing = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            store.runSearch(query)
         }
     }
 
+    /// Return searches at once when what shows is for other words, and
+    /// opens the match picked, or the first, when it isn't.
+    private func submitted() {
+        typing?.cancel()
+        guard store.searchResults?.query == store.searchQuery, store.searchResults?.options == store.searchOptions else {
+            return store.runSearch(store.searchQuery)
+        }
+        let matches = shown
+        if let match = matches.first(where: { $0.id == store.searchSelection }) ?? matches.first { store.openMatch(match) }
+    }
+
+    /// The matches not folded away, top to bottom.
+    private var shown: [SearchMatch] {
+        (store.searchResults?.files ?? []).filter { !store.searchFolded.contains($0.path) }.flatMap(\.matches)
+    }
+
+    private func move(_ step: Int) -> KeyPress.Result {
+        let matches = shown
+        guard !matches.isEmpty else { return .ignored }
+        let at = matches.firstIndex { $0.id == store.searchSelection }
+        let next = at.map { min(max($0 + step, 0), matches.count - 1) } ?? (step > 0 ? 0 : matches.count - 1)
+        store.searchSelection = matches[next].id
+        return .handled
+    }
+
     private var status: String? {
-        if let problem = store.searchResults?.problem { return problem }
+        if store.searchQuery.isEmpty { return nil }
         if store.searchRunning { return "Searching…" }
+        if let problem = store.searchResults?.problem { return problem }
         guard let results = store.searchResults, !results.query.isEmpty else { return nil }
         if results.total == 0 { return "No results" }
         let files = results.files.count
         return "\(results.total) result\(results.total == 1 ? "" : "s") in \(files) file\(files == 1 ? "" : "s")"
             + (results.truncated ? " (showing first \(FolderSearch.maxMatches))" : "")
-    }
-
-    private var options: some View {
-        HStack(spacing: 2) {
-            toggle("Aa", \.caseSensitive, help: "Match Case")
-            toggle("ab", \.wholeWord, help: "Match Whole Word", underline: true)
-            toggle(".*", \.regex, help: "Use Regular Expression")
-        }
     }
 
     private func toggle(_ label: String, _ option: WritableKeyPath<SearchOptions, Bool>, help: String,
@@ -306,29 +372,130 @@ struct GoToText: View {
             Text(label)
                 .font(Fonts.mono(11))
                 .underline(underline)
-                .foregroundStyle(on ? Palette.onInverse : Palette.muted)
-                .frame(width: 24, height: 20)
-                .background(on ? Palette.inverse : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .foregroundStyle(on ? Palette.text : Palette.muted)
+                .frame(width: 22, height: 20)
+                .background(on ? EditorInk.row : Color.clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(false)
         .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// A file in the results: a click folds its lines away.
+private struct SearchFileRow: View {
+    let store: EditorStore
+    let file: SearchFile
+    @State private var hovering = false
+
+    var body: some View {
+        let folded = store.searchFolded.contains(file.path)
+        let name = (file.path as NSString).lastPathComponent
+        let count = file.matches.reduce(0) { $0 + $1.count }
+        Button {
+            if store.searchFolded.remove(file.path) == nil { store.searchFolded.insert(file.path) }
+        } label: {
+            HStack(spacing: 6) {
+                TreeArrow(open: !folded)
+                FileTypeIcon(name: name, size: 16)
+                FileNameText(name: name)
+                    .font(Fonts.sans(13))
+                    .foregroundStyle(Palette.text)
+                    .layoutPriority(1)
+                Text((file.path as NSString).deletingLastPathComponent)
+                    .font(Fonts.sans(11.5))
+                    .foregroundStyle(Palette.faint)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Spacer(minLength: 4)
+                Text(String(count))
+                    .font(Fonts.sans(11))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 24)
+            .background {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(hovering ? EditorInk.hover : .clear)
+                    .padding(.horizontal, 6)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(file.path)
+        .accessibilityValue(folded ? "Collapsed" : "Expanded")
+        .contextMenu {
+            Button("Open File") { store.open(file.path) }
+            Divider()
+            PathButtons(store: store, path: file.path)
+        }
+    }
+}
+
+/// A line the words are on.
+private struct SearchMatchRow: View {
+    let store: EditorStore
+    let match: SearchMatch
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        Button { store.openMatch(match) } label: {
+            Text(Self.line(match))
+                .font(Fonts.mono(12))
+                .foregroundStyle(Palette.muted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.leading, 34)
+                .padding(.trailing, 12)
+                .frame(height: 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .leading) {
+                    Rectangle().fill(EditorInk.guide).frame(width: 1).padding(.leading, 19)
+                }
+                .background {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(selected ? EditorInk.row : hovering ? EditorInk.hover : .clear)
+                        .padding(.horizontal, 6)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Line \(match.line): \(match.preview)")
+        .accessibilityLabel("Line \(match.line): \(match.preview)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// A file named with its folder: two files of one name are told apart.
-    private static func place(_ path: String) -> String {
-        let parts = path.split(separator: "/")
-        return parts.suffix(2).joined(separator: "/")
-    }
-
-    private func highlighted(_ match: SearchMatch) -> AttributedString {
-        var text = AttributedString(match.preview)
-        for highlight in match.highlights {
-            guard let range = Range(highlight, in: match.preview), let span = Range(range, in: text) else { continue }
+    /// The line with the words marked, cut at its start when the first of
+    /// them would be out of sight in a narrow column.
+    static func line(_ match: SearchMatch) -> AttributedString {
+        let cut = SearchMatch.clip(match.preview, match.highlights)
+        var text = AttributedString(cut.text)
+        for highlight in cut.highlights {
+            guard let range = Range(highlight, in: cut.text), let span = Range(range, in: text) else { continue }
             text[span].foregroundColor = Palette.text
-            text[span].backgroundColor = Palette.workingWash
-            text[span].inlinePresentationIntent = .stronglyEmphasized
+            text[span].backgroundColor = Palette.findMatch
         }
         return text
+    }
+}
+
+extension SearchMatch {
+    /// The words before the first match, at most this many of them in UTF-16
+    /// units, so the match is in sight.
+    nonisolated static let lead = 14
+
+    nonisolated static func clip(_ preview: String, _ highlights: [NSRange]) -> (text: String, highlights: [NSRange]) {
+        guard let first = highlights.map(\.location).min(), first > lead + 2 else { return (preview, highlights) }
+        // Never in the middle of a character.
+        let text = preview as NSString
+        let start = text.rangeOfComposedCharacterSequence(at: first - lead).location
+        return ("…" + text.substring(from: start), highlights.map { NSRange(location: $0.location - start + 1, length: $0.length) })
     }
 }
