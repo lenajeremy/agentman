@@ -101,6 +101,10 @@ type Daemon struct {
 	// usage reads what the agents spent, for ReqUsage.
 	usage     *usage.Scanner
 	usageOnce sync.Once
+	// keptUsagePath keeps what deleted Antigravity conversations cost;
+	// tidyAgy deletes those Agentman's own runs left, once kept.
+	keptUsagePath string
+	tidyAgy       bool
 	// limits reads what is left of each agent's plan, for ReqLimits.
 	limits     *limits.Reader
 	limitsOnce sync.Once

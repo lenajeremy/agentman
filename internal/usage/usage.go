@@ -49,6 +49,12 @@ type Scanner struct {
 	lastSave    time.Time
 	saving      bool
 
+	// keptPath, set by WithKept, is the file of what deleted conversations
+	// cost, read when first needed.
+	keptPath string
+	keptOnce sync.Once
+	kept     *keptUsage
+
 	// flightMu coalesces concurrent Summary calls for the same range so
 	// simultaneous requests from multiple views or devices share one scan.
 	flightMu sync.Mutex
@@ -175,6 +181,7 @@ func (s *Scanner) read(ctx context.Context, since time.Time, catalog Catalog, lo
 	}()
 	go func() {
 		defer wg.Done()
+		s.keptUsage()
 		antigravity, skippedAntigravity = s.antigravity.read(ctx, s.antigravityRoots, since)
 	}()
 	go func() {
