@@ -23,7 +23,7 @@ struct SidebarRail: View {
         let _ = prefs.revision
         let groups = ProjectGroups.make(sections.pinned + sections.needsYou + sections.working + sections.active,
                                         saved: store.library?.projects ?? [], closed: store.resting.listedClosed)
-            .filter { !prefs.hidden.contains($0.id) }
+            .filter { !prefs.hidden.contains($0.id) && prefs.inSpace($0.id) }
         VStack(spacing: 10) {
             // Under the window's buttons.
             Color.clear.frame(height: 30)

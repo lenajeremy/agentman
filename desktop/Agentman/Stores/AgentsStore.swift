@@ -483,7 +483,21 @@ final class AgentsStore {
 
     /// The Board's columns, for the folder the sidebar is filtered to.
     var board: BoardSections {
-        BoardSections.make(sessions, choices: sidebarChoices, hidden: boardHidden, waiting: flagged, folder: folderFilter, matching: boardSearch?.ids)
+        BoardSections.make(spaceSessions, choices: sidebarChoices, hidden: boardHidden, waiting: flagged, folder: folderFilter, matching: boardSearch?.ids)
+    }
+
+    /// The agents in the space the user is in: every one in every space.
+    var spaceSessions: [Session] {
+        let prefs = ProjectPrefs.shared
+        guard !prefs.currentSpace.isEmpty else { return sessions }
+        return sessions.filter { prefs.inSpace(ProjectGroups.project(of: $0.cwd).id) }
+    }
+
+    /// Whether an agent in this folder keeps quiet: it is outside the space
+    /// the user is in.
+    private func quietSpace(_ cwd: String?) -> Bool {
+        guard let cwd else { return false }
+        return ProjectPrefs.shared.quiet(ProjectGroups.project(of: cwd).id)
     }
 
     /// The agents Agentman has an open question about.
@@ -493,7 +507,7 @@ final class AgentsStore {
 
     /// Today's agents: asking, ready to review, working, finished today.
     var today: TodayAgents {
-        TodayAgents.make(sessions, archived: { isArchived($0) }, waiting: flagged, news: { SeenAgents.shared.hasNews($0) })
+        TodayAgents.make(spaceSessions, archived: { isArchived($0) }, waiting: flagged, news: { SeenAgents.shared.hasNews($0) })
     }
 
     /// Whether the Board is the page showing: it is Agentman's.
@@ -1224,7 +1238,7 @@ final class AgentsStore {
             bringBackHiddenAgents()
         case "turn_complete":
             if let id = event.sessionId { away.record(.finished(event.preview), sessionId: id) }
-            guard let id = event.sessionId, !looking(at: id), speaks(id),
+            guard let id = event.sessionId, !looking(at: id), speaks(id), !quietSpace(self.session(id)?.cwd),
                   NotificationPolicy.allows(.finished, folder: self.session(id)?.cwd) else { return }
             let name = self.session(id)?.name ?? event.sessionName ?? "An agent"
             notifier.agent(title: "\(name) finished", body: event.preview ?? "Finished its turn.",
@@ -1239,7 +1253,7 @@ final class AgentsStore {
                     away.record(.needsYou(session.question?.title), sessionId: session.id)
                 }
                 if session.question != nil, before.question?.id != session.question?.id,
-                   speaks(session.id, as: session), !looking(at: session.id),
+                   speaks(session.id, as: session), !looking(at: session.id), !quietSpace(session.cwd),
                    NotificationPolicy.allows(.needsYou, folder: session.cwd) {
                     notifier.agent(title: "\(session.name) needs you", body: session.question?.title ?? "Waiting for your input.",
                                    sessionId: session.id, id: "needs-\(session.id)-\(session.question?.id ?? "")")
@@ -1324,6 +1338,8 @@ final class AgentsStore {
             manager.markRead()
         } else if let id = entry.sessionId, looking(at: id) {
             // About the agent in front of the user: nothing to tell.
+        } else if let id = entry.sessionId, quietSpace(session(id)?.cwd) {
+            // About an agent in another space: kept for when they look.
         } else if viewingBoard, entry.role != "assistant" {
             // On a card already. Only Agentman's own reply isn't.
             manager.markReadExceptReplies()

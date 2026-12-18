@@ -26,10 +26,20 @@ final class ProjectPrefs {
     private(set) var revision = 0
     /// Whether the daemon keeps them, for the phones too.
     private(set) var daemonKeeps = false
+    /// The spaces, in order; the one the user is in ("" is every space);
+    /// each project's space, by project; and whether every space notifies.
+    private(set) var spaces: [Space]
+    private(set) var currentSpace: String
+    private(set) var spaceOf: [String: String]
+    private(set) var notifyAllSpaces: Bool
 
     nonisolated static let namesKey = "projectNames"
     static let iconsKey = "projectIcons"
     static let hiddenKey = "hiddenProjects"
+    static let spacesKey = "spaces"
+    static let currentSpaceKey = "currentSpace"
+    static let projectSpacesKey = "projectSpaces"
+    static let notifyAllSpacesKey = "notifyAllSpaces"
 
     /// The names, for ProjectGroups, which names projects off the main
     /// actor; written only here, on it.
@@ -46,6 +56,10 @@ final class ProjectPrefs {
         names = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
         icons = defaults.dictionary(forKey: Self.iconsKey) as? [String: String] ?? [:]
         hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
+        spaces = defaults.data(forKey: Self.spacesKey).flatMap { try? JSONDecoder().decode([Space].self, from: $0) } ?? []
+        currentSpace = defaults.string(forKey: Self.currentSpaceKey) ?? ""
+        spaceOf = defaults.dictionary(forKey: Self.projectSpacesKey) as? [String: String] ?? [:]
+        notifyAllSpaces = defaults.bool(forKey: Self.notifyAllSpacesKey)
     }
 
     /// Where the pictures are kept: copies, so moving the original changes
@@ -72,6 +86,14 @@ final class ProjectPrefs {
         // A daemon too old to keep them: this Mac keeps them alone.
         guard reply.type == "prefs", var prefs = reply.prefs else {
             daemonKeeps = false
+            // Spaces are the daemon's: with none to switch them, every
+            // project shows.
+            if !spaces.isEmpty || !currentSpace.isEmpty {
+                spaces = []
+                currentSpace = ""
+                spaceOf = [:]
+                keep()
+            }
             return nil
         }
         if prefs.seeded != true {
@@ -93,6 +115,10 @@ final class ProjectPrefs {
         names = projects.compactMapValues { $0.name?.isEmpty == false ? $0.name : nil }
         icons = projects.compactMapValues { $0.picture?.isEmpty == false ? $0.picture : nil }
         hidden = Set(projects.filter { $0.value.hidden == true }.keys)
+        spaces = prefs.spaces ?? []
+        currentSpace = prefs.space ?? ""
+        spaceOf = projects.compactMapValues { $0.space?.isEmpty == false ? $0.space : nil }
+        notifyAllSpaces = prefs.notifyAllSpaces ?? false
         loaded = loaded.filter { icons.values.contains($0.key) }
         keep()
         SeenAgents.shared.adopt(prefs.seen ?? [:])
@@ -124,6 +150,77 @@ final class ProjectPrefs {
         names[project] = name.isEmpty ? nil : String(name.prefix(60))
         keep()
         if daemonKeeps { change(PrefsChange(project: project, name: names[project] ?? "")) }
+    }
+
+    // MARK: - Spaces
+
+    /// The space the user is in, if they are in one.
+    var space: Space? { spaces.first { $0.id == currentSpace } }
+
+    /// Whether a project shows in the space the user is in.
+    func inSpace(_ project: String) -> Bool {
+        currentSpace.isEmpty || spaceOf[project] == currentSpace
+    }
+
+    /// Whether an agent in project keeps quiet: it is outside the space the
+    /// user is in, and they haven't asked to hear from every space.
+    func quiet(_ project: String) -> Bool {
+        !currentSpace.isEmpty && !notifyAllSpaces && spaceOf[project] != currentSpace
+    }
+
+    /// Goes into a space, or every space with "".
+    func enter(_ space: String) {
+        guard space != currentSpace, space.isEmpty || spaces.contains(where: { $0.id == space }) else { return }
+        currentSpace = space
+        keep()
+        if daemonKeeps { change(PrefsChange(enterSpace: space)) }
+    }
+
+    /// A new space; the first takes in the projects given, so it isn't
+    /// empty.
+    func makeSpace(named name: String, icon: String, projects: [String]) {
+        guard daemonKeeps else { return }
+        change(PrefsChange(editSpace: Space(id: "", name: name, icon: icon), projects: spaces.isEmpty ? projects : nil))
+    }
+
+    func editSpace(_ id: String, name: String, icon: String) {
+        guard daemonKeeps, let i = spaces.firstIndex(where: { $0.id == id }) else { return }
+        spaces[i].name = name
+        spaces[i].icon = icon
+        keep()
+        change(PrefsChange(editSpace: Space(id: id, name: name, icon: icon)))
+    }
+
+    func removeSpace(_ id: String) {
+        guard daemonKeeps else { return }
+        spaces.removeAll { $0.id == id }
+        spaceOf = spaceOf.filter { $0.value != id }
+        if currentSpace == id { currentSpace = "" }
+        keep()
+        change(PrefsChange(removeSpace: id))
+    }
+
+    func moveSpace(_ id: String, by offset: Int) {
+        guard daemonKeeps, let i = spaces.firstIndex(where: { $0.id == id }),
+              spaces.indices.contains(i + offset) else { return }
+        spaces.swapAt(i, i + offset)
+        keep()
+        change(PrefsChange(spaceOrder: spaces.map(\.id)))
+    }
+
+    /// Puts a project in a space, or in none with "".
+    func move(_ project: String, to space: String) {
+        guard daemonKeeps else { return }
+        spaceOf[project] = space.isEmpty ? nil : space
+        keep()
+        change(PrefsChange(project: project, space: space))
+    }
+
+    func setNotifyAllSpaces(_ on: Bool) {
+        guard daemonKeeps else { return }
+        notifyAllSpaces = on
+        keep()
+        change(PrefsChange(notifyAllSpaces: on))
     }
 
     func setHidden(_ project: String, _ on: Bool) {
@@ -205,6 +302,10 @@ final class ProjectPrefs {
         defaults.set(names, forKey: Self.namesKey)
         defaults.set(icons, forKey: Self.iconsKey)
         defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
+        defaults.set(try? JSONEncoder().encode(spaces), forKey: Self.spacesKey)
+        defaults.set(currentSpace, forKey: Self.currentSpaceKey)
+        defaults.set(spaceOf, forKey: Self.projectSpacesKey)
+        defaults.set(notifyAllSpaces, forKey: Self.notifyAllSpacesKey)
         Self.nameSnapshot = names
         revision += 1
     }
@@ -300,6 +401,10 @@ final class ProjectPrefs {
         names = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
         icons = defaults.dictionary(forKey: Self.iconsKey) as? [String: String] ?? [:]
         hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
+        spaces = defaults.data(forKey: Self.spacesKey).flatMap { try? JSONDecoder().decode([Space].self, from: $0) } ?? []
+        currentSpace = defaults.string(forKey: Self.currentSpaceKey) ?? ""
+        spaceOf = defaults.dictionary(forKey: Self.projectSpacesKey) as? [String: String] ?? [:]
+        notifyAllSpaces = defaults.bool(forKey: Self.notifyAllSpacesKey)
         Self.nameSnapshot = names
         revision += 1
     }

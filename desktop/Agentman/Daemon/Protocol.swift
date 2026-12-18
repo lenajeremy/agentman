@@ -689,6 +689,20 @@ struct Prefs: Codable, Sendable, Equatable {
     /// Each agent's last activity when the user last looked at it on any of
     /// their apps, in milliseconds, by session id.
     var seen: [String: Int64]?
+    /// The spaces projects are sorted into, in order; the one the user is
+    /// in on every app ("" or nil is every space); and whether agents in
+    /// other spaces notify too.
+    var spaces: [Space]?
+    var space: String?
+    var notifyAllSpaces: Bool?
+}
+
+/// A group of projects worked on together, such as Work or Personal.
+struct Space: Codable, Sendable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    /// An emoji; empty is the name's first letter.
+    var icon: String?
 }
 
 struct ProjectPref: Codable, Sendable, Equatable {
@@ -696,6 +710,8 @@ struct ProjectPref: Codable, Sendable, Equatable {
     /// Names the picture; a new one each time it is replaced.
     var picture: String?
     var hidden: Bool?
+    /// The space it is in; nil is none.
+    var space: String?
 }
 
 /// Every project agents have worked in, and the sessions in them that aren't
@@ -731,6 +747,17 @@ struct PrefsChange: Codable, Sendable, Equatable {
     var choice: String?
     /// Agents looked at, each with the last activity it had then.
     var seen: [String: Int64]?
+    /// With project: the space it goes in ("" for none).
+    var space: String?
+    /// A space made (no id) or renamed; a new one takes in `projects` that
+    /// are in no space yet.
+    var editSpace: Space?
+    var projects: [String]?
+    var removeSpace: String?
+    var spaceOrder: [String]?
+    /// The space the user goes into ("" for every space).
+    var enterSpace: String?
+    var notifyAllSpaces: Bool?
 }
 
 /// A picture's bytes, base64, and its type ("png", "jpeg"…).

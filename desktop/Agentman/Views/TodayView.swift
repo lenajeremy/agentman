@@ -139,6 +139,16 @@ struct TodayView: View {
                     .padding(.bottom, 8)
                     .accessibilityHidden(true)
             }
+            // In a space, which one: Today shows only its agents.
+            if let space = ProjectPrefs.shared.space {
+                HStack(spacing: 6) {
+                    SpaceMark(space: space, size: 13)
+                    Text(space.name)
+                        .font(TextStyle.captionMedium)
+                }
+                .foregroundStyle(Palette.muted)
+                .help("Showing \(space.name) only. ⌃0 shows every space.")
+            }
             Text(words.title)
                 .font(Look.site ? Fonts.display(30) : Fonts.sans(26, .semibold))
                 .tracking(Look.site ? -0.4 : -0.5)

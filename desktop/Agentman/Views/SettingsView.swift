@@ -1321,6 +1321,13 @@ private struct NotificationsPage: View {
             toggle("Agent needs input", "Notify when an agent waits for approval or a question.", $needsYou)
             toggle("Direct notifications from all agents", "Receive notifications directly from each agent in addition to Agentman.", $everyAgent, divider: false)
         }
+        if !ProjectPrefs.shared.spaces.isEmpty {
+            SettingsSection(title: "Spaces", footer: "When this is off, only agents in the space you're in notify you, on this Mac and on your phones. In All, every agent does.") {
+                toggle("Notifications from every space", "Hear from agents in spaces you're not in.",
+                       Binding(get: { ProjectPrefs.shared.notifyAllSpaces }, set: { ProjectPrefs.shared.setNotifyAllSpaces($0) }),
+                       divider: false)
+            }
+        }
         SettingsSection(title: "Quiet hours", footer: "Other notifications are muted during quiet hours and stay available in the app.") {
             toggle("Use quiet hours", nil, $quiet)
             SettingsRow(title: "From", divider: true) {
