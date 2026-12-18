@@ -2,7 +2,7 @@ import Feather from "@expo/vector-icons/Feather";
 import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 import { ComponentProps, useCallback, useEffect, useState } from "react";
-import { AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Appear } from "../components/Appear";
@@ -93,6 +93,29 @@ export default function NotificationSettings() {
     }
     const store = singleHost?.store ?? activeStore;
     store.setNotifyPrefs({ ...store.notifyPrefs, [choice]: value });
+  };
+
+  // Spaces' notifications are the Mac's to decide, for this phone and the
+  // Mac alike: changed here, they change there. Shown switched at once.
+  const spaceHosts = targetHosts.filter((host) => (host.store.prefs?.spaces?.length ?? 0) > 0);
+  const everySpace = spaceHosts.length > 0 && spaceHosts.every((host) => host.store.prefs?.notifyAllSpaces === true);
+  const [everySpacePicked, setEverySpacePicked] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (everySpacePicked === everySpace) setEverySpacePicked(null);
+  }, [everySpace, everySpacePicked]);
+  const setEverySpace = (value: boolean) => {
+    const reachable = spaceHosts.filter((host) => host.store.daemonOnline && !host.store.prefsOutdated);
+    if (reachable.length === 0) {
+      Alert.alert("Your Mac is offline", "Change this when it's back.");
+      return;
+    }
+    setEverySpacePicked(value);
+    for (const host of reachable) {
+      host.store.changePrefs({ notifyAllSpaces: value }).catch((error: unknown) => {
+        setEverySpacePicked(null);
+        Alert.alert("Couldn't change it", error instanceof Error ? error.message : "Try again in a moment.");
+      });
+    }
   };
 
   const agentmanOnCount = targetHosts.filter((host) => host.store.daemonInfo?.agentman === true).length;
@@ -221,6 +244,22 @@ export default function NotificationSettings() {
                   : pushFailureReason() ||
                     "Without push, these only arrive while the app is still running in the background."}
             </Text>
+
+            {spaceHosts.length > 0 ? (
+              <>
+                <Text style={styles.sectionLabel}>Spaces</Text>
+                <View style={styles.card}>
+                  <ToggleRow
+                    icon="layers"
+                    tint={color.muted}
+                    label="Hear from every space"
+                    detail="When this is off, only agents in the space you're in notify you, here and on your Mac."
+                    value={everySpacePicked ?? everySpace}
+                    onChange={setEverySpace}
+                  />
+                </View>
+              </>
+            ) : null}
           </Appear>
         </ContentColumn>
       </ScrollView>

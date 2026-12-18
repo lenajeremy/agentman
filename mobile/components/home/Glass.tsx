@@ -156,6 +156,32 @@ export type MenuChoice = {
   onPress(): void;
 };
 
+/** Choices that are one among them, as a space is: iOS draws them as a
+ *  pick-one list, the tick in a column of its own, so every name starts in
+ *  line whichever is ticked. */
+export function pickOne(choices: MenuChoice[]): MenuChoice[] {
+  return Object.assign(choices, { pickOne: true });
+}
+const isPickOne = (group: MenuChoice[]) => (group as MenuChoice[] & { pickOne?: boolean }).pickOne === true;
+
+/** A pick-one group in iOS's own menu. */
+function PickOne({ group }: { group: MenuChoice[] }) {
+  if (!SwiftUI || !Modifiers) return null;
+  return (
+    <SwiftUI.Picker
+      selection={group.find((item) => item.checked)?.key ?? null}
+      onSelectionChange={(key) => group.find((item) => item.key === key)?.onPress()}
+      modifiers={[Modifiers.pickerStyle("inline")]}
+    >
+      {group.map((item) => (
+        <SwiftUI.Text key={item.key} modifiers={[Modifiers.tag(item.key)]}>
+          {item.label}
+        </SwiftUI.Text>
+      ))}
+    </SwiftUI.Picker>
+  );
+}
+
 /**
  * A round glass button that opens a menu: iOS's own menu where the app has
  * SwiftUI through Expo UI, the app's popover otherwise. Choices come in
@@ -215,7 +241,7 @@ export function GlassMenu({
           >
             {shown.map((group, index) => (
               <SwiftUI.Section key={index} title={index === 0 ? title : undefined}>
-                {group.map(choice)}
+                {isPickOne(group) ? <PickOne group={group} /> : group.map(choice)}
               </SwiftUI.Section>
             ))}
           </SwiftUI.Menu>
@@ -287,14 +313,18 @@ export function GlassMenuPill({
           >
             {shown.map((group, index) => (
               <SwiftUI.Section key={index} title={index === 0 ? title : undefined}>
-                {group.map((item) => (
-                  <SwiftUI.Button
-                    key={item.key}
-                    onPress={item.onPress}
-                    systemImage={(item.checked ? "checkmark" : item.symbol) as never}
-                    label={item.label}
-                  />
-                ))}
+                {isPickOne(group) ? (
+                  <PickOne group={group} />
+                ) : (
+                  group.map((item) => (
+                    <SwiftUI.Button
+                      key={item.key}
+                      onPress={item.onPress}
+                      systemImage={(item.checked ? "checkmark" : item.symbol) as never}
+                      label={item.label}
+                    />
+                  ))
+                )}
               </SwiftUI.Section>
             ))}
           </SwiftUI.Menu>

@@ -11,7 +11,7 @@ import Feather from "@expo/vector-icons/Feather";
 
 import { AgentTile } from "../components/home/AgentTile";
 import { AgentmanRow } from "../components/home/AgentmanRow";
-import { GlassMenuPill, type MenuChoice } from "../components/home/Glass";
+import { pickOne, GlassMenuPill, type MenuChoice } from "../components/home/Glass";
 import {
   CardList, Notice, Row, RowButton, ScreenHeader, SectionHeading,
   useFleetRows, useOpenAgent, type FleetRow,
@@ -26,6 +26,7 @@ import { markSeen, useSeen } from "../lib/seen";
 import { useStore } from "../lib/store";
 import { ago, font, type Palette, scaled } from "../lib/theme";
 import { isArchived, pinnedFirst, projectFolder, projectGroups, projectTitle, todayParts, when } from "../lib/today";
+import { currentSpace, entering, inSpace, sameSpace, spaceChoices, spaceLabel } from "../lib/spaces";
 import { useUpdates } from "../lib/updates-context";
 import { folderName } from "../lib/session-view";
 
@@ -53,7 +54,18 @@ export default function Home() {
     fleet.select(row.host.id);
     router.push(`/workspace/${encodeURIComponent(row.session.id)}?tab=review`);
   };
-  const { rows, multiDevice, anyOnline, incompatible, removed, allUnconfirmed, lastSeenAt } = useFleetRows();
+  const { rows: fleetRows, multiDevice, anyOnline, incompatible, removed, allUnconfirmed, lastSeenAt } = useFleetRows();
+  // Spaces, as the Macs keep them: in one, only its projects' agents show.
+  // One picked here shows at once, before its Mac says so.
+  const macs = fleet.hosts.map((host) => ({ id: host.id, prefs: host.store.prefs }));
+  const spaces = spaceChoices(macs);
+  const told = currentSpace(macs, fleet.active);
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => {
+    if (picked !== null && sameSpace(told, picked)) setPicked(null);
+  }, [told, picked]);
+  const space = spaces.length > 0 ? (picked ?? told) : "";
+  const rows = fleetRows.filter((row) => inSpace(row.host.store.prefs, projectFolder(row.session), space));
   const { isNews } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
   // Swiped away and on their way to being archived: out of the list
@@ -152,6 +164,38 @@ export default function Home() {
     ],
     [{ key: "every", label: "Every project…", symbol: "square.grid.2x2", icon: "grid", onPress: () => router.push("/projects") }],
   ];
+  // Into a space, or every space, on every Mac that has spaces: the one
+  // the user is in is the same on all their apps.
+  const enter = (name: string) => {
+    const macsWithSpaces = fleet.hosts.filter((host) => (host.store.prefs?.spaces?.length ?? 0) > 0);
+    const reachable = macsWithSpaces.filter((host) => host.store.daemonOnline && !host.store.prefsOutdated);
+    if (reachable.length === 0) {
+      setNote({ text: `${multiDevice ? "Your Macs are" : "Your Mac is"} offline. Switch spaces when it's back.` });
+      return;
+    }
+    setPicked(name);
+    const ids = entering(spaces, reachable.map((host) => host.id), name);
+    for (const host of reachable) {
+      if ((host.store.prefs?.space ?? "") === ids[host.id]) continue;
+      host.store.changePrefs({ enterSpace: ids[host.id] }).catch((error: unknown) => {
+        setPicked(null);
+        setNote({ text: `Couldn't switch to ${name || "All spaces"}. ${reason(error)}` });
+      });
+    }
+    AccessibilityInfo.announceForAccessibility(name ? `Showing ${name}` : "Showing every space");
+  };
+  const inThis = spaces.find((choice) => sameSpace(choice.name, space));
+  const spaceMenu: MenuChoice[][] = [pickOne([
+    { key: "all", label: "All spaces", checked: !inThis, onPress: () => enter("") },
+    // Names alone, so they start in line: iOS draws no emoji in a menu's
+    // icon column. The button above says the emoji.
+    ...spaces.map((choice) => ({
+      key: `space:${choice.name}`,
+      label: choice.name,
+      checked: choice === inThis,
+      onPress: () => enter(choice.name),
+    })),
+  ])];
   // Looked over, or not worth it: seen, on every app, without opening each.
   const reviewed = (list: FleetRow[]) => {
     for (const host of new Set(list.map((row) => row.host))) {
@@ -260,9 +304,20 @@ export default function Home() {
               ))}
             </CardList>
           ) : null}
-          {projectMenu[0].length > 1 ? (
+          {spaces.length > 0 || projectMenu[0].length > 1 ? (
             <View style={styles.pills}>
-              <GlassMenuPill text="Projects" label="Projects" title="Open a project" groups={projectMenu} top={insets.top + 190} />
+              {spaces.length > 0 ? (
+                <GlassMenuPill
+                  text={inThis ? spaceLabel(inThis) : "All spaces"}
+                  label="Space"
+                  title="Show a space"
+                  groups={spaceMenu}
+                  top={insets.top + 190}
+                />
+              ) : null}
+              {projectMenu[0].length > 1 ? (
+                <GlassMenuPill text="Projects" label="Projects" title="Open a project" groups={projectMenu} top={insets.top + 190} />
+              ) : null}
             </View>
           ) : null}
 
@@ -327,6 +382,7 @@ export default function Home() {
           {/* Only on an empty page: over idle agents, the list says it. */}
           {nothing && anyOnline && idle.length === 0 ? (
             <Calm
+              space={inThis?.name}
               agents={rows.length}
               onProjects={() => router.navigate("/projects")}
               onStart={newTask}
@@ -462,15 +518,17 @@ function lastSeen(at: number | null): string {
 }
 
 /** Nothing needs you: said plainly, with the way on. */
-function Calm({ agents, onProjects, onStart }: { agents: number; onProjects(): void; onStart(): void }) {
+function Calm({ space, agents, onProjects, onStart }: { space?: string; agents: number; onProjects(): void; onStart(): void }) {
   const styles = useStyles(makeStyles);
   return (
     <View style={styles.calm}>
       <Text style={styles.calmTitle}>Nothing needs you</Text>
       <Text style={styles.calmDetail}>
-        {agents === 0
-          ? "No agents are running. Start a task to track its progress here."
-          : "No agents are running or waiting for input."}
+        {space && agents === 0
+          ? `No agents in ${space} yet. A task you start while you're in it goes into it.`
+          : agents === 0
+            ? "No agents are running. Start a task to track its progress here."
+            : "No agents are running or waiting for input."}
       </Text>
       <View style={styles.calmActions}>
         <MotionPressable onPress={onStart} pressedScale={0.95} style={styles.calmPrimary} accessibilityRole="button">
@@ -504,7 +562,7 @@ const makeStyles = (c: Palette) =>
     },
     searchText: { flex: 1, ...font.sans, fontSize: scaled(15), color: c.quiet },
     agentman: { marginTop: 12 },
-    pills: { flexDirection: "row", marginTop: 12, marginBottom: -4 },
+    pills: { flexDirection: "row", gap: 8, marginTop: 12, marginBottom: -4 },
     ask: {
       backgroundColor: c.card,
       borderWidth: 1,
