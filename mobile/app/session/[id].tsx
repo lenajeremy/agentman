@@ -1166,9 +1166,6 @@ function SessionScreen() {
               <View style={styles.subtitleRow}>
                 <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
                   {[projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
-                  {changes && (changes.added > 0 || changes.removed > 0) ? " ·" : ""}
-                  {changes && changes.added > 0 ? <Text style={{ color: color.added }}>{` +${changes.added}`}</Text> : null}
-                  {changes && changes.removed > 0 ? <Text style={{ color: color.removed }}>{` −${changes.removed}`}</Text> : null}
                 </Text>
                   {(displayState === "busy" && !atLatest) || displayState === "ended" || state.label === "Out of usage" ? (
                     <Animated.View
@@ -1211,20 +1208,13 @@ function SessionScreen() {
               ) : null}
             </View>
           ) : null}
-          {/* Review: what it changed, its files and its history. */}
+          {/* Its files and history; what it changed has its own bar below. */}
           {session ? (
-            <View>
-              <GlassButton
-                icon="sidebar"
-                label={changedFiles ? `Review ${changedFiles} changed file${changedFiles === 1 ? "" : "s"}` : "Review"}
-                onPress={() => router.push(`/workspace/${encodeURIComponent(session.id)}?tab=changes`)}
-              />
-              {changedFiles ? (
-                <View style={styles.glassBadge} pointerEvents="none">
-                  <Text style={styles.glassBadgeText}>{changedFiles}</Text>
-                </View>
-              ) : null}
-            </View>
+            <GlassButton
+              icon="sidebar"
+              label="Files and history"
+              onPress={() => router.push(`/workspace/${encodeURIComponent(session.id)}?tab=${changedFiles ? "review" : "files"}`)}
+            />
           ) : null}
           {/* Servers and stop live behind this rather than beside the title. */}
           {session && sessionMenuItems.length > 0 ? (
@@ -1253,6 +1243,29 @@ function SessionScreen() {
           ) : null}
         </ContentColumn>
       </View>
+
+      {/* What it changed, under its name while there is something to look
+          over: one tap to the review, as the phone had it before tabs. */}
+      {session && changes && changes.files > 0 ? (
+        <ContentColumn style={styles.changesBarRow}>
+          <MotionPressable
+            onPress={() => router.push(`/workspace/${encodeURIComponent(session.id)}?tab=review`)}
+            style={styles.changesBar}
+            pressedScale={0.98}
+            accessibilityRole="button"
+            accessibilityLabel={`Review ${changes.files} changed file${changes.files === 1 ? "" : "s"}`}
+          >
+            <Feather name="file-text" size={15} color={color.subtle} />
+            <Text style={styles.changesBarText} numberOfLines={1}>
+              {changes.files === 1 ? "1 file changed" : `${changes.files} files changed`}
+              {changes.added > 0 ? <Text style={{ color: color.added }}>{`  +${changes.added}`}</Text> : null}
+              {changes.removed > 0 ? <Text style={{ color: color.removed }}>{` −${changes.removed}`}</Text> : null}
+            </Text>
+            <Text style={styles.changesBarAction}>Review</Text>
+            <Feather name="chevron-right" size={15} color={color.quiet} />
+          </MotionPressable>
+        </ContentColumn>
+      ) : null}
 
       {session ? (
         <Popover
@@ -3488,6 +3501,21 @@ type Styles = ReturnType<typeof makeSiteStyles> & ReturnType<typeof makeClassicS
 const makeRedesignStyles = (c: Palette) =>
   StyleSheet.create({
     page: { flex: 1, backgroundColor: c.page },
+    // Over the header's shade, and as wide as the notes under it.
+    changesBarRow: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: space.xs, zIndex: 3 },
+    changesBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      height: 40,
+      paddingHorizontal: 14,
+      borderRadius: 14,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+    },
+    changesBarText: { flex: 1, ...font.sansMedium, fontSize: scaled(13.5), color: c.text },
+    changesBarAction: { ...font.sansBold, fontSize: scaled(13.5), color: c.text },
     header: {
       flexDirection: "row",
       alignItems: "center",
