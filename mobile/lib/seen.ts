@@ -1,14 +1,16 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useSyncExternalStore } from "react";
 
-import type { Session } from "./protocol";
-import { hasNews, type Seen } from "./today";
+import { useFleet } from "./fleet";
+import type { Prefs, PrefsChange, Session } from "./protocol";
+import { hasNews, seenToTell, type Seen } from "./today";
 
 /**
  * What the phone has seen of each agent, as the Mac's SeenAgents keeps it:
  * the activity an agent had when it was last opened here. An agent that has
- * done something since, and is done, is ready to review. Kept on the phone,
- * and to the newest 500.
+ * done something since, and is done, is news. Kept on the phone, to the
+ * newest 500, and told to its Mac, which keeps what was seen on every app
+ * (prefs.seen): an agent looked at on the Mac is no news here.
  */
 const KEY = "agentman.seen.v1";
 
@@ -51,8 +53,32 @@ export function seenKey(hostId: string, sessionId: string): string {
   return `${hostId}:${sessionId}`;
 }
 
-/** The agent was looked at as it is now. */
-export function markSeen(hostId: string, session: Session) {
+/** What a Mac is told of an agent seen: its prefs, and the way to change
+ *  them. */
+export type SeenHost = {
+  prefs: Prefs | null;
+  prefsOutdated: boolean;
+  daemonOnline: boolean;
+  changePrefs(change: PrefsChange): Promise<Prefs>;
+};
+
+/** The agents were looked at as they are now: on this phone, and on the
+ *  Mac, for every app of the user's. */
+export function markSeen(hostId: string, sessions: Session | Session[], host?: SeenHost) {
+  const list = Array.isArray(sessions) ? sessions : [sessions];
+  tellMac(list, host);
+  for (const session of list) remember(hostId, session);
+}
+
+function tellMac(sessions: Session[], host?: SeenHost) {
+  if (!host?.prefs || host.prefsOutdated || !host.daemonOnline) return;
+  const seen = seenToTell(sessions, host.prefs.seen);
+  if (Object.keys(seen).length === 0) return;
+  // A Mac too old to keep it says no; this phone still remembers.
+  host.changePrefs({ seen }).catch(() => {});
+}
+
+function remember(hostId: string, session: Session) {
   const key = seenKey(hostId, session.id);
   if (state.seen[key] === session.lastActivityAt) return;
   let seen = { ...state.seen, [key]: session.lastActivityAt };
@@ -77,9 +103,14 @@ export function useSeen(): { seen: Seen; loaded: boolean; isNews(hostId: string,
     void load();
   }, []);
   const current = useSyncExternalStore(subscribe, () => state);
+  const fleet = useFleet();
   return {
     seen: current,
     loaded,
-    isNews: (hostId, session) => loaded && hasNews(current, seenKey(hostId, session.id), session),
+    isNews: (hostId, session) => {
+      if (!loaded) return false;
+      const shared = fleet.hosts.find((host) => host.id === hostId)?.store.prefs?.seen?.[session.id];
+      return hasNews(current, seenKey(hostId, session.id), session, shared);
+    },
   };
 }

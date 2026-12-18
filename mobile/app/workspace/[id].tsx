@@ -135,9 +135,9 @@ export default function WorkspaceScreen() {
   const { active } = useFleet();
   const seenAt = session?.lastActivityAt;
   useFocusEffect(useCallback(() => {
-    if (session && active) markSeen(active, session);
+    if (session && active) markSeen(active, session, store);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, session?.id, seenAt]));
+  }, [active, session?.id, seenAt, Boolean(store.prefs)]));
 
   // Review: what Agentman made of the work, the branch, and committing it.
   const brief = useManager().briefs[sessionId];

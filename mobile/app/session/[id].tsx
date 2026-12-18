@@ -252,9 +252,9 @@ function SessionScreen() {
   // What it did is seen while it's open: Today stops offering it to review.
   const seenAt = session?.lastActivityAt;
   useFocusEffect(useCallback(() => {
-    if (session && active) markSeen(active, session);
+    if (session && active) markSeen(active, session, store);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, session?.id, seenAt]));
+  }, [active, session?.id, seenAt, Boolean(store.prefs)]));
   // A conversation cleared (/clear) or switched away from (/resume) in its
   // terminal goes on as another: the thread follows it there.
   const successor = store.sessions.find((candidate) => candidate.previous === sessionId)?.id;
