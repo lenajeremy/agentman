@@ -41,6 +41,23 @@ type Prefs struct {
 	Seen map[string]int64 `json:"seen,omitempty"`
 	// Seeded is true once the Mac app's own prefs were brought over.
 	Seeded bool `json:"seeded,omitempty"`
+	// Spaces the user sorts their projects into, such as Work and
+	// Personal, in their order. A project's space is its ProjectPref.Space.
+	Spaces []Space `json:"spaces,omitempty"`
+	// Space is the space the user is in, the same on every app: the apps
+	// show its projects, and only its agents notify. "" is every space.
+	Space string `json:"space,omitempty"`
+	// NotifyAllSpaces: agents in every space notify, not only those in the
+	// space the user is in.
+	NotifyAllSpaces bool `json:"notifyAllSpaces,omitempty"`
+}
+
+// Space is a group of projects the user works on together.
+type Space struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Icon is an emoji the user chose for it; empty is its first letter.
+	Icon string `json:"icon,omitempty"`
 }
 
 // ProjectPref is what the user set for one project.
@@ -51,6 +68,9 @@ type ProjectPref struct {
 	// app knows to fetch it again; empty is none.
 	Picture string `json:"picture,omitempty"`
 	Hidden  bool   `json:"hidden,omitempty"`
+	// Space is the id of the space it is in; empty is none, and it shows
+	// only when every space is.
+	Space string `json:"space,omitempty"`
 }
 
 // PrefsChange is one change to the prefs.
@@ -63,6 +83,8 @@ type PrefsChange struct {
 	Hidden       *bool           `json:"hidden,omitempty"`
 	Picture      *PictureContent `json:"picture,omitempty"`
 	ClearPicture bool            `json:"clearPicture,omitempty"`
+	// Space, with Project, puts the project in that space ("" for none).
+	Space *string `json:"space,omitempty"`
 	// SessionID and Choice change an agent: "pin", "unpin", "archive" or
 	// "unarchive".
 	SessionID string `json:"sessionId,omitempty"`
@@ -70,6 +92,19 @@ type PrefsChange struct {
 	// Seen are agents the user looked at, each with the LastActivityAt it
 	// had then; an earlier look than the one kept changes nothing.
 	Seen map[string]int64 `json:"seen,omitempty"`
+	// EditSpace makes a space (no ID) or renames one and changes its icon.
+	// A new space takes in Projects that are in no space yet, so the first
+	// space made isn't empty.
+	EditSpace *Space   `json:"editSpace,omitempty"`
+	Projects  []string `json:"projects,omitempty"`
+	// RemoveSpace removes a space; its projects are in none after.
+	RemoveSpace string `json:"removeSpace,omitempty"`
+	// SpaceOrder is every space's id in the order to show them.
+	SpaceOrder []string `json:"spaceOrder,omitempty"`
+	// EnterSpace makes that the space the user is in ("" for every space).
+	EnterSpace *string `json:"enterSpace,omitempty"`
+	// NotifyAllSpaces turns on or off notifications from every space.
+	NotifyAllSpaces *bool `json:"notifyAllSpaces,omitempty"`
 }
 
 // PictureContent is a picture's bytes, base64, and its type: "png",

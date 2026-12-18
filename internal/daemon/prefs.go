@@ -66,6 +66,29 @@ func (s *PrefsStore) Change(change protocol.PrefsChange, now time.Time) (protoco
 	next := clonePrefs(s.prefs)
 	var oldPicture string
 	switch {
+	case change.EditSpace != nil:
+		if err := editSpace(&next, *change.EditSpace, change.Projects); err != nil {
+			s.mu.Unlock()
+			return protocol.Prefs{}, err
+		}
+	case change.RemoveSpace != "":
+		if !removeSpace(&next, change.RemoveSpace) {
+			s.mu.Unlock()
+			return protocol.Prefs{}, errSpaceGone
+		}
+	case len(change.SpaceOrder) > 0:
+		if !orderSpaces(&next, change.SpaceOrder) {
+			s.mu.Unlock()
+			return protocol.Prefs{}, errors.New("the spaces changed on another app; try again")
+		}
+	case change.EnterSpace != nil:
+		if *change.EnterSpace != "" && spaceIndex(next, *change.EnterSpace) < 0 {
+			s.mu.Unlock()
+			return protocol.Prefs{}, errSpaceGone
+		}
+		next.Space = *change.EnterSpace
+	case change.NotifyAllSpaces != nil:
+		next.NotifyAllSpaces = *change.NotifyAllSpaces
 	case len(change.Seen) > 0:
 		// Looking at what was seen already is no change: every app is
 		// told of each one.
@@ -86,6 +109,13 @@ func (s *PrefsStore) Change(change protocol.PrefsChange, now time.Time) (protoco
 		}
 		if change.Hidden != nil {
 			pref.Hidden = *change.Hidden
+		}
+		if change.Space != nil {
+			if *change.Space != "" && spaceIndex(next, *change.Space) < 0 {
+				s.mu.Unlock()
+				return protocol.Prefs{}, errSpaceGone
+			}
+			pref.Space = *change.Space
 		}
 		if change.ClearPicture {
 			oldPicture, pref.Picture = pref.Picture, ""
@@ -108,6 +138,30 @@ func (s *PrefsStore) Change(change protocol.PrefsChange, now time.Time) (protoco
 		_ = os.Remove(filepath.Join(s.pictures, oldPicture))
 	}
 	return result, err
+}
+
+// Place puts a project seen for the first time in the space the user is
+// in, if they are in one and it is in none.
+func (s *PrefsStore) Place(project string) {
+	s.mu.Lock()
+	if project == "" || s.prefs.Space == "" || s.prefs.Projects[project].Space != "" {
+		s.mu.Unlock()
+		return
+	}
+	next := clonePrefs(s.prefs)
+	pref := next.Projects[project]
+	pref.Space = next.Space
+	setProject(&next, project, pref)
+	_, _ = s.commitLocked(next)
+}
+
+// Quiet reports whether the user would rather not hear from an agent in
+// project now: they are in a space, the project isn't in it, and they
+// haven't asked to hear from every space.
+func (s *PrefsStore) Quiet(project string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.prefs.Space != "" && !s.prefs.NotifyAllSpaces && s.prefs.Projects[project].Space != s.prefs.Space
 }
 
 // Seed brings the Mac app's own prefs over, once: what is here already
@@ -327,6 +381,97 @@ func newest(times map[string]int64, keep int) map[string]int64 {
 	return kept
 }
 
+// maxSpaces bounds the spaces: a row of them along the sidebar, each with
+// its own shortcut.
+const maxSpaces = 9
+
+var errSpaceGone = errors.New("that space was removed on another app")
+
+func spaceIndex(prefs protocol.Prefs, id string) int {
+	for i, space := range prefs.Spaces {
+		if space.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// editSpace makes a space, taking in the projects given that are in no
+// space yet, or renames one and changes its icon.
+func editSpace(prefs *protocol.Prefs, space protocol.Space, projects []string) error {
+	name := cleanName(space.Name)
+	if name == "" {
+		return errors.New("give the space a name")
+	}
+	icon := strings.TrimSpace(space.Icon)
+	if runes := []rune(icon); len(runes) > 16 {
+		return errors.New("a space's icon is one emoji")
+	}
+	if space.ID != "" {
+		i := spaceIndex(*prefs, space.ID)
+		if i < 0 {
+			return errSpaceGone
+		}
+		prefs.Spaces[i].Name, prefs.Spaces[i].Icon = name, icon
+		return nil
+	}
+	if len(prefs.Spaces) >= maxSpaces {
+		return fmt.Errorf("there can be %d spaces at most", maxSpaces)
+	}
+	var id [4]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	made := protocol.Space{ID: "space-" + hex.EncodeToString(id[:]), Name: name, Icon: icon}
+	prefs.Spaces = append(prefs.Spaces, made)
+	for _, project := range projects {
+		pref := prefs.Projects[project]
+		if project == "" || (pref.Space != "" && spaceIndex(*prefs, pref.Space) >= 0) {
+			continue
+		}
+		pref.Space = made.ID
+		setProject(prefs, project, pref)
+	}
+	return nil
+}
+
+// removeSpace removes a space, leaving its projects in none, and the user
+// in every space if they were in it.
+func removeSpace(prefs *protocol.Prefs, id string) bool {
+	i := spaceIndex(*prefs, id)
+	if i < 0 {
+		return false
+	}
+	prefs.Spaces = append(prefs.Spaces[:i:i], prefs.Spaces[i+1:]...)
+	for project, pref := range prefs.Projects {
+		if pref.Space == id {
+			pref.Space = ""
+			setProject(prefs, project, pref)
+		}
+	}
+	if prefs.Space == id {
+		prefs.Space = ""
+	}
+	return true
+}
+
+// orderSpaces puts the spaces in order, given every one of their ids.
+func orderSpaces(prefs *protocol.Prefs, order []string) bool {
+	if len(order) != len(prefs.Spaces) {
+		return false
+	}
+	ordered := make([]protocol.Space, 0, len(order))
+	for _, id := range order {
+		i := spaceIndex(*prefs, id)
+		if i < 0 || spaceIndex(protocol.Prefs{Spaces: ordered}, id) >= 0 {
+			return false
+		}
+		ordered = append(ordered, prefs.Spaces[i])
+	}
+	prefs.Spaces = ordered
+	return true
+}
+
 func setProject(prefs *protocol.Prefs, project string, pref protocol.ProjectPref) {
 	if pref == (protocol.ProjectPref{}) {
 		delete(prefs.Projects, project)
@@ -347,7 +492,10 @@ func cleanName(name string) string {
 }
 
 func clonePrefs(prefs protocol.Prefs) protocol.Prefs {
-	out := protocol.Prefs{Seeded: prefs.Seeded, Pinned: append([]string(nil), prefs.Pinned...)}
+	out := protocol.Prefs{
+		Seeded: prefs.Seeded, Pinned: append([]string(nil), prefs.Pinned...),
+		Spaces: append([]protocol.Space(nil), prefs.Spaces...), Space: prefs.Space, NotifyAllSpaces: prefs.NotifyAllSpaces,
+	}
 	if prefs.Projects != nil {
 		out.Projects = make(map[string]protocol.ProjectPref, len(prefs.Projects))
 		for key, value := range prefs.Projects {

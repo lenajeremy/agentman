@@ -95,6 +95,9 @@ type Store struct {
 	saved  map[string]int64
 	seeded bool
 	alive  time.Time
+	// added is the projects first seen, or seen again after being taken
+	// off, since TakeAdded was last asked.
+	added []string
 }
 
 // migrations bring a file from each version to the next. This is the user's
@@ -382,7 +385,20 @@ func (s *Store) use(id string, at int64) (bool, error) {
 	if !added && at-p.UsedAt < saveEvery.Milliseconds() {
 		return false, nil
 	}
+	if added {
+		s.added = append(s.added, id)
+	}
 	return added, s.saveProject(Project{ID: id, UsedAt: max(at, p.UsedAt)})
+}
+
+// TakeAdded is the projects added since it was last asked: first seen, or
+// seen again after the user took them off.
+func (s *Store) TakeAdded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	added := s.added
+	s.added = nil
+	return added
 }
 
 // prune lets go of a project's oldest closed sessions past keepClosed.

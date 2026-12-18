@@ -117,6 +117,31 @@ func (d *Daemon) covered(sessionID string) bool {
 	return !alerts.has(sessionID)
 }
 
+// SetQuiet says which projects' agents keep quiet: those outside the space
+// the user is in.
+func (d *Daemon) SetQuiet(quietIn func(project string) bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.quietIn = quietIn
+}
+
+// quiet reports whether an agent keeps quiet, being in a project outside
+// the space the user is in.
+func (d *Daemon) quiet(sessionID string) bool {
+	d.mu.Lock()
+	quietIn := d.quietIn
+	session, known := d.sessions[sessionID]
+	d.mu.Unlock()
+	if quietIn == nil || !known {
+		return false
+	}
+	project := session.Project
+	if project == "" {
+		project = d.projectOf(session.Cwd)
+	}
+	return quietIn(project)
+}
+
 // setAgentAlerts turns an agent's own alerts on or off and tells every app.
 func (d *Daemon) setAgentAlerts(req protocol.Request) protocol.Event {
 	d.mu.Lock()
@@ -165,6 +190,9 @@ func (d *Daemon) AlertAgentman(entry protocol.ManagerEntry) {
 		name = "An agent"
 	}
 
+	if entry.SessionID != "" && d.quiet(entry.SessionID) {
+		return
+	}
 	alert := push.Alert{Kind: push.KindAgentman, Title: "Agentman", SessionID: entry.SessionID, Agentman: true}
 	if card := entry.Card; card != nil && card.Kind != protocol.CardNote {
 		alert.Kind = push.KindNeedsYou

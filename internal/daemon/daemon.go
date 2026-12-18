@@ -123,6 +123,9 @@ type Daemon struct {
 	// agentAlerts is the agents the user asked to hear from directly while
 	// Agentman is on.
 	agentAlerts *agentAlerts
+	// quietIn reports whether agents in a project keep quiet: the user is
+	// in a space the project isn't in.
+	quietIn func(project string) bool
 	// links records session lineage (side chats, forks, cross-provider handoffs).
 	links *sessionLinks
 	// prs caches recent GitHub PR lists per repository for `#` mentions.
@@ -473,6 +476,9 @@ func (d *Daemon) alertTurnComplete(event protocol.Event) {
 	}
 	// While Agentman is on, it speaks for the agents: this reaches only the
 	// phones that asked to hear from every agent, or from this one.
+	if d.quiet(event.SessionID) {
+		return
+	}
 	d.alert(push.Alert{Kind: push.KindFinished, Title: name, Body: body, SessionID: event.SessionID,
 		Covered: d.covered(event.SessionID)})
 }
@@ -503,6 +509,9 @@ func (d *Daemon) alertNeedsAnswer(session protocol.Session) {
 	body := sender.Preview(session.Question.Prompt)
 	if body == "" {
 		body = "Waiting on you to choose."
+	}
+	if d.quiet(session.ID) {
+		return
 	}
 	// Agentman puts a card up for it, which is what rings while it is on.
 	d.alert(push.Alert{Kind: push.KindNeedsYou, Title: name + " needs your answer", Body: body, SessionID: session.ID,
