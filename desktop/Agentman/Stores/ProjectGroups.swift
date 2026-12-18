@@ -203,8 +203,9 @@ enum RepositoryRoots {
 }
 
 /// What the user has seen of each agent: how far along it was the last time
-/// its thread was open. An agent that finished something since has news,
-/// and the sidebar ticks it until it is opened.
+/// its thread was open, here or, kept by the daemon, on any of their apps.
+/// An agent that finished something since has news, and the sidebar ticks
+/// it until it is opened.
 @MainActor
 @Observable
 final class SeenAgents {
@@ -214,6 +215,9 @@ final class SeenAgents {
 
     /// Each agent's last activity when last seen, in milliseconds.
     private(set) var seen: [String: Int64]
+    /// The same, as the daemon keeps it for every app: what was seen on a
+    /// phone is no news here.
+    private(set) var shared: [String: Int64] = [:]
     /// When the app first kept track: what finished before that isn't news.
     /// (Settable for pictures of the sidebar.)
     var since: Int64
@@ -230,9 +234,16 @@ final class SeenAgents {
         }
     }
 
-    /// The agent was looked at as it is now.
+    /// The agent was looked at as it is now: on every app, once it is done
+    /// (news is only ever what an idle agent did, and a working one would be
+    /// told at every step).
     func mark(_ session: Session) {
-        guard let last = session.lastActivityAt, seen[session.id] != last else { return }
+        guard let last = session.lastActivityAt else { return }
+        if session.state == .idle, last > (shared[session.id] ?? 0) {
+            shared[session.id] = last
+            ProjectPrefs.shared.tellSeen(session.id, at: last)
+        }
+        guard seen[session.id] != last else { return }
         seen[session.id] = last
         // Kept to the agents still listed, give or take: the newest 500.
         if seen.count > 500 {
@@ -246,7 +257,15 @@ final class SeenAgents {
     /// working, not asking, not ended) and active since they last saw it.
     func hasNews(_ session: Session) -> Bool {
         guard session.state == .idle, let last = session.lastActivityAt else { return false }
-        return last > (seen[session.id] ?? since)
+        return last > max(seen[session.id] ?? since, shared[session.id] ?? 0)
+    }
+
+    /// What the daemon keeps as seen, on any app; a look this Mac has just
+    /// told it of stays until the daemon has it.
+    func adopt(_ kept: [String: Int64]) {
+        var next = kept
+        for (id, at) in shared where at > (next[id] ?? 0) { next[id] = at }
+        if next != shared { shared = next }
     }
 }
 

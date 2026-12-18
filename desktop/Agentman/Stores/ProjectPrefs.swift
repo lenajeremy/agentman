@@ -95,6 +95,7 @@ final class ProjectPrefs {
         hidden = Set(projects.filter { $0.value.hidden == true }.keys)
         loaded = loaded.filter { icons.values.contains($0.key) }
         keep()
+        SeenAgents.shared.adopt(prefs.seen ?? [:])
     }
 
     /// An agent pinned, unpinned, archived or brought back on this Mac,
@@ -103,6 +104,15 @@ final class ProjectPrefs {
         guard daemonKeeps, let client else { return }
         var request = DaemonRequest(.changePrefs)
         request.change = PrefsChange(sessionId: id, choice: choice)
+        client.send(request)
+    }
+
+    /// An agent looked at on this Mac, as far along as it then was: seen on
+    /// the phones too.
+    func tellSeen(_ id: String, at last: Int64) {
+        guard daemonKeeps, let client else { return }
+        var request = DaemonRequest(.changePrefs)
+        request.change = PrefsChange(seen: [id: last])
         client.send(request)
     }
 

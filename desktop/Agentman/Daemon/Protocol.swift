@@ -686,6 +686,9 @@ struct Prefs: Codable, Sendable, Equatable {
     var archived: [String: Int64]?
     var unarchived: [String: Int64]?
     var seeded: Bool?
+    /// Each agent's last activity when the user last looked at it on any of
+    /// their apps, in milliseconds, by session id.
+    var seen: [String: Int64]?
 }
 
 struct ProjectPref: Codable, Sendable, Equatable {
@@ -726,6 +729,8 @@ struct PrefsChange: Codable, Sendable, Equatable {
     var sessionId: String?
     /// "pin", "unpin", "archive" or "unarchive".
     var choice: String?
+    /// Agents looked at, each with the last activity it had then.
+    var seen: [String: Int64]?
 }
 
 /// A picture's bytes, base64, and its type ("png", "jpeg"…).

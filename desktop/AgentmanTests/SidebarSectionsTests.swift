@@ -137,6 +137,29 @@ final class SidebarSectionsTests: XCTestCase {
         XCTAssertEqual(SeenAgents(defaults: defaults).seen["d"], 5_000, "kept across launches")
     }
 
+    // An agent looked at on a phone is no news on the Mac; what the Mac has
+    // just seen stays seen until the daemon's prefs catch up.
+    func testSeenOnAnyAppIsNoNews() {
+        let defaults = UserDefaults(suiteName: "seen-\(UUID().uuidString)")!
+        let seen = SeenAgents(defaults: defaults)
+        seen.since = 1_000
+        var done = Session(id: "d", kind: "claude", name: "d", cwd: "/tmp", state: .idle, lastActivityAt: 5_000)
+        XCTAssertTrue(seen.hasNews(done))
+        seen.adopt(["d": 5_000])
+        XCTAssertFalse(seen.hasNews(done), "seen on the phone")
+        done.lastActivityAt = 6_000
+        XCTAssertTrue(seen.hasNews(done), "it did something since")
+        seen.mark(done)
+        seen.adopt(["d": 5_000])
+        XCTAssertFalse(seen.hasNews(done), "an older broadcast doesn't undo a look")
+        XCTAssertEqual(seen.shared["d"], 6_000)
+        var busy = Session(id: "b", kind: "claude", name: "b", cwd: "/tmp", state: .busy, lastActivityAt: 7_000)
+        seen.mark(busy)
+        XCTAssertNil(seen.shared["b"], "a working agent isn't told")
+        busy.state = .idle
+        XCTAssertFalse(seen.hasNews(busy), "seen here, though not told")
+    }
+
     // Pins keep the order they were pinned in, whatever the agents do.
     func testPinsStayOnTopInTheirOrder() {
         let sessions = [session("a", .idle, minutesAgo: 1), session("b", .busy, minutesAgo: 2), session("c", .idle, minutesAgo: 3)]
