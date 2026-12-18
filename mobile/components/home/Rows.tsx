@@ -183,6 +183,7 @@ export function Row({
   onPress,
   label,
   dimmed,
+  unread,
   marks,
   actions,
 }: {
@@ -195,6 +196,8 @@ export function Row({
   onPress(): void;
   label: string;
   dimmed?: boolean;
+  /** Finished something not looked at yet: a dot before its name. */
+  unread?: boolean;
   /** What a screen reader offers besides opening it: a swipe's, which it
    *  cannot make. */
   actions?: { name: string; label: string; run(): void }[];
@@ -206,13 +209,16 @@ export function Row({
       onAccessibilityAction={(event) => actions?.find(({ name }) => name === event.nativeEvent.actionName)?.run()}>
       {tile}
       <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, dimmed && styles.rowTitleDimmed]} numberOfLines={1}>
-          {marks?.length
-            ? markedSegments(title, marks).map((segment, index) =>
-                segment.match ? <Text key={index} style={styles.mark}>{segment.text}</Text> : segment.text,
-              )
-            : title}
-        </Text>
+        <View style={styles.rowTitleLine}>
+          {unread ? <View style={styles.unread} /> : null}
+          <Text style={[styles.rowTitle, dimmed && styles.rowTitleDimmed]} numberOfLines={1}>
+            {marks?.length
+              ? markedSegments(title, marks).map((segment, index) =>
+                  segment.match ? <Text key={index} style={styles.mark}>{segment.text}</Text> : segment.text,
+                )
+              : title}
+          </Text>
+        </View>
         {detail ? (
           <Text style={styles.rowDetail} numberOfLines={1}>
             {detail}
@@ -289,7 +295,9 @@ const makeStyles = (c: Palette) =>
       paddingVertical: 12,
     },
     rowBody: { flex: 1, minWidth: 0, gap: 3 },
-    rowTitle: { ...font.sansBold, fontSize: scaled(15), letterSpacing: -0.1, color: c.text },
+    rowTitleLine: { flexDirection: "row", alignItems: "center", gap: 7 },
+    rowTitle: { ...font.sansBold, fontSize: scaled(15), letterSpacing: -0.1, color: c.text, flexShrink: 1 },
+    unread: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: c.ok },
     rowTitleDimmed: { color: c.subtle },
     mark: { backgroundColor: c.needsYouWash, color: c.text },
     rowDetail: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },

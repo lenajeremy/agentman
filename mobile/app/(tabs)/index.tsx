@@ -1,5 +1,5 @@
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AccessibilityInfo, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -12,12 +12,12 @@ import {
   CardList, Notice, Row, RowButton, ScreenHeader, SectionHeading,
   useFleetRows, useOpenAgent, type FleetRow,
 } from "../../components/home/Rows";
-import { useChangeTotals, type ChangeTotals } from "../../components/home/changeTotals";
+import { forgetChangeTotals, useChangeTotals, type ChangeTotals } from "../../components/home/changeTotals";
 import { useTabBarSpace } from "../../components/home/tabSpace";
 import { TopFade } from "../../components/home/TopFade";
 import { useStyles, useTheme } from "../../lib/appearance";
 import { useFleet } from "../../lib/fleet";
-import { useSeen } from "../../lib/seen";
+import { markSeen, useSeen } from "../../lib/seen";
 import { useStore } from "../../lib/store";
 import { ago, font, type Palette, scaled } from "../../lib/theme";
 import { isArchived, pinnedFirst, projectFolder, projectTitle, todayParts, when } from "../../lib/today";
@@ -27,9 +27,10 @@ import { folderName } from "../../lib/session-view";
 let promptedThisLaunch = false;
 
 /**
- * Today: what needs you, answered right here; what finished and is ready to
- * review; what is working; then the rest, idle, until they are archived.
- * Ended and archived agents are in their projects.
+ * Today: what needs you, answered right here; what finished with changes to
+ * look over; what is working; then the rest, idle, until they are archived,
+ * those that finished something unseen marked. Ended and archived agents are
+ * in their projects.
  */
 export default function Today() {
   const styles = useStyles(makeStyles);
@@ -46,7 +47,7 @@ export default function Today() {
     router.push(`/workspace/${encodeURIComponent(row.session.id)}?tab=review`);
   };
   const { rows, multiDevice, anyOnline, incompatible, removed, allUnconfirmed, lastSeenAt } = useFleetRows();
-  const { isNews, seen } = useSeen();
+  const { isNews } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
   // Swiped away and on their way to being archived: out of the list
   // already, back in it if the Mac says no.
@@ -60,26 +61,26 @@ export default function Today() {
   }, [note]);
   const [, tick] = useState(0);
   useFocusEffect(useCallback(() => {
+    // Back from a review or the Mac: what is left to review is counted again.
+    forgetChangeTotals();
+    tick((n) => n + 1);
     // "now" turns into "1m" about when it should while the tab is open.
     const timer = setInterval(() => tick((n) => n + 1), 30_000);
     return () => clearInterval(timer);
   }, []));
 
-  // Archiving on another app changes Today without changing its agents.
-  const archivedKey = rows.filter((row) => isArchived(row.session, row.host.store.prefs)).map((row) => row.key).join("\0");
-  const parts = useMemo(
-    () =>
-      todayParts(
-        rows,
-        (row) => isNews(row.host.id, row.session),
-        Date.now(),
-        // Archived on the phone or the Mac: done with, until it works or asks.
-        (row) => isArchived(row.session, row.host.store.prefs),
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rows, seen, archivedKey],
+  // Finished something not looked at, here or on any app.
+  const news = (row: FleetRow) => isNews(row.host.id, row.session);
+  const totals = useChangeTotals(rows.filter(news));
+  // Only changes to files are to review: an agent that only answered is
+  // news in the list, not a task to clear.
+  const parts = todayParts(
+    rows,
+    (row) => news(row) && (totals(row)?.files ?? 0) > 0,
+    Date.now(),
+    // Archived on the phone or the Mac: done with, until it works or asks.
+    (row) => isArchived(row.session, row.host.store.prefs),
   );
-  const totals = useChangeTotals(parts.ready);
   // Pinned on any app: first among the idle, as in the Mac's sidebar.
   const idle = pinnedFirst(parts.idle, (row) => row.host.store.prefs).filter((row) => !leaving.has(row.key));
 
@@ -107,6 +108,13 @@ export default function Today() {
     return multiDevice ? `${project} · ${row.deviceName}` : project;
   };
   const nothing = parts.needsYou.length + parts.ready.length + parts.working.length === 0;
+  // Looked over, or not worth it: seen, on every app, without opening each.
+  const reviewed = (list: FleetRow[]) => {
+    for (const host of new Set(list.map((row) => row.host))) {
+      markSeen(host.id, list.filter((row) => row.host === host).map((row) => row.session), host.store);
+    }
+    AccessibilityInfo.announceForAccessibility(list.length === 1 ? `${list[0].session.name} reviewed` : `${list.length} marked reviewed`);
+  };
   // Archived as from its menu, here and on the Mac: out of Today until it
   // works or asks again, in its project's Earlier meanwhile. Only with a
   // Mac to ask, and one new enough to keep it.
@@ -163,6 +171,7 @@ export default function Today() {
             tintColor={color.faint}
             onRefresh={() => {
               setRefreshing(true);
+              forgetChangeTotals();
               for (const host of fleet.hosts) host.store.refresh();
               setTimeout(() => setRefreshing(false), 600);
             }}
@@ -209,18 +218,25 @@ export default function Today() {
 
           {parts.ready.length > 0 ? (
             <>
-              <SectionHeading title="Ready to review" count={parts.ready.length} first={parts.needsYou.length === 0} />
+              <SectionHeading
+                title="Ready to review"
+                count={parts.ready.length}
+                first={parts.needsYou.length === 0}
+                trailing={parts.ready.length > 1 ? <HeadingButton title="Clear all" onPress={() => reviewed(parts.ready)} /> : undefined}
+              />
               <CardList>
                 {parts.ready.map((row) => (
-                  <Row
-                    key={row.key}
-                    tile={<AgentTile session={row.session} />}
-                    title={row.session.name}
-                    detail={<Changed where={where(row)} totals={totals(row)} at={row.session.lastActivityAt} />}
-                    trailing={<RowButton title="Review" onPress={() => review(row)} />}
-                    onPress={() => open(row)}
-                    label={`${row.session.name}, ready to review`}
-                  />
+                  <SwipeToDismiss key={row.key} inCard action="Reviewed" icon="check" onDismiss={() => reviewed([row])}>
+                    <Row
+                      tile={<AgentTile session={row.session} />}
+                      title={row.session.name}
+                      detail={<Changed where={where(row)} totals={totals(row)} at={row.session.lastActivityAt} />}
+                      trailing={<RowButton title="Review" onPress={() => review(row)} />}
+                      onPress={() => open(row)}
+                      label={`${row.session.name}, ready to review`}
+                      actions={[{ name: "reviewed", label: "Mark reviewed", run: () => reviewed([row]) }]}
+                    />
+                  </SwipeToDismiss>
                 ))}
               </CardList>
             </>
@@ -278,9 +294,10 @@ export default function Today() {
                     <Row
                       tile={<AgentTile session={row.session} />}
                       title={row.session.name}
+                      unread={news(row)}
                       detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
                       onPress={() => open(row)}
-                      label={`${row.session.name}, idle`}
+                      label={news(row) ? `${row.session.name}, finished, not opened yet` : `${row.session.name}, idle`}
                       actions={canArchive(row) ? [{ name: "archive", label: "Archive", run: () => archive(row) }] : undefined}
                     />
                   </SwipeToDismiss>
@@ -307,6 +324,16 @@ export default function Today() {
         ) : null}
       </SafeAreaView>
     </View>
+  );
+}
+
+/** A quiet word at a section heading's end: Clear all. */
+function HeadingButton({ title, onPress }: { title: string; onPress(): void }) {
+  const styles = useStyles(makeStyles);
+  return (
+    <MotionPressable onPress={onPress} pressedScale={0.94} hitSlop={10} accessibilityRole="button">
+      <Text style={styles.headingButton}>{title}</Text>
+    </MotionPressable>
   );
 }
 
@@ -419,6 +446,7 @@ const makeStyles = (c: Palette) =>
     askName: { ...font.sansMedium, fontSize: scaled(13), color: c.subtle, flex: 1 },
     askWhen: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
     askLine: { ...font.sansBold, fontSize: scaled(15.5), color: c.text },
+    headingButton: { ...font.sansMedium, fontSize: scaled(14), color: c.subtle },
     calm: { paddingTop: 48, paddingHorizontal: 8, alignItems: "flex-start", gap: 6 },
     calmTitle: { ...font.sansBold, fontSize: scaled(17), color: c.text },
     calmDetail: { ...font.sans, fontSize: scaled(14), lineHeight: scaled(20), color: c.quiet },

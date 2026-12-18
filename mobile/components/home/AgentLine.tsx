@@ -11,7 +11,8 @@ import type { ChangeTotals } from "./changeTotals";
  * The line under an agent's name in Projects, as the board words it: how
  * it stands, in the needs-you colour when it needs you ("Needs you · wants
  * to run a command"); working, what it is doing now ("Running the tests ·
- * 4m"); ready to review, what it changed ("Ready to review · +64 −2").
+ * 4m"); finished with changes not looked at, what it changed ("Ready to review
+ * · +64 −2"); finished without, when ("Finished · 5m").
  */
 export function AgentLine({
   session,
@@ -36,7 +37,11 @@ export function AgentLine({
   if (session.limit) return <Text style={{ color: color.errorText }}>{outOfUsageLabel(session.limit)}</Text>;
   if (session.state === "ended") return <Text>Ended · {ago}</Text>;
   if (news) {
-    if (totals && (totals.added > 0 || totals.removed > 0)) {
+    // Only changes to files are to review; an answer is only finished.
+    if (totals && totals.files > 0) {
+      if (totals.added === 0 && totals.removed === 0) {
+        return <Text>Ready to review · {totals.files === 1 ? "1 file" : `${totals.files} files`}</Text>;
+      }
       return (
         <Text>
           Ready to review ·
@@ -45,7 +50,7 @@ export function AgentLine({
         </Text>
       );
     }
-    return <Text>Ready to review · {ago}</Text>;
+    return <Text>Finished · {ago}</Text>;
   }
   return <Text>{ago === "now" || /^\d/.test(ago) ? `Idle · ${ago}` : ago}</Text>;
 }
