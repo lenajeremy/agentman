@@ -13,6 +13,7 @@ import {
   useFleetRows, useOpenAgent, type FleetRow,
 } from "../../components/home/Rows";
 import { forgetChangeTotals, useChangeTotals, type ChangeTotals } from "../../components/home/changeTotals";
+import { useLastSaid } from "../../components/home/lastSaid";
 import { useTabBarSpace } from "../../components/home/tabSpace";
 import { TopFade } from "../../components/home/TopFade";
 import { useStyles, useTheme } from "../../lib/appearance";
@@ -72,6 +73,8 @@ export default function Today() {
   // Finished something not looked at, here or on any app.
   const news = (row: FleetRow) => isNews(row.host.id, row.session);
   const totals = useChangeTotals(rows.filter(news));
+  // What each one finished said, so it can be read without opening it.
+  const said = useLastSaid(rows.filter(news));
   // Only changes to files are to review: an agent that only answered is
   // news in the list, not a task to clear.
   const parts = todayParts(
@@ -230,6 +233,7 @@ export default function Today() {
                     <Row
                       tile={<AgentTile session={row.session} />}
                       title={row.session.name}
+                      summary={said(row)}
                       detail={<Changed where={where(row)} totals={totals(row)} at={row.session.lastActivityAt} />}
                       trailing={<RowButton title="Review" onPress={() => review(row)} />}
                       onPress={() => open(row)}
@@ -295,6 +299,7 @@ export default function Today() {
                       tile={<AgentTile session={row.session} />}
                       title={row.session.name}
                       unread={news(row)}
+                      summary={news(row) ? said(row) : undefined}
                       detail={`${where(row)} · ${when(row.session.lastActivityAt)}`}
                       onPress={() => open(row)}
                       label={news(row) ? `${row.session.name}, finished, not opened yet` : `${row.session.name}, idle`}

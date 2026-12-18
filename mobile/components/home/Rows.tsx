@@ -178,6 +178,7 @@ export function CardList({ children, style }: { children: ReactNode; style?: Sty
 export function Row({
   tile,
   title,
+  summary,
   detail,
   trailing,
   onPress,
@@ -191,6 +192,8 @@ export function Row({
   title: string;
   /** Words to mark in the title: what a search found. */
   marks?: string[];
+  /** What it did, in a line or two, under its name. */
+  summary?: string;
   detail?: ReactNode;
   trailing?: ReactNode;
   onPress(): void;
@@ -219,6 +222,11 @@ export function Row({
               : title}
           </Text>
         </View>
+        {summary ? (
+          <Text style={styles.rowSummary} numberOfLines={2}>
+            {summary}
+          </Text>
+        ) : null}
         {detail ? (
           <Text style={styles.rowDetail} numberOfLines={1}>
             {detail}
@@ -301,6 +309,7 @@ const makeStyles = (c: Palette) =>
     rowTitleDimmed: { color: c.subtle },
     mark: { backgroundColor: c.needsYouWash, color: c.text },
     rowDetail: { ...font.sans, fontSize: scaled(12.5), color: c.quiet },
+    rowSummary: { ...font.sans, fontSize: scaled(13.5), lineHeight: scaled(18.5), color: c.subtle },
     rowButton: {
       height: 30,
       paddingHorizontal: 12,
