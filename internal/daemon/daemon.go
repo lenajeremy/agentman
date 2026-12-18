@@ -126,6 +126,9 @@ type Daemon struct {
 	// quietIn reports whether agents in a project keep quiet: the user is
 	// in a space the project isn't in.
 	quietIn func(project string) bool
+	// placeIn puts a project an agent is started in into the space the
+	// user is in, when it is in none.
+	placeIn func(project string)
 	// links records session lineage (side chats, forks, cross-provider handoffs).
 	links *sessionLinks
 	// prs caches recent GitHub PR lists per repository for `#` mentions.

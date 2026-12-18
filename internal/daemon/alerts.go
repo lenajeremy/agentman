@@ -125,6 +125,25 @@ func (d *Daemon) SetQuiet(quietIn func(project string) bool) {
 	d.quietIn = quietIn
 }
 
+// SetPlace says where a project an agent is started in goes: into the space
+// the user is in, when it is in none, so the agent shows there.
+func (d *Daemon) SetPlace(placeIn func(project string)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.placeIn = placeIn
+}
+
+// place puts the project of a folder an agent was started in into the space
+// the user is in, when it is in none.
+func (d *Daemon) place(dir string) {
+	d.mu.Lock()
+	placeIn := d.placeIn
+	d.mu.Unlock()
+	if placeIn != nil {
+		placeIn(d.projectOf(dir))
+	}
+}
+
 // quiet reports whether an agent keeps quiet, being in a project outside
 // the space the user is in.
 func (d *Daemon) quiet(sessionID string) bool {

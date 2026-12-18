@@ -165,3 +165,17 @@ func TestAgentsOutsideTheSpaceKeepQuiet(t *testing.T) {
 		t.Fatalf("back in its space, a finished turn reached %d phones in all, want 4", len(sent))
 	}
 }
+
+// An agent started from an app, in a space, puts its project in that space
+// when it is in none, so the agent shows where the user is.
+func TestAnAgentStartedInASpaceBringsItsProject(t *testing.T) {
+	d := &Daemon{}
+	d.place(t.TempDir()) // with nothing to place it, nothing happens
+	var placed string
+	d.SetPlace(func(project string) { placed = project })
+	dir := t.TempDir()
+	d.place(dir)
+	if want := d.projectOf(dir); placed != want || want == "" {
+		t.Fatalf("placed %q, want %q", placed, want)
+	}
+}
