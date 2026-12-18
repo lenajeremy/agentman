@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,6 +117,55 @@ func TestAgentsArePinnedAndArchivedAsOnTheMac(t *testing.T) {
 	}
 	if _, err := store.Change(protocol.PrefsChange{SessionID: "a", Choice: "delete"}, now); err == nil {
 		t.Fatal("an unknown choice")
+	}
+}
+
+// An agent looked at on one app is seen on every app: the latest look is
+// kept, an older one changes nothing and tells no app, and the record goes
+// with the agent when its id changes.
+func TestWhatWasSeenIsSharedAndOnlyMovesOn(t *testing.T) {
+	dir := t.TempDir()
+	store := NewPrefsStore(dir)
+	now := time.UnixMilli(1_000_000)
+	told := 0
+	store.OnChange(func(protocol.Prefs) { told++ })
+	see := func(seen map[string]int64) protocol.Prefs {
+		t.Helper()
+		prefs, err := store.Change(protocol.PrefsChange{Seen: seen}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prefs
+	}
+	prefs := see(map[string]int64{"a": 200, "b": 100})
+	if prefs.Seen["a"] != 200 || prefs.Seen["b"] != 100 || told != 1 {
+		t.Fatalf("seen %+v, told %d", prefs.Seen, told)
+	}
+	prefs = see(map[string]int64{"a": 150, "b": 100, "": 5, "c": 0})
+	if prefs.Seen["a"] != 200 || len(prefs.Seen) != 2 || told != 1 {
+		t.Fatalf("an older look moved it, or told the apps: %+v, told %d", prefs.Seen, told)
+	}
+	prefs = see(map[string]int64{"a": 300})
+	if prefs.Seen["a"] != 300 || told != 2 {
+		t.Fatalf("a later look: %+v, told %d", prefs.Seen, told)
+	}
+	if err := store.Move("a", "claude:a"); err != nil {
+		t.Fatal(err)
+	}
+	if prefs = store.Prefs(); prefs.Seen["claude:a"] != 300 || prefs.Seen["a"] != 0 {
+		t.Fatalf("moved: %+v", prefs.Seen)
+	}
+
+	many := map[string]int64{}
+	for i := range maxSeen + 50 {
+		many[fmt.Sprintf("agent-%d", i)] = int64(1000 + i)
+	}
+	prefs = see(many)
+	if len(prefs.Seen) != maxSeen || prefs.Seen["agent-0"] != 0 || prefs.Seen[fmt.Sprintf("agent-%d", maxSeen+49)] == 0 {
+		t.Fatalf("kept %d, the oldest %d", len(prefs.Seen), prefs.Seen["agent-0"])
+	}
+	if again := NewPrefsStore(dir).Prefs(); len(again.Seen) != maxSeen {
+		t.Fatalf("read back %d", len(again.Seen))
 	}
 }
 
