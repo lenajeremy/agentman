@@ -13,8 +13,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.53.0"
-    CURRENT_PROJECT_VERSION: "64"
+    MARKETING_VERSION: "0.54.0"
+    CURRENT_PROJECT_VERSION: "65"
     MACOSX_DEPLOYMENT_TARGET: "15.0"
 packages:
   # Parses agents' markdown, GitHub tables included (Design/MarkdownView.swift).
