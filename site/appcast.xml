@@ -14,6 +14,29 @@
     <description>Updates to Agentman for Mac.</description>
     <language>en</language>
     <item>
+      <title>Agentman 0.54.0</title>
+      <link>https://github.com/lenajeremy/agentman/releases/tag/v0.54.0</link>
+      <pubDate>Fri, 18 Dec 2026 00:16:17 GMT</pubDate>
+      <sparkle:version>65</sparkle:version>
+      <sparkle:shortVersionString>0.54.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/lenajeremy/agentman/releases/tag/v0.54.0</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[### What's new in Agentman 0.54.0
+
+- **Projects survive a restart:** your projects, and the sessions that were running when the Mac went off, come back as paused sessions you can pick up again. The project list shows only running and paused sessions.
+- **A cleaner editor:** a new look with real buttons throughout, roomier rows, next and previous change in a review (F7), reopen a closed tab (⇧⌘T), and Go to File that takes a line number.
+- **Guided Review:** walks you through an agent's changes in plain-English chapters, with what to watch out for.
+- **Agentman on your own plan:** Agentman's own work can run on a coding agent you already pay for, such as Claude Code, Codex or Antigravity.
+- **Side chats and forks:** ask a side question without leaving a thread, fork a conversation, stash a prompt for later, and mention a thread, project or pull request with @ or #.
+- **Switch agents in place:** hand a conversation to another agent and keep one timeline.
+- **Preview:** ask for changes on a live page, with its console errors captured (⇧⌘B).
+- **New menus:** faster floating menus with keyboard navigation, and Copy terminal command (⌥⌘C) to open any session from a terminal.
+- **Terminal:** icons and Powerline arrows from an installed Nerd Font, and the tab row scrolls to the open tab.
+- **Usage:** loads faster, and Agentman's own Antigravity runs no longer fill your disk. Their cost stays in Usage after they're cleaned up.
+- **Your own relay:** connect your phone through a relay server you run yourself (Settings › Your phone).]]></description>
+      <enclosure url="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg" length="52543099" type="application/octet-stream" sparkle:edSignature="vLGEmFJMzX4harSih7NrIJ3/StprHPYK7EadzUSqJXCgGNf9H9egY0yVRHikPH/cNroOXUJzRorlz6W6jIawBw=="/>
+    </item>
+    <item>
       <title>Agentman 0.53.0</title>
       <link>https://github.com/lenajeremy/agentman/releases/tag/v0.53.0</link>
       <pubDate>Thu, 10 Dec 2026 15:08:58 GMT</pubDate>
