@@ -66,6 +66,14 @@ func (s *PrefsStore) Change(change protocol.PrefsChange, now time.Time) (protoco
 	next := clonePrefs(s.prefs)
 	var oldPicture string
 	switch {
+	case len(change.Seen) > 0:
+		// Looking at what was seen already is no change: every app is
+		// told of each one.
+		if !markSeen(&next, change.Seen) {
+			result := clonePrefs(s.prefs)
+			s.mu.Unlock()
+			return result, nil
+		}
 	case change.SessionID != "":
 		if err := applyChoice(&next, change.SessionID, change.Choice, now); err != nil {
 			s.mu.Unlock()
@@ -248,8 +256,28 @@ func applyChoice(prefs *protocol.Prefs, id, choice string, now time.Time) error 
 	return nil
 }
 
-// Move carries what the user chose for an agent, pinned or archived, to the
-// id it is listed under now.
+// maxSeen bounds the agents whose seen activity is kept: more than any app
+// lists.
+const maxSeen = 500
+
+// markSeen keeps each agent's latest seen activity, and says whether any
+// moved on.
+func markSeen(prefs *protocol.Prefs, seen map[string]int64) bool {
+	changed := false
+	for id, at := range seen {
+		if id == "" || at <= 0 || at <= prefs.Seen[id] {
+			continue
+		}
+		if prefs.Seen == nil {
+			prefs.Seen = map[string]int64{}
+		}
+		prefs.Seen[id], changed = at, true
+	}
+	return changed
+}
+
+// Move carries what the user chose for an agent, pinned or archived, and how
+// far they saw it, to the id it is listed under now.
 func (s *PrefsStore) Move(from, to string) error {
 	s.mu.Lock()
 	next := clonePrefs(s.prefs)
@@ -259,7 +287,7 @@ func (s *PrefsStore) Move(from, to string) error {
 			next.Pinned[i], moved = to, true
 		}
 	}
-	for _, times := range []map[string]int64{next.Archived, next.Unarchived} {
+	for _, times := range []map[string]int64{next.Archived, next.Unarchived, next.Seen} {
 		if at, ok := times[from]; ok {
 			delete(times, from)
 			times[to], moved = at, true
@@ -280,6 +308,7 @@ func trimChoices(prefs *protocol.Prefs) {
 	}
 	prefs.Archived = newest(prefs.Archived, maxAgentChoices)
 	prefs.Unarchived = newest(prefs.Unarchived, maxAgentChoices)
+	prefs.Seen = newest(prefs.Seen, maxSeen)
 }
 
 func newest(times map[string]int64, keep int) map[string]int64 {
@@ -327,6 +356,7 @@ func clonePrefs(prefs protocol.Prefs) protocol.Prefs {
 	}
 	out.Archived = mergeTimes(nil, prefs.Archived)
 	out.Unarchived = mergeTimes(nil, prefs.Unarchived)
+	out.Seen = mergeTimes(nil, prefs.Seen)
 	return out
 }
 

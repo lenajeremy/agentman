@@ -19,10 +19,25 @@ export function needsAnswer(session: Session): boolean {
 export type Seen = { since: number; seen: Record<string, number> };
 
 /** Finished something the user hasn't looked at: done for now (not
- *  working, not asking, not ended) and active since they last saw it. */
-export function hasNews(seen: Seen, key: string, session: Session): boolean {
+ *  working, not asking, not ended) and active since they last saw it, here
+ *  or, in `shared`, on any of their apps. */
+export function hasNews(seen: Seen, key: string, session: Session, shared?: number): boolean {
   if (session.state !== "idle" || needsAnswer(session)) return false;
-  return session.lastActivityAt > (seen.seen[key] ?? seen.since);
+  return session.lastActivityAt > Math.max(seen.seen[key] ?? seen.since, shared ?? 0);
+}
+
+/** What to tell the Mac was seen: agents done for now, each with the
+ *  activity it had, past what the Mac keeps already. A working one is left
+ *  out: news is only ever what an idle agent did, and it would be told at
+ *  every step. */
+export function seenToTell(sessions: Session[], kept: Record<string, number> | undefined): Record<string, number> {
+  const seen: Record<string, number> = {};
+  for (const session of sessions) {
+    if (session.state !== "idle" || !session.lastActivityAt) continue;
+    if (session.lastActivityAt <= (kept?.[session.id] ?? 0)) continue;
+    seen[session.id] = session.lastActivityAt;
+  }
+  return seen;
 }
 
 /** Today's parts: asking, ready to review, working, and the rest, idle:

@@ -90,6 +90,7 @@ export default function NewTask() {
   const [menu, setMenu] = useState<"project" | "agent" | null>(null);
   const [trees, setTrees] = useState<Worktree[]>([]);
   const [chipsHeight, setChipsHeight] = useState(0);
+  const [recalled, setRecalled] = useState(false);
 
   // How the last task was set up, unless a project's New task named one.
   useEffect(() => {
@@ -101,7 +102,8 @@ export default function NewTask() {
         if (typeof saved.onACopy === "boolean") setOnACopy(saved.onACopy);
         if (!folderParam && saved.path) setPath((current) => current || saved.path || "");
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setRecalled(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const remember = (next: { kind?: LaunchKind; path?: string; onACopy?: boolean }) => {
@@ -151,6 +153,12 @@ export default function NewTask() {
     }
     return [...seen.values()].sort((a, b) => b.at - a.at).slice(0, 8);
   }, [store.sessions]);
+  // Nothing remembered or named: the project an agent last worked in, so
+  // a task can start without choosing.
+  useEffect(() => {
+    if (!recalled || path || projects.length === 0) return;
+    setPath(launchPath(projects[0].folder));
+  }, [recalled, path, projects]);
   // A recent project's own name and picture, when it is one; else the
   // folder's name.
   const chosen = projects.find((project) => launchPath(project.folder) === path);

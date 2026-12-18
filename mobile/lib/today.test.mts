@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ARCHIVE_AFTER, colourIndex, hasNews, isArchived, pinnedFirst, projectGroups, projectName, projectTitle, todayParts, when, type Seen } from "./today.ts";
+import { ARCHIVE_AFTER, colourIndex, hasNews, isArchived, pinnedFirst, projectGroups, projectName, projectTitle, seenToTell, todayParts, when, type Seen } from "./today.ts";
 import type { Session } from "./protocol.ts";
 
 const now = new Date(2026, 11, 1, 15, 0).getTime();
@@ -53,6 +53,29 @@ test("an agent is news until it is seen as it is", () => {
   assert.equal(hasNews(seen, "b", session({ lastActivityAt: now - 11 * hour })), false, "before tracking began");
   assert.equal(hasNews(seen, "b", session({ state: "busy" })), false, "working isn't done");
   assert.equal(hasNews(seen, "b", session({ state: "waiting_input" })), false, "asking isn't done");
+});
+
+test("an agent seen on any app is no news here", () => {
+  const seen: Seen = { since: now - 10 * hour, seen: {} };
+  const done = session({ id: "a", lastActivityAt: now - hour });
+  assert.equal(hasNews(seen, "mac:a", done), true, "not seen anywhere");
+  assert.equal(hasNews(seen, "mac:a", done, now - hour), false, "seen on the Mac as it is");
+  assert.equal(hasNews(seen, "mac:a", done, now - 2 * hour), true, "seen on the Mac before it last finished");
+  const here: Seen = { since: now - 10 * hour, seen: { "mac:a": now - hour } };
+  assert.equal(hasNews(here, "mac:a", done, now - 2 * hour), false, "seen here, whatever the Mac kept");
+});
+
+test("only what an idle agent did since the Mac last heard is told", () => {
+  const sessions = [
+    session({ id: "done", lastActivityAt: now - hour }),
+    session({ id: "told", lastActivityAt: now - hour }),
+    session({ id: "busy", state: "busy", lastActivityAt: now - 1000 }),
+    session({ id: "asking", state: "waiting_input", lastActivityAt: now - 1000 }),
+    session({ id: "quiet", lastActivityAt: 0 }),
+  ];
+  assert.deepEqual(seenToTell(sessions, { told: now - hour }), { done: now - hour });
+  assert.deepEqual(seenToTell(sessions, undefined), { done: now - hour, told: now - hour });
+  assert.deepEqual(seenToTell([session({ id: "done", lastActivityAt: now - 2 * hour })], { done: now - hour }), {}, "an older look");
 });
 
 test("projects group a repository's worktrees and folders, by name", () => {

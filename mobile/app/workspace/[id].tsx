@@ -135,14 +135,16 @@ export default function WorkspaceScreen() {
   const { active } = useFleet();
   const seenAt = session?.lastActivityAt;
   useFocusEffect(useCallback(() => {
-    if (session && active) markSeen(active, session);
+    if (session && active) markSeen(active, session, store);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, session?.id, seenAt]));
+  }, [active, session?.id, seenAt, Boolean(store.prefs)]));
 
   // Review: what Agentman made of the work, the branch, and committing it.
   const brief = useManager().briefs[sessionId];
   const sessionReview = useSessionReview(sessionId);
-  const [reviewMode, setReviewMode] = useState<ReviewMode>("guide");
+  // The changes themselves at once; the guide first only when one is
+  // already written, rather than "Preparing" while it is.
+  const [reviewMode, setReviewMode] = useState<ReviewMode>(() => (sessionReview.guide ? "guide" : "diff"));
   const [filterOpen, setFilterOpen] = useState(false);
   const [commitSheetOpen, setCommitSheetOpen] = useState(false);
   const [guide, setGuide] = useState<ReviewGuide | null>(null);

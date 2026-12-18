@@ -868,6 +868,9 @@ export interface Prefs {
   /** When an agent was archived, or brought back, by hand: ms since 1970. */
   archived?: Record<string, number>;
   unarchived?: Record<string, number>;
+  /** Each agent's lastActivityAt when the user last looked at it on any of
+   *  their apps (Mac 0.55.0 and later): what it finished since is news. */
+  seen?: Record<string, number>;
 }
 
 /** A choice about one agent, on change_prefs. */
@@ -892,6 +895,8 @@ export interface PrefsChange {
   /** An agent pinned, unpinned, archived or brought back. */
   sessionId?: string;
   choice?: AgentChoice;
+  /** Agents looked at, each with the lastActivityAt it had then. */
+  seen?: Record<string, number>;
 }
 
 /** A project's picture, on project_picture: base64 and its type. */
@@ -1425,7 +1430,7 @@ export function decodePrefs(value: unknown): Prefs | null {
     }
     return out;
   };
-  return { projects, pinned, archived: times(value.archived), unarchived: times(value.unarchived) };
+  return { projects, pinned, archived: times(value.archived), unarchived: times(value.unarchived), seen: times(value.seen) };
 }
 
 /** Validate a daemon event, including its nested session/message data. */

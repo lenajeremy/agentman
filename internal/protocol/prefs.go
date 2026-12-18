@@ -34,6 +34,11 @@ type Prefs struct {
 	// again; brought back holds until it next goes quiet for long.
 	Archived   map[string]int64 `json:"archived,omitempty"`
 	Unarchived map[string]int64 `json:"unarchived,omitempty"`
+	// Seen is how far along each agent was, its LastActivityAt in
+	// milliseconds, when the user last looked at it on any of their apps:
+	// one that has finished something since is news. Kept for the newest
+	// agents only.
+	Seen map[string]int64 `json:"seen,omitempty"`
 	// Seeded is true once the Mac app's own prefs were brought over.
 	Seeded bool `json:"seeded,omitempty"`
 }
@@ -62,6 +67,9 @@ type PrefsChange struct {
 	// "unarchive".
 	SessionID string `json:"sessionId,omitempty"`
 	Choice    string `json:"choice,omitempty"`
+	// Seen are agents the user looked at, each with the LastActivityAt it
+	// had then; an earlier look than the one kept changes nothing.
+	Seen map[string]int64 `json:"seen,omitempty"`
 }
 
 // PictureContent is a picture's bytes, base64, and its type: "png",
