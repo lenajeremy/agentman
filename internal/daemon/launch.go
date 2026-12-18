@@ -144,6 +144,7 @@ func (d *Daemon) startLocalSession(ctx context.Context, req protocol.Request) (s
 	if err != nil {
 		return "", err
 	}
+	d.place(dir)
 	d.mu.Lock()
 	d.launches[req.ClientID] = id
 	d.mu.Unlock()

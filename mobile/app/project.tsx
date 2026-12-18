@@ -9,7 +9,7 @@ import { MotionPressable } from "../components/MotionPressable";
 import { AgentLine } from "../components/home/AgentLine";
 import { AgentTile } from "../components/home/AgentTile";
 import { useChangeTotals } from "../components/home/changeTotals";
-import { GlassButton, GlassMenu, type MenuChoice } from "../components/home/Glass";
+import { GlassButton, GlassMenu, pickOne, type MenuChoice } from "../components/home/Glass";
 import { ProjectMark } from "../components/home/ProjectTile";
 import { CardList, Row, SectionHeading, useOpenAgent, type FleetRow } from "../components/home/Rows";
 import { TopFade } from "../components/home/TopFade";
@@ -18,6 +18,7 @@ import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
 import { agentOrder, colourIndex, isArchived, pinnedFirst, projectFolder, projectName, projectTitle, when } from "../lib/today";
+import { spaceOf } from "../lib/spaces";
 
 /**
  * A project: its agents at work now, and those that worked in it before,
@@ -126,6 +127,14 @@ export default function Project() {
       "plain-text",
       name,
     );
+  // Which space it is in, as on the Mac: a project is in one at most.
+  const spaces = host.store.prefs?.spaces ?? [];
+  const moveTo = (project: string, space: string, said: string) => {
+    if ((own?.space ?? "") === space) return;
+    host.store
+      .changePrefs({ project, space })
+      .catch((error) => failed(space ? `Couldn't move ${name} to ${said}` : `Couldn't take ${name} out of ${said}`, error));
+  };
   const setHidden = (project: string, hidden: boolean) => {
     host.store
       .changePrefs({ project, hidden })
@@ -155,7 +164,26 @@ export default function Project() {
               },
             }]
           : []),
-      ], [
+      ],
+      // Names alone, so they start in line: iOS draws no emoji in a
+      // menu's icon column.
+      spaces.length > 0
+        ? pickOne([
+            ...spaces.map((space) => ({
+              key: `space:${space.id}`,
+              label: space.name,
+              checked: own?.space === space.id,
+              onPress: () => moveTo(root, space.id, space.name),
+            })),
+            {
+              key: "no-space",
+              label: "No Space",
+              checked: !own?.space || !spaces.some((space) => space.id === own.space),
+              onPress: () => moveTo(root, "", spaceOf(host.store.prefs, root) || "its space"),
+            },
+          ])
+        : [],
+      [
         // Out of Projects, on the Mac too; its agents still reach Today.
         own?.hidden
           ? { key: "show", label: "Show Project", symbol: "eye", icon: "eye" as const, onPress: () => setHidden(root, false) }
@@ -187,7 +215,7 @@ export default function Project() {
             </Text>
           </View>
           <Text style={styles.path} numberOfLines={1} ellipsizeMode="head">
-            {[home, branch, fleet.hosts.length > 1 ? hostName(host, index) : "", own?.hidden ? "hidden" : ""].filter(Boolean).join(" · ")}
+            {[home, branch, fleet.hosts.length > 1 ? hostName(host, index) : "", root ? spaceOf(host.store.prefs, root) : "", own?.hidden ? "hidden" : ""].filter(Boolean).join(" · ")}
           </Text>
         </View>
         <View style={styles.feed}>

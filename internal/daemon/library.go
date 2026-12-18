@@ -42,6 +42,8 @@ type LibraryHooks struct {
 	Moved func(from, to string)
 	// Hidden reports whether the user hid a project.
 	Hidden func(project string) bool
+	// Added is told of a project the library takes in.
+	Added func(project string)
 }
 
 // libraryKeeper writes what runs into the library, sweep by sweep.
@@ -130,6 +132,11 @@ func (d *Daemon) keepLibrary(sessions map[string]protocol.Session, now time.Time
 		d.agentAlerts.move(move.From, move.To)
 		if k.hooks.Moved != nil {
 			k.hooks.Moved(move.From, move.To)
+		}
+	}
+	for _, project := range k.store.TakeAdded() {
+		if k.hooks.Added != nil {
+			k.hooks.Added(project)
 		}
 	}
 	if changed {

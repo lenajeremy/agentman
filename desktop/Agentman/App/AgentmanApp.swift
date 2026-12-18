@@ -111,6 +111,7 @@ struct AgentmanApp: App {
                     openWindow(id: "main")
                     store.showAway(since: store.away.last?.since ?? Date().addingTimeInterval(-3600))
                 }
+                SpaceCommands()
             }
         }
 

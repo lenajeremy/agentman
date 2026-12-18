@@ -381,6 +381,9 @@ func runServe(ctx context.Context, args []string) error {
 	prefs.OnChange(func(changed protocol.Prefs) {
 		_ = sink.Send(protocol.Event{Type: protocol.EvtPrefs, Prefs: &changed})
 	})
+	// Agents outside the space the user is in keep quiet.
+	agent.SetQuiet(prefs.Quiet)
+	agent.SetPlace(prefs.Place)
 	// A request that takes a while is named in the log, so a daemon that
 	// seems stuck can be read rather than restarted blind.
 	daemon.Logf = func(format string, args ...any) {
@@ -418,6 +421,8 @@ func runServe(ctx context.Context, args []string) error {
 				Hidden: func(project string) bool {
 					return prefs.Prefs().Projects[project].Hidden
 				},
+				// A new project goes in the space the user is in.
+				Added: prefs.Place,
 			})
 		}
 	}

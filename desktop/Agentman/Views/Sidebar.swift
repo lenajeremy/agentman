@@ -53,7 +53,8 @@ struct Sidebar: View {
         let filter = store.projectFilter
         // Unfiltered, every project at work but the hidden; filtered, the
         // one, hidden or not, with what ran there before.
-        let groups = live.filter { !prefs.hidden.contains($0.id) }
+        // ...and, in a space, only its projects.
+        let groups = live.filter { !prefs.hidden.contains($0.id) && prefs.inSpace($0.id) }
         let chosen = filter.map { filter in
             live.first { $0.id == filter.id }
                 ?? ProjectGroup(id: filter.id, name: ProjectGroups.project(of: filter.folder).name, folder: filter.folder,
@@ -170,7 +171,9 @@ struct Sidebar: View {
             }
         }
         .overlay {
-            if store.sessions.isEmpty, live.isEmpty, store.status == .connected, filter == nil {
+            if let space = prefs.space, groups.isEmpty, filter == nil, store.sessionsLoaded {
+                EmptySpace(space: space)
+            } else if store.sessions.isEmpty, live.isEmpty, store.status == .connected, filter == nil {
                 if Look.site {
                     EmptySidebar { store.selection = .newAgent }
                         .padding(.top, 90)
@@ -209,6 +212,15 @@ struct Sidebar: View {
         DropMenuRow("Choose Picture…", glyph: .image) { prefs.choosePicture(for: group.id) }
         if prefs.icons[group.id] != nil {
             DropMenuRow("Remove Picture", glyph: .trash, role: .destructive) { prefs.removePicture(of: group.id) }
+        }
+        if !prefs.spaces.isEmpty {
+            DropMenuSection("Space")
+            ForEach(prefs.spaces) { space in
+                DropMenuRow(title: space.name, checked: prefs.spaceOf[group.id] == space.id, icon: {
+                    SpaceMark(space: space, size: 13)
+                }) { prefs.move(group.id, to: space.id) }
+            }
+            DropMenuRow("No Space", symbol: "circle.dashed", checked: prefs.spaceOf[group.id] == nil) { prefs.move(group.id, to: "") }
         }
         DropMenuSection("Visibility")
         DropMenuToggle(
@@ -1170,10 +1182,23 @@ struct ConnectionFooter: View {
     var body: some View {
         if quiet {
             // All well: nothing to say, so only the two buttons.
-            HStack(spacing: 6) {
-                SettingsButton()
-                UsageButton()
-                Spacer()
+            // The spaces beside the two buttons, or on a line above them
+            // when there are more than fit there.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    SettingsButton()
+                    UsageButton()
+                    Spacer(minLength: 10)
+                    SpaceSwitcher()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    SpaceSwitcher(scrolls: true)
+                    HStack(spacing: 6) {
+                        SettingsButton()
+                        UsageButton()
+                        Spacer()
+                    }
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1195,6 +1220,21 @@ struct ConnectionFooter: View {
     }
 
     private var status: some View {
+        VStack(spacing: 0) {
+            if !ProjectPrefs.shared.spaces.isEmpty {
+                SpaceSwitcher(scrolls: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
+            }
+            statusLine
+        }
+        // Its own ground, so the list ends above it instead of running under.
+        .background(Palette.sidebar)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+    }
+
+    private var statusLine: some View {
         HStack(spacing: 7) {
             if store.setup.note == .updating {
                 Loader(size: 8)
@@ -1214,9 +1254,6 @@ struct ConnectionFooter: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        // Its own ground, so the list ends above it instead of running under.
-        .background(Palette.sidebar)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
         .contentShape(Rectangle())
         // A setup that didn't work is explained in Settings, with what to
         // do; an update to match am serve is Sparkle's to show.

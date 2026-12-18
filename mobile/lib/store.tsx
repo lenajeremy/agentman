@@ -16,6 +16,8 @@ import {
   ConnectionState,
   Credentials,
 } from "./client";
+import { quietIn } from "./spaces";
+import { projectFolder } from "./today";
 import {
   applyAgentActionResult,
   applyPendingSendResult,
@@ -580,6 +582,10 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
   // Mac is away.
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [prefsOutdated, setPrefsOutdated] = useState(false);
+  // For alerts this phone shows itself: agents outside the space the user
+  // is in keep quiet, as the Mac keeps them quiet in its pushes.
+  const prefsRef = useRef<Prefs | null>(null);
+  prefsRef.current = prefs;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
   useEffect(() => {
@@ -693,7 +699,10 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         }
         const alerts = reconcileQuestionAlerts(announcedQuestions.current, list);
         announcedQuestions.current = alerts.announced;
-        for (const session of alerts.newlyPending) notifyQuestion(session, notifyPrefsRef.current, agentmanOnRef.current, pushRegistration.current.active, scope);
+        for (const session of alerts.newlyPending) {
+          if (quietIn(prefsRef.current, projectFolder(session))) continue;
+          notifyQuestion(session, notifyPrefsRef.current, agentmanOnRef.current, pushRegistration.current.active, scope);
+        }
         setPending((current) => {
           const next = settleQueuedEchoes(
             clearQueuedForSessionTransitions(current, previous, list),
@@ -724,7 +733,9 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         if (!updated) break;
         const alert = updateQuestionAlerts(announcedQuestions.current, updated);
         announcedQuestions.current = alert.announced;
-        if (alert.newlyPending) notifyQuestion(alert.newlyPending, notifyPrefsRef.current, agentmanOnRef.current, pushRegistration.current.active, scope);
+        if (alert.newlyPending && !quietIn(prefsRef.current, projectFolder(alert.newlyPending))) {
+          notifyQuestion(alert.newlyPending, notifyPrefsRef.current, agentmanOnRef.current, pushRegistration.current.active, scope);
+        }
         const previous = sessionsRef.current;
         const currentIndex = previous.findIndex((session) => session.id === updated.id);
         const next = currentIndex < 0
@@ -892,6 +903,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         // rejection here takes the whole screen down.
         if (
           Platform.OS !== "web" &&
+          !(current && quietIn(prefsRef.current, projectFolder(current))) &&
           shouldAlertOnPhone("finished", notifyPrefsRef.current, {
             appActive: AppState.currentState === "active",
             pushActive: pushRegistration.current.active,

@@ -871,6 +871,20 @@ export interface Prefs {
   /** Each agent's lastActivityAt when the user last looked at it on any of
    *  their apps (Mac 0.55.0 and later): what it finished since is news. */
   seen?: Record<string, number>;
+  /** The spaces projects are sorted into, in order (Mac 0.55.0 and
+   *  later); the one the user is in on every app ("" or none is every
+   *  space); and whether agents in other spaces notify too. */
+  spaces?: Space[];
+  space?: string;
+  notifyAllSpaces?: boolean;
+}
+
+/** A group of projects worked on together, such as Work or Personal. */
+export interface Space {
+  id: string;
+  name: string;
+  /** An emoji; none is the name's first letter. */
+  icon?: string;
 }
 
 /** A choice about one agent, on change_prefs. */
@@ -882,6 +896,8 @@ export interface ProjectPref {
   /** Its picture's name, which changes when it is replaced. */
   picture?: string;
   hidden?: boolean;
+  /** The space it is in; none is no space. */
+  space?: string;
 }
 
 /** One change to the prefs: a project's name ("" for its folder's), its
@@ -897,6 +913,11 @@ export interface PrefsChange {
   choice?: AgentChoice;
   /** Agents looked at, each with the lastActivityAt it had then. */
   seen?: Record<string, number>;
+  /** With project: the space it goes in ("" for none). */
+  space?: string;
+  /** The space the user goes into ("" for every space). */
+  enterSpace?: string;
+  notifyAllSpaces?: boolean;
 }
 
 /** A project's picture, on project_picture: base64 and its type. */
@@ -1416,6 +1437,7 @@ export function decodePrefs(value: unknown): Prefs | null {
       if (typeof raw.name === "string" && raw.name.trim()) pref.name = raw.name.trim().slice(0, 60);
       if (typeof raw.picture === "string" && /^[\w.-]{1,128}$/.test(raw.picture)) pref.picture = raw.picture;
       if (raw.hidden === true) pref.hidden = true;
+      if (typeof raw.space === "string" && /^[\w-]{1,64}$/.test(raw.space)) pref.space = raw.space;
       projects[project] = pref;
     }
   }
@@ -1430,7 +1452,22 @@ export function decodePrefs(value: unknown): Prefs | null {
     }
     return out;
   };
-  return { projects, pinned, archived: times(value.archived), unarchived: times(value.unarchived), seen: times(value.seen) };
+  const spaces: Space[] = [];
+  if (Array.isArray(value.spaces)) {
+    for (const raw of value.spaces.slice(0, 9)) {
+      if (!isRecord(raw) || typeof raw.id !== "string" || !/^[\w-]{1,64}$/.test(raw.id)) continue;
+      if (typeof raw.name !== "string" || !raw.name.trim()) continue;
+      const space: Space = { id: raw.id, name: raw.name.trim().slice(0, 60) };
+      if (typeof raw.icon === "string" && raw.icon.trim() && [...raw.icon].length <= 16) space.icon = raw.icon.trim();
+      spaces.push(space);
+    }
+  }
+  // In a space that is no longer there: every space.
+  const space = typeof value.space === "string" && spaces.some(({ id }) => id === value.space) ? value.space : "";
+  return {
+    projects, pinned, archived: times(value.archived), unarchived: times(value.unarchived), seen: times(value.seen),
+    spaces, space, notifyAllSpaces: value.notifyAllSpaces === true,
+  };
 }
 
 /** Validate a daemon event, including its nested session/message data. */

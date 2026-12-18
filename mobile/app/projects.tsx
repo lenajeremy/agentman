@@ -16,7 +16,8 @@ import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
-import { isArchived, pinnedFirst, projectGroups, projectTitle } from "../lib/today";
+import { isArchived, pinnedFirst, projectFolder, projectGroups, projectTitle } from "../lib/today";
+import { currentSpace, inSpace } from "../lib/spaces";
 
 /**
  * Projects: every project with agents in it, and its agents under it. A
@@ -32,10 +33,13 @@ export default function Projects() {
   const bottom = useBottomSpace();
   const open = useOpenAgent();
   const { rows: every, multiDevice, anyOnline } = useFleetRows();
+  // In a space, its projects only, as on the home screen.
+  const space = currentSpace(fleet.hosts.map((host) => ({ id: host.id, prefs: host.store.prefs })), fleet.active);
   // One Mac's projects, when the filter picks one.
   const rows = useMemo(
-    () => (fleet.filter ? every.filter((row) => row.host.id === fleet.filter) : every),
-    [every, fleet.filter],
+    () => (fleet.filter ? every.filter((row) => row.host.id === fleet.filter) : every)
+      .filter((row) => inSpace(row.host.store.prefs, projectFolder(row.session), space)),
+    [every, fleet.filter, space],
   );
   const { isNews } = useSeen();
   const [refreshing, setRefreshing] = useState(false);
@@ -158,6 +162,7 @@ export default function Projects() {
         <ScreenHeader
           onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
           title="Projects"
+          subtitle={space ? `In ${space}` : undefined}
           menu={<GlassMenu icon="filter" label="Filter projects" title="Filter projects" groups={menu} top={64} />}
           actions={[{ icon: "search", label: "Search", onPress: () => router.push("/search") }]}
         />
@@ -228,11 +233,13 @@ export default function Projects() {
                 </>
               ) : (
                 <>
-                  <Text style={styles.emptyTitle}>{filtered ? `Nothing on ${filtered}` : "No projects yet"}</Text>
+                  <Text style={styles.emptyTitle}>{filtered ? `Nothing on ${filtered}` : space ? `Nothing in ${space} yet` : "No projects yet"}</Text>
                   <Text style={styles.emptyDetail}>
                     {filtered
                       ? "No active agents on this Mac. Use the filter above to see other Macs."
-                      : "Projects appear here once an agent runs in them. Tap + to start one."}
+                      : space
+                        ? `A task you start while you're in it goes into it. To add a project, open it from All spaces and choose ${space} in its menu.`
+                        : "Projects appear here once an agent runs in them. Tap + to start one."}
                   </Text>
                 </>
               )}

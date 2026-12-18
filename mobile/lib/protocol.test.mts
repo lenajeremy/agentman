@@ -624,14 +624,18 @@ test("the Mac's project prefs are read, with anything malformed left out", () =>
     archived: {},
     unarchived: {},
     seen: {},
+    spaces: [],
+    space: "",
+    notifyAllSpaces: false,
   });
   assert.equal(decodeDaemonEvent({ type: "prefs" }), null);
   // An older Mac's empty prefs are no prefs set.
-  assert.deepEqual(decodeDaemonEvent({ type: "prefs", prefs: {} })?.prefs, { projects: {}, pinned: [], archived: {}, unarchived: {}, seen: {} });
+  assert.deepEqual(decodeDaemonEvent({ type: "prefs", prefs: {} })?.prefs,
+    { projects: {}, pinned: [], archived: {}, unarchived: {}, seen: {}, spaces: [], space: "", notifyAllSpaces: false });
   // Archives, bring-backs and looks are times; anything else is left out.
   assert.deepEqual(
     decodeDaemonEvent({ type: "prefs", prefs: { archived: { "claude:a": 5, "claude:b": "soon" }, unarchived: { "claude:c": 9 }, seen: { "claude:d": 7, "claude:e": null } } })?.prefs,
-    { projects: {}, pinned: [], archived: { "claude:a": 5 }, unarchived: { "claude:c": 9 }, seen: { "claude:d": 7 } },
+    { projects: {}, pinned: [], archived: { "claude:a": 5 }, unarchived: { "claude:c": 9 }, seen: { "claude:d": 7 }, spaces: [], space: "", notifyAllSpaces: false },
   );
 });
 

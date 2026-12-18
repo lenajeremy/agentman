@@ -296,3 +296,25 @@ func TestANewerAgentmansLibraryIsLeftAlone(t *testing.T) {
 		t.Fatalf("set aside: %v", aside)
 	}
 }
+
+// A project first seen, or seen again after the user took it off, is told
+// once, so it can be put in the space the user is in.
+func TestNewProjectsAreToldOnce(t *testing.T) {
+	s := openAt(t, filepath.Join(t.TempDir(), "library.db"))
+	defer s.Close()
+	observe(t, s, at(0), running("claude:1", "claude:1", "/work/app", at(0)))
+	if added := s.TakeAdded(); len(added) != 1 || added[0] != "/work/app" {
+		t.Fatalf("first seen: %v", added)
+	}
+	observe(t, s, at(30), running("claude:1", "claude:1", "/work/app", at(30)))
+	if added := s.TakeAdded(); len(added) != 0 {
+		t.Fatalf("seen again: %v", added)
+	}
+	if err := s.RemoveProject("/work/app", at(31)); err != nil {
+		t.Fatal(err)
+	}
+	observe(t, s, at(32), running("claude:1", "claude:1", "/work/app", at(32)))
+	if added := s.TakeAdded(); len(added) != 1 {
+		t.Fatalf("used again after being taken off: %v", added)
+	}
+}
