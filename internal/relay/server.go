@@ -42,6 +42,11 @@ const (
 	// an unbounded transcript in the relay.
 	outboundQueueSize     = 16
 	maxOutboundQueueBytes = 8 << 20
+	// A daemon's queue holds its phones' requests, which are small and come
+	// in bursts: a home screen asks about every finished agent at once. At
+	// 16, one phone's burst cut the Mac off from every phone, which then
+	// said it was offline. The byte budget above still bounds it.
+	daemonQueueSize = 256
 	// pingInterval keeps NAT and load-balancer idle timers from silently
 	// dropping a connection that is simply quiet — common on mobile networks.
 	pingInterval = 30 * time.Second
@@ -494,6 +499,11 @@ func newWSConn(ws websocketWriter) *wsConn {
 	return newWSConnWithQueue(ws, outboundQueueSize)
 }
 
+// newDaemonConn is a daemon's connection, with room for its phones' bursts.
+func newDaemonConn(ws websocketWriter) *wsConn {
+	return newWSConnWithQueue(ws, daemonQueueSize)
+}
+
 func newWSConnWithQueue(ws websocketWriter, capacity int) *wsConn {
 	c := &wsConn{
 		ws:       ws,
@@ -642,7 +652,7 @@ func (s *Server) handleDaemon(w http.ResponseWriter, r *http.Request) {
 	// A daemon publishes history pages and session snapshots legitimately
 	// far larger than any app request, and seals them.
 	ws.SetReadLimit(maxDaemonFrame)
-	conn := newWSConn(ws)
+	conn := newDaemonConn(ws)
 	defer conn.Close()
 
 	if s.beforeDaemonRegistered != nil {

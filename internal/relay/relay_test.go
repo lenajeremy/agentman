@@ -342,6 +342,28 @@ func TestWSConnPreservesQueuedFrameOrder(t *testing.T) {
 	}
 }
 
+// A phone asking about many agents at once must not cut its Mac off.
+func TestDaemonConnTakesABurstOfRequests(t *testing.T) {
+	gate := make(chan struct{})
+	socket := newRecordingSocket(gate, nil)
+	conn := newDaemonConn(socket)
+	defer conn.Close()
+
+	request := []byte(`{"v":2,"id":"r","to":"daemon","payload":{"type":"fetch_messages","sessionId":"claude:x","limit":12}}`)
+	for i := 0; i < 200; i++ {
+		if err := conn.Send(request); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+	}
+	select {
+	case <-socket.closed:
+		t.Fatal("a burst of requests closed the daemon's connection")
+	default:
+	}
+	close(gate)
+	waitForFrames(t, socket, 200)
+}
+
 func TestWSConnClosesAtOutboundByteBudget(t *testing.T) {
 	gate := make(chan struct{})
 	socket := newRecordingSocket(gate, nil)

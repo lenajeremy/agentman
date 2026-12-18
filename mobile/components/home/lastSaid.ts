@@ -2,12 +2,15 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
 
 import type { Message } from "../../lib/protocol";
+import { inTurn } from "../../lib/inTurn";
 import { lastSaid, oneLine } from "../../lib/said";
 import type { FleetRow } from "./Rows";
 
 /** What each agent said last, by row and its last activity: asked once per
  *  finished turn. Null when it said nothing. */
 const known = new Map<string, string | null>();
+/** Asked and not answered yet: not asked again meanwhile. */
+const asking = new Set<string>();
 const listeners = new Set<() => void>();
 const stamp = (row: FleetRow) => `${row.key}\0${row.session.lastActivityAt}`;
 
@@ -50,15 +53,15 @@ export function useLastSaid(rows: FleetRow[]): (row: FleetRow) => string | undef
       listeners.delete(listener);
     };
   }, []);
-  const wanted = rows.filter((row) => row.host.store.daemonOnline && !known.has(stamp(row)));
+  const wanted = rows.filter((row) => row.host.store.daemonOnline && !known.has(stamp(row)) && !asking.has(stamp(row)));
   const key = wanted.map(stamp).join("\n");
   useEffect(() => {
     if (wanted.length === 0) return;
     let current = true;
     for (const row of wanted) {
       const asked = stamp(row);
-      void row.host.store
-        .ask({ type: "fetch_messages", sessionId: row.session.id, limit: 12 })
+      asking.add(asked);
+      void inTurn(() => row.host.store.ask({ type: "fetch_messages", sessionId: row.session.id, limit: 12 }))
         .then((event) => {
           const messages: Message[] = event.page?.messages ?? [];
           learn(asked, lastSaid(messages));
@@ -66,7 +69,8 @@ export function useLastSaid(rows: FleetRow[]): (row: FleetRow) => string | undef
         })
         .catch(() => {
           // Asked again next time Today shows it.
-        });
+        })
+        .finally(() => asking.delete(asked));
     }
     return () => {
       current = false;
