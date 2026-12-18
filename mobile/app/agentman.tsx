@@ -16,35 +16,35 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AgentIcon } from "../../components/AgentIcon";
-import { AttachmentStrip } from "../../components/AttachmentStrip";
-import { BrandMark } from "../../components/BrandMark";
-import { HarnessPickerSheet } from "../../components/HarnessPickerSheet";
-import { ManagerCardView } from "../../components/ManagerCards";
-import { Markdown } from "../../components/Markdown";
-import { MotionPressable } from "../../components/MotionPressable";
-import { SwipeToDismiss } from "../../components/SwipeToDismiss";
-import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../../components/ScrollToLatest";
-import { SeenImage } from "../../components/SeenImage";
-import { Thinking } from "../../components/Thinking";
-import { VoiceButton } from "../../components/VoiceButton";
-import { useStyles, useTheme } from "../../lib/appearance";
-import { hostName, useFleet } from "../../lib/fleet";
-import { useManager } from "../../lib/manager";
-import { chatItems, type ChatItem } from "../../lib/manager-feed";
-import { modelName } from "../../lib/manager-models";
-import { harnessIconKind, harnessLabel } from "../../lib/review-guide";
-import type { ManagerEntry, ManagerSchedule } from "../../lib/protocol";
-import { useStore } from "../../lib/store";
-import { font, Palette, radius, size, space, scaled } from "../../lib/theme";
-import { useAttachments } from "../../lib/use-attachments";
-import { chooseImageSource } from "../../lib/image-source-sheet";
-import { addSpoken } from "../../lib/voice";
-import { ScreenHeader } from "../../components/home/Rows";
-import { projectFolder, projectTitle } from "../../lib/today";
-import { useKeyboardShown, useTabBarSpace } from "../../components/home/tabSpace";
-import { addPastedImagesListener, pasteTakesImages } from "../../modules/image-paste";
-import { StickerOnDots, edged, heading } from "../../components/Brand";
+import { AgentIcon } from "../components/AgentIcon";
+import { AttachmentStrip } from "../components/AttachmentStrip";
+import { BrandMark } from "../components/BrandMark";
+import { HarnessPickerSheet } from "../components/HarnessPickerSheet";
+import { ManagerCardView } from "../components/ManagerCards";
+import { Markdown } from "../components/Markdown";
+import { MotionPressable } from "../components/MotionPressable";
+import { SwipeToDismiss } from "../components/SwipeToDismiss";
+import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../components/ScrollToLatest";
+import { SeenImage } from "../components/SeenImage";
+import { Thinking } from "../components/Thinking";
+import { VoiceButton } from "../components/VoiceButton";
+import { useStyles, useTheme } from "../lib/appearance";
+import { hostName, useFleet } from "../lib/fleet";
+import { useManager } from "../lib/manager";
+import { chatItems, type ChatItem } from "../lib/manager-feed";
+import { modelName } from "../lib/manager-models";
+import { harnessIconKind, harnessLabel } from "../lib/review-guide";
+import type { ManagerEntry, ManagerSchedule } from "../lib/protocol";
+import { useStore } from "../lib/store";
+import { font, Palette, radius, size, space, scaled } from "../lib/theme";
+import { useAttachments } from "../lib/use-attachments";
+import { chooseImageSource } from "../lib/image-source-sheet";
+import { addSpoken } from "../lib/voice";
+import { ScreenHeader } from "../components/home/Rows";
+import { projectFolder, projectTitle } from "../lib/today";
+import { useKeyboardShown } from "../components/home/tabSpace";
+import { addPastedImagesListener, pasteTakesImages } from "../modules/image-paste";
+import { StickerOnDots, edged, heading } from "../components/Brand";
 
 /**
  * The conversation with Agentman: the one place to ask what every agent is
@@ -67,8 +67,7 @@ function AgentmanScreen() {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const insets = useSafeAreaInsets();
-  // A tab now: its box sits over the tab bar, which steps aside for the keyboard.
-  const tabBarSpace = useTabBarSpace();
+  // Its box sits over the home indicator, and on the keyboard when it is up.
   const keyboardShown = useKeyboardShown();
   const router = useRouter();
   const fleet = useFleet();
@@ -161,6 +160,7 @@ function AgentmanScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScreenHeader
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
         title="Agentman"
         subtitle={!reachable
           ? deviceLabel ? `Waiting for ${deviceLabel}` : "Waiting for your Mac"
@@ -230,7 +230,7 @@ function AgentmanScreen() {
       </View>
 
       <View
-        style={[styles.composer, { paddingBottom: keyboardShown ? space.sm : tabBarSpace - 6 }]}
+        style={[styles.composer, { paddingBottom: keyboardShown ? space.sm : Math.max(insets.bottom, space.sm) }]}
         onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
       >
         {manager.problem ? <Text style={styles.problem}>{manager.problem}</Text> : null}

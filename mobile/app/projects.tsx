@@ -4,19 +4,19 @@ import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AgentLine } from "../../components/home/AgentLine";
-import { AgentTile } from "../../components/home/AgentTile";
-import { useChangeTotals } from "../../components/home/changeTotals";
-import { GlassMenu, type MenuChoice } from "../../components/home/Glass";
-import { ProjectMark } from "../../components/home/ProjectTile";
-import { CardList, Row, ScreenHeader, SectionHeading, useFleetRows, useOpenAgent } from "../../components/home/Rows";
-import { useTabBarSpace } from "../../components/home/tabSpace";
-import { TopFade } from "../../components/home/TopFade";
-import { useStyles, useTheme } from "../../lib/appearance";
-import { hostName, useFleet } from "../../lib/fleet";
-import { useSeen } from "../../lib/seen";
-import { font, type Palette, scaled } from "../../lib/theme";
-import { isArchived, pinnedFirst, projectGroups, projectTitle } from "../../lib/today";
+import { AgentLine } from "../components/home/AgentLine";
+import { AgentTile } from "../components/home/AgentTile";
+import { useChangeTotals } from "../components/home/changeTotals";
+import { GlassMenu, type MenuChoice } from "../components/home/Glass";
+import { ProjectMark } from "../components/home/ProjectTile";
+import { CardList, Row, ScreenHeader, SectionHeading, useFleetRows, useOpenAgent } from "../components/home/Rows";
+import { useBottomSpace } from "../components/home/tabSpace";
+import { TopFade } from "../components/home/TopFade";
+import { useStyles, useTheme } from "../lib/appearance";
+import { hostName, useFleet } from "../lib/fleet";
+import { useSeen } from "../lib/seen";
+import { font, type Palette, scaled } from "../lib/theme";
+import { isArchived, pinnedFirst, projectGroups, projectTitle } from "../lib/today";
 
 /**
  * Projects: every project with agents in it, and its agents under it. A
@@ -29,7 +29,7 @@ export default function Projects() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const fleet = useFleet();
-  const bottom = useTabBarSpace();
+  const bottom = useBottomSpace();
   const open = useOpenAgent();
   const { rows: every, multiDevice, anyOnline } = useFleetRows();
   // One Mac's projects, when the filter picks one.
@@ -156,6 +156,7 @@ export default function Projects() {
         }
       >
         <ScreenHeader
+          onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
           title="Projects"
           menu={<GlassMenu icon="filter" label="Filter projects" title="Filter projects" groups={menu} top={64} />}
           actions={[{ icon: "search", label: "Search", onPress: () => router.push("/search") }]}

@@ -3,44 +3,50 @@ import { useCallback, useEffect, useState } from "react";
 import { AccessibilityInfo, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Appear } from "../../components/Appear";
-import { MotionPressable } from "../../components/MotionPressable";
-import { SwipeToDismiss } from "../../components/SwipeToDismiss";
-import { AskBody } from "../../components/home/AskBody";
-import { AgentTile } from "../../components/home/AgentTile";
+import { Appear } from "../components/Appear";
+import { MotionPressable } from "../components/MotionPressable";
+import { SwipeToDismiss } from "../components/SwipeToDismiss";
+import { AskBody } from "../components/home/AskBody";
+import Feather from "@expo/vector-icons/Feather";
+
+import { AgentTile } from "../components/home/AgentTile";
+import { AgentmanRow } from "../components/home/AgentmanRow";
+import { GlassMenuPill, type MenuChoice } from "../components/home/Glass";
 import {
   CardList, Notice, Row, RowButton, ScreenHeader, SectionHeading,
   useFleetRows, useOpenAgent, type FleetRow,
-} from "../../components/home/Rows";
-import { forgetChangeTotals, useChangeTotals, type ChangeTotals } from "../../components/home/changeTotals";
-import { useLastSaid } from "../../components/home/lastSaid";
-import { useTabBarSpace } from "../../components/home/tabSpace";
-import { TopFade } from "../../components/home/TopFade";
-import { useStyles, useTheme } from "../../lib/appearance";
-import { useFleet } from "../../lib/fleet";
-import { markSeen, useSeen } from "../../lib/seen";
-import { useStore } from "../../lib/store";
-import { ago, font, type Palette, scaled } from "../../lib/theme";
-import { isArchived, pinnedFirst, projectFolder, projectTitle, todayParts, when } from "../../lib/today";
-import { useUpdates } from "../../lib/updates-context";
-import { folderName } from "../../lib/session-view";
+} from "../components/home/Rows";
+import { forgetChangeTotals, useChangeTotals, type ChangeTotals } from "../components/home/changeTotals";
+import { useLastSaid } from "../components/home/lastSaid";
+import { useBottomSpace } from "../components/home/tabSpace";
+import { TopFade } from "../components/home/TopFade";
+import { useStyles, useTheme } from "../lib/appearance";
+import { hostName, useFleet } from "../lib/fleet";
+import { markSeen, useSeen } from "../lib/seen";
+import { useStore } from "../lib/store";
+import { ago, font, type Palette, scaled } from "../lib/theme";
+import { isArchived, pinnedFirst, projectFolder, projectGroups, projectTitle, todayParts, when } from "../lib/today";
+import { useUpdates } from "../lib/updates-context";
+import { folderName } from "../lib/session-view";
 
 let promptedThisLaunch = false;
 
 /**
- * Today: what needs you, answered right here; what finished with changes to
- * look over; what is working; then the rest, idle, until they are archived,
- * those that finished something unseen marked. Ended and archived agents are
- * in their projects.
+ * The home screen, everything on it as the phone had it before tabs:
+ * Agentman, search, the projects and a new task at the top; then what needs
+ * you, answered right here; what finished with changes to look over; what
+ * is working; then the rest, idle, until they are archived, those that
+ * finished something unseen marked. Ended and archived agents are in their
+ * projects.
  */
-export default function Today() {
+export default function Home() {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const fleet = useFleet();
   const activeStore = useStore();
-  const bottom = useTabBarSpace();
+  const bottom = useBottomSpace();
   const open = useOpenAgent();
   // Its Review: what it changed, to look over and commit.
   const review = (row: FleetRow) => {
@@ -111,6 +117,41 @@ export default function Today() {
     return multiDevice ? `${project} · ${row.deviceName}` : project;
   };
   const nothing = parts.needsYou.length + parts.ready.length + parts.working.length === 0;
+  const newTask = () => {
+    const target = fleet.hosts.find((host) => host.id === fleet.active && host.store.daemonOnline) ??
+      fleet.hosts.find((host) => host.store.daemonOnline);
+    if (target) fleet.select(target.id);
+    router.push("/new-session");
+  };
+  // Agentman on each Mac that has it.
+  const agentmen = fleet.hosts
+    .map((host, index) => ({ host, name: hostName(host, index) }))
+    .filter(({ host }) => host.manager.supported);
+  // The projects agents are in, each opening its own page (its agents now
+  // and before, and a new task in it), and every project on Projects.
+  const groups = projectGroups(
+    rows.filter((row) => row.session.state !== "ended" && !isArchived(row.session, row.host.store.prefs)
+      && !row.host.store.prefs?.projects?.[projectFolder(row.session)]?.hidden),
+    (row) => row.host.id,
+    (row, folder) => projectTitle(row.host.store.prefs, folder),
+  );
+  const projectMenu: MenuChoice[][] = [
+    [
+      { key: "all", label: "All projects", checked: true, onPress: () => {} },
+      ...groups.map((group) => ({
+        key: group.key,
+        label: group.name,
+        detail: multiDevice ? `${group.rows.length} active · ${group.rows[0].deviceName}` : `${group.rows.length} active`,
+        symbol: "folder",
+        icon: "folder" as const,
+        onPress: () => router.push({
+          pathname: "/project",
+          params: { device: group.rows[0].host.id, folder: group.folder, colour: String(group.colour) },
+        }),
+      })),
+    ],
+    [{ key: "every", label: "Every project…", symbol: "square.grid.2x2", icon: "grid", onPress: () => router.push("/projects") }],
+  ];
   // Looked over, or not worth it: seen, on every app, without opening each.
   const reviewed = (list: FleetRow[]) => {
     for (const host of new Set(list.map((row) => row.host))) {
@@ -182,9 +223,9 @@ export default function Today() {
         }
       >
         <ScreenHeader
-          title="Today"
+          title="Agents"
           actions={[
-            { icon: "search", label: "Search", onPress: () => router.push("/search") },
+            ...(anyOnline ? [{ icon: "plus" as const, label: "New task", onPress: newTask }] : []),
             { icon: "settings", label: "Settings", onPress: () => router.push("/settings") },
           ]}
         />
@@ -206,6 +247,23 @@ export default function Today() {
               title={`${multiDevice ? "Your Macs are" : "Your Mac is"} offline${lastSeen(lastSeenAt)}`}
               detail="Your agents show here when it reconnects."
             />
+          ) : null}
+          <MotionPressable onPress={() => router.push("/search")} pressedScale={0.985} style={styles.search}
+            accessibilityRole="search" accessibilityLabel="Search agents and messages">
+            <Feather name="search" size={16} color={color.quiet} />
+            <Text style={styles.searchText} numberOfLines={1}>Search agents and messages</Text>
+          </MotionPressable>
+          {agentmen.length > 0 ? (
+            <CardList style={styles.agentman}>
+              {agentmen.map(({ host, name }) => (
+                <AgentmanRow key={host.id} host={host} deviceName={multiDevice ? name : undefined} />
+              ))}
+            </CardList>
+          ) : null}
+          {projectMenu[0].length > 1 ? (
+            <View style={styles.pills}>
+              <GlassMenuPill text="Projects" label="Projects" title="Open a project" groups={projectMenu} top={insets.top + 190} />
+            </View>
           ) : null}
 
           {parts.needsYou.length > 0 ? (
@@ -271,12 +329,7 @@ export default function Today() {
             <Calm
               agents={rows.length}
               onProjects={() => router.navigate("/projects")}
-              onStart={() => {
-                const target = fleet.hosts.find((host) => host.id === fleet.active && host.store.daemonOnline) ??
-                  fleet.hosts.find((host) => host.store.daemonOnline);
-                if (target) fleet.select(target.id);
-                router.push("/new-session");
-              }}
+              onStart={newTask}
             />
           ) : null}
 
@@ -437,6 +490,21 @@ const makeStyles = (c: Palette) =>
   StyleSheet.create({
     page: { flex: 1, backgroundColor: c.page },
     feed: { paddingHorizontal: 16 },
+    search: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      height: 44,
+      marginTop: 16,
+      paddingHorizontal: 16,
+      borderRadius: 22,
+      backgroundColor: c.card,
+      borderWidth: 1,
+      borderColor: c.cardEdge,
+    },
+    searchText: { flex: 1, ...font.sans, fontSize: scaled(15), color: c.quiet },
+    agentman: { marginTop: 12 },
+    pills: { flexDirection: "row", marginTop: 12, marginBottom: -4 },
     ask: {
       backgroundColor: c.card,
       borderWidth: 1,

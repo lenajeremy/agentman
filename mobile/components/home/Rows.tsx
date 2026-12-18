@@ -71,9 +71,12 @@ export function ScreenHeader({
   subtitle,
   actions,
   menu,
+  onBack,
 }: {
   title: string;
   subtitle?: string;
+  /** A screen opened from the home: the way back, before its title. */
+  onBack?(): void;
   actions?: { icon: Parameters<typeof GlassButton>[0]["icon"]; label: string; onPress(): void }[];
   /** A glass button with a menu, before the others. */
   menu?: ReactNode;
@@ -81,6 +84,7 @@ export function ScreenHeader({
   const styles = useStyles(makeStyles);
   return (
     <View style={styles.header}>
+      {onBack ? <GlassButton icon="chevron-left" iconSize={22} label="Back" onPress={onBack} /> : null}
       <View style={styles.headerText}>
         <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
           {title}

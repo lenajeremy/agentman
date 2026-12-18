@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import { Keyboard, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-/** The room a tab's screen leaves under its content for the tab bar. */
-export function useTabBarSpace(): number {
+/** The room a list leaves under its content: the home indicator's, and
+ *  a little more. */
+export function useBottomSpace(): number {
   const insets = useSafeAreaInsets();
-  return Math.max(insets.bottom - 4, 14) + 62 + 16;
+  return Math.max(insets.bottom, 14) + 24;
 }
 
-/** Whether the keyboard is up, as the tab bar goes under it. */
+/** Whether the keyboard is up. */
 export function useKeyboardShown(): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
