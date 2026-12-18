@@ -4,6 +4,7 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import { draftNamespace } from "../lib/draft-policy";
 import { useStyles } from "../lib/appearance";
 import { folderIconKey, folderIconNow, loadFolderIcon } from "../lib/folder-icons";
+import { inTurn } from "../lib/inTurn";
 import { folderName } from "../lib/session-view";
 import { useStore } from "../lib/store";
 import { font, Palette } from "../lib/theme";
@@ -24,7 +25,7 @@ export function useFolderIcon(sessionId: string, cwd: string, icon?: string): st
       return;
     }
     let live = true;
-    void loadFolderIcon(key, () => store.workspace(sessionId, "read_file", icon)).then((uri) => {
+    void loadFolderIcon(key, () => inTurn(() => store.workspace(sessionId, "read_file", icon))).then((uri) => {
       if (live) setPicture(uri);
     });
     return () => {

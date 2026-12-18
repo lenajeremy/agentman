@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useState } from "react";
 
+import { inTurn } from "../../lib/inTurn";
 import type { FleetRow } from "./Rows";
 
 /** What a task changed, in all: its files and the lines added and removed. */
@@ -11,6 +12,8 @@ export type ChangeTotals = { files: number; added: number; removed: number };
 const known = new Map<string, ChangeTotals>();
 /** Answers to ask for again, shown until the new one comes. */
 const stale = new Set<string>();
+/** Asked and not answered yet: not asked again meanwhile. */
+const asking = new Set<string>();
 /** Bumped when what is known changes outside a screen's own asking: kept
  *  answers read back, or forgetChangeTotals. */
 let round = 0;
@@ -77,7 +80,8 @@ export function useChangeTotals(rows: FleetRow[]): (row: FleetRow) => ChangeTota
       listeners.delete(listener);
     };
   }, []);
-  const wanted = rows.filter((row) => row.host.store.daemonOnline && (!known.has(stamp(row)) || stale.has(stamp(row))));
+  const wanted = rows.filter((row) =>
+    row.host.store.daemonOnline && !asking.has(stamp(row)) && (!known.has(stamp(row)) || stale.has(stamp(row))));
   const key = `${round}\n${wanted.map(stamp).join("\n")}`;
   useEffect(() => {
     if (wanted.length === 0) return;
@@ -85,8 +89,8 @@ export function useChangeTotals(rows: FleetRow[]): (row: FleetRow) => ChangeTota
     for (const row of wanted) {
       const asked = stamp(row);
       stale.delete(asked);
-      void row.host.store
-        .workspace(row.session.id, "list_changes")
+      asking.add(asked);
+      void inTurn(() => row.host.store.workspace(row.session.id, "list_changes"))
         .then((result) => {
           const changes = result.changes ?? [];
           learn(asked, {
@@ -103,7 +107,8 @@ export function useChangeTotals(rows: FleetRow[]): (row: FleetRow) => ChangeTota
             learn(asked, none);
             if (current) redraw((n) => n + 1);
           }
-        });
+        })
+        .finally(() => asking.delete(asked));
     }
     return () => {
       current = false;
