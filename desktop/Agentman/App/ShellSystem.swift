@@ -57,7 +57,7 @@ struct MacShell: ShellSystem {
         let script = """
         do shell script "/bin/mkdir -p " & quoted form of \(Self.quote(folder)) & " && /bin/ln -sfn " & \
         quoted form of \(Self.quote(target)) & " " & quoted form of \(Self.quote(link)) \
-        with prompt \(Self.quote("Agentman needs permission to install the am command in \(folder) for Terminal.")) \
+        with prompt \(Self.quote("Agentman is adding the am command to \(folder), so you can use it in Terminal. That folder belongs to the system, so macOS needs your password. Nothing else is changed.")) \
         with administrator privileges
         """
         return await MainActor.run {

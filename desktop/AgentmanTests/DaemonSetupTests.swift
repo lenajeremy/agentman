@@ -378,7 +378,7 @@ final class DaemonSetupTests: XCTestCase {
         let shell = FakeShell(path: [local, "/usr/bin"])
         let setup = setup(am: am, shell: shell, brew: home.appendingPathComponent("no-brew").path, local: local)
         await setup.lookAtShell()
-        XCTAssertTrue(setup.commandStatus().detail.hasSuffix("(requires administrator password)."), setup.commandStatus().detail)
+        XCTAssertTrue(setup.commandStatus().detail.hasSuffix("macOS asks for your password, because that folder belongs to the system."), setup.commandStatus().detail)
         await setup.installCommand()
         XCTAssertEqual(shell.links.map(\.admin), [true])
         XCTAssertTrue(setup.commandStatus().installed)
