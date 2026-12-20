@@ -44,6 +44,8 @@ import { KEEP_READING, ScrollToLatest, SCROLL_AWAY } from "../../components/Scro
 import { groupTools, latestTurn, turnSeconds } from "../../lib/toolgroups";
 import { readImage } from "../../lib/imagepath";
 import { sentMessageParts, splitSentMessage } from "../../lib/sentimages";
+import { splitSentContext } from "../../lib/sent-context";
+import { SentContextChips } from "../../components/SentContextChips";
 import { MotionPressable } from "../../components/MotionPressable";
 import { FolderInitials, FolderPicture, useFolderIcon } from "../../components/FolderBadge";
 import { Loader } from "../../components/Loader";
@@ -2605,11 +2607,16 @@ function SentMessage({
 }) {
   const styles = useStyles(makeStyles);
   const held = useHeldMessage();
+  // What the Mac sent along with it shows as chips, not pages of text.
+  const context = useMemo(() => splitSentContext(message), [message]);
   // Images sent with it show as pictures, not as the paths the agent got.
-  const { images, files, text } = useMemo(() => sentMessageParts(message, attached), [message, attached]);
+  const { images, files, text } = useMemo(() => sentMessageParts(context.text, attached), [context.text, attached]);
   const quoted = useMemo(() => parseQuotedMessage(text), [text]);
   return (
     <Appear enabled={fresh}>
+      {(context.handoff || context.references.length > 0) && (
+        <SentContextChips handoff={context.handoff} references={context.references} />
+      )}
       {images.length > 0 && <SentImages sessionId={sessionId} paths={images} />}
       {files.length > 0 && <SentFileChips paths={files} />}
       {/* The bubble itself is the target, so holding the space beside it does
