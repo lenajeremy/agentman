@@ -1273,9 +1273,10 @@ func (d *Daemon) HandleFrom(
 	// locked: that can take up to 30 seconds each, and Stop must not wait for
 	// it.
 	var attachmentPaths []string
-	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession) && len(req.UploadIDs) > 0 {
+	// A phone's switch to another agent brings its pictures the same way.
+	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession || req.Type == protocol.ReqSwitchAgent) && len(req.UploadIDs) > 0 {
 		saved, saveErr := d.saveAttachments(ctx, req.SessionID, req.UploadIDs, req.UploadKeys)
-		if saveErr != nil && req.Type == protocol.ReqResumeSession {
+		if saveErr != nil && req.Type != protocol.ReqSendMessage {
 			return protocol.Event{
 				Type: protocol.EvtError, SessionID: req.SessionID,
 				ClientID: req.ClientID, Error: saveErr.Error(),
@@ -1894,7 +1895,7 @@ func validateRequest(req protocol.Request) error {
 			if !isLaunchableKind(req.Kind) {
 				return fmt.Errorf("daemon: choose an agent to switch to")
 			}
-			if len(req.Images) > maxUploadIDs {
+			if len(req.Images) > maxUploadIDs || len(req.UploadIDs) > maxUploadIDs || len(req.UploadKeys) > maxUploadIDs {
 				return fmt.Errorf("daemon: too many images on one message")
 			}
 			if req.Model != "" && !switchValue(req.Model, maxWireModelBytes) {

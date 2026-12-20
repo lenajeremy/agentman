@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -544,5 +545,60 @@ func TestClampLiveHandoffMessagesAndSessionNormalization(t *testing.T) {
 		if norm[0].Queued[i] != wantQueued[i] {
 			t.Fatalf("queued[%d] = %q, want %q", i, norm[0].Queued[i], wantQueued[i])
 		}
+	}
+}
+
+// A phone's switch to another agent brings the pictures it sent with the
+// message, collected from the relay as a phone's message's are; one that
+// can't be collected stops the switch rather than going without it.
+func TestSwitchAgentBringsPhoneUploads(t *testing.T) {
+	dir := t.TempDir()
+	claudeSrc := &handoffTestSource{
+		kind: protocol.KindClaude,
+		sessions: []protocol.Session{{
+			ID: "claude:parent-1", Kind: protocol.KindClaude, Name: "Checkout", Cwd: dir,
+		}},
+		messages: map[string][]protocol.Message{
+			"claude:parent-1": {{ID: "m1", Role: protocol.RoleUser, Text: "Fix the checkout layout"}},
+		},
+	}
+	// Cursor launches through its source, which this test stands in for;
+	// another kind would start a real agent in tmux.
+	cursorSrc := &handoffTestSource{kind: protocol.KindCursorCLI, nextID: "cursor-cli:acp:child-1"}
+	reg := source.NewRegistry()
+	reg.Add(claudeSrc)
+	reg.Add(cursorSrc)
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+
+	d.SetAttachments(&fakeStore{err: errors.New("that image expired before it could be collected")})
+	failed := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqSwitchAgent, SessionID: "claude:parent-1", Kind: protocol.KindCursorCLI,
+		Text: "Like this one", UploadIDs: []string{"TICKET1"}, ClientID: "switch-0",
+	})
+	if failed.Type != protocol.EvtError || !strings.Contains(failed.Error, "expired") || len(cursorSrc.launched) != 0 {
+		t.Fatalf("a lost picture should stop the switch: %+v, launched %d", failed, len(cursorSrc.launched))
+	}
+
+	d.SetAttachments(&fakeStore{paths: map[string]string{"TICKET1": "/Users/mac/.agentman/images/claude-parent-1/shot.png"}})
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqSwitchAgent, SessionID: "claude:parent-1", Kind: protocol.KindCursorCLI,
+		Text: "Like this one", UploadIDs: []string{"TICKET1"}, ClientID: "switch-1",
+	})
+	if reply.Type != protocol.EvtSessionStarted || reply.SessionID != "cursor-cli:acp:child-1" {
+		t.Fatalf("switch reply = %+v", reply)
+	}
+	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/claude-parent-1/shot.png") {
+		t.Fatalf("the picture's path should reach Cursor: %+v", cursorSrc.launched)
+	}
+
+	tooMany := validateRequest(protocol.Request{
+		Type: protocol.ReqSwitchAgent, SessionID: "claude:parent-1", Kind: protocol.KindCursorCLI, ClientID: "c",
+		UploadIDs: []string{"A", "B", "C", "D", "E"},
+	})
+	if tooMany == nil {
+		t.Fatal("more pictures than a message takes should be refused")
 	}
 }
