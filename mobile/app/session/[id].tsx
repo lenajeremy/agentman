@@ -32,7 +32,7 @@ import { ContentColumn } from "../../components/ContentColumn";
 import { Markdown } from "../../components/Markdown";
 import { FindContext, Marked } from "../../components/FindMarks";
 import { markWords, searchable } from "../../lib/search";
-import type { SearchHit } from "../../lib/protocol";
+import type { PullRequest, SearchHit } from "../../lib/protocol";
 import { HandoffRow } from "../../components/HandoffRow";
 import { NoticeRow } from "../../components/NoticeRow";
 import { TurnNotice } from "../../components/TurnNotice";
@@ -58,7 +58,7 @@ import { AttachmentStrip } from "../../components/AttachmentStrip";
 import { Popover, type PopoverItem } from "../../components/Popover";
 import { VoiceButton } from "../../components/VoiceButton";
 import { SlashMenu } from "../../components/SlashMenu";
-import { FileMenu } from "../../components/FileMenu";
+import { FileMenu, PRMenu } from "../../components/FileMenu";
 import { OutputViewer } from "../../components/OutputViewer";
 import { type Frame } from "../../lib/message-menu";
 import { artifactsButtonLabel } from "../../lib/artifacts";
@@ -89,6 +89,7 @@ import {
   takesCommands,
 } from "../../lib/commands";
 import { findFiles, mentionAt, withMention } from "../../lib/mentions";
+import { expandPRMentions, findPRs, prMentionAt, withPRMention } from "../../lib/pr-mentions";
 import { withFiles } from "../../lib/files";
 import { sessionNeedsAnswer } from "../../lib/question-alerts";
 import { Handoff, handoffError, handoffItem } from "../../lib/handoff";
@@ -213,6 +214,10 @@ function SessionScreen() {
   const [caret, setCaret] = useState(0);
   const [mentionFiles, setMentionFiles] = useState<string[]>([]);
   const [mentionLoading, setMentionLoading] = useState(false);
+  // `#` mentions: the pull requests that match, and those picked, by number,
+  // to send each as its title and a reference.
+  const [mentionPRs, setMentionPRs] = useState<PullRequest[]>([]);
+  const pickedPRs = useRef(new Map<number, PullRequest>());
   const [pickedSelection, setPickedSelection] = useState<{ start: number; end: number } | undefined>();
   const showCopied = useCallback(() => setToast("Copied"), []);
   const hideToast = useCallback(() => setToast(null), []);
@@ -243,6 +248,7 @@ function SessionScreen() {
     setSideNext(false);
     setSideMenu(false);
     setHandoverError("");
+    pickedPRs.current.clear();
   }, [sessionId]);
   // On screen while focused, so Agentman doesn't tell you about the agent
   // you're looking at.
@@ -634,7 +640,10 @@ function SessionScreen() {
     }
 
     let uploadIds: string[] = [];
-    let message = pendingQuote ? composeQuotedMessage(pendingQuote, text) : text;
+    // A picked `#12` goes as `PR #12 ("Its title")`, its details added on the Mac.
+    const named = expandPRMentions(text, pickedPRs.current);
+    const references = named.references.length > 0 ? named.references : undefined;
+    let message = pendingQuote ? composeQuotedMessage(pendingQuote, named.text) : named.text;
     if (images.attachments.length > 0) {
       setSendingImages(true);
       try {
@@ -678,7 +687,7 @@ function SessionScreen() {
       setHandingOver(true);
       setHandoverError("");
       store
-        .switchAgent(sessionId, to, message, uploadIds)
+        .switchAgent(sessionId, to, message, uploadIds, references)
         .then((id) => {
           setDraft("");
           draftRef.current = "";
@@ -693,7 +702,7 @@ function SessionScreen() {
       return;
     }
 
-    setSubmittedClientId(store.sendMessage(sessionId, message, uploadIds));
+    setSubmittedClientId(store.sendMessage(sessionId, message, uploadIds, references));
     setPendingQuote(null);
     images.clear();
     // Sending always comes back to the latest, wherever the reader was.
@@ -1257,6 +1266,44 @@ function SessionScreen() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mentionQuery, sessionId, store.daemonOnline]);
+  // `#` mentions, asked for as `@` ones are; only after a word's start, and
+  // never while an `@` or `/` menu is open.
+  const prMention =
+    canSend && !awaitingSend && menuQuery === null && !mention
+      ? prMentionAt(draft, Math.min(caret, draft.length))
+      : null;
+  const prQuery = prMention?.query ?? null;
+  useEffect(() => {
+    if (prQuery === null || !store.daemonOnline) {
+      setMentionPRs([]);
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      findPRs(store.ask, sessionId, prQuery)
+        .then((prs) => {
+          if (current) setMentionPRs(prs.slice(0, 8));
+        })
+        .catch(() => {
+          if (current) setMentionPRs([]);
+        });
+    }, 180);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prQuery, sessionId, store.daemonOnline]);
+  const pickPRMention = (pr: PullRequest) => {
+    if (!prMention) return;
+    pickedPRs.current.set(pr.number, pr);
+    const next = withPRMention(draft, prMention, pr);
+    setDraft(next.text);
+    draftRef.current = next.text;
+    setCaret(next.caret);
+    setPickedSelection({ start: next.caret, end: next.caret });
+    setTimeout(() => setPickedSelection(undefined), 50);
+  };
   const pickMention = (path: string) => {
     if (!mention) return;
     const next = withMention(draft, mention, path);
@@ -1775,6 +1822,9 @@ function SessionScreen() {
                   typed={mention.query.length > 0}
                   onPick={pickMention}
                 />
+              ) : null}
+              {prMention ? (
+                <PRMenu prs={mentionPRs} typed={prMention.query.length > 0} onPick={pickPRMention} />
               ) : null}
               {/* "$" is also how a price starts: its menu only shows a match. */}
               {menuQuery !== null && (menuQuery.prefix === "/" || menuMatches.length > 0) ? (

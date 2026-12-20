@@ -361,6 +361,7 @@ export type RequestType =
   | "list_commands"
   | "command_panel"
   | "find_files"
+  | "list_prs"
   | "attach_file"
   | "usage"
   | "limits"
@@ -425,6 +426,10 @@ export interface Request {
   offset?: number;
   /** Tickets for images already left with the relay, on send_message. */
   uploadIds?: string[];
+  /** What the message names (a pull request picked after `#`), for the Mac
+   *  to add its details to what the agent reads; on send_message and
+   *  switch_agent. */
+  references?: MentionRef[];
   /** The key each upload was sealed with, beside its id; sealed requests
    *  only. */
   uploadKeys?: string[];
@@ -581,6 +586,7 @@ export type EventType =
   | "commands"
   | "command_panel"
   | "files"
+  | "prs"
   | "attached"
   | "usage"
   | "limits"
@@ -986,6 +992,8 @@ export interface DaemonEvent {
   panel?: CommandPanel;
   /** Paths in the session's folder for an `@` mention, best first, on files. */
   files?: string[];
+  /** The repository's pull requests for a `#` mention, best first, on prs. */
+  prs?: PullRequest[];
   /** A file part received, or where the file now is, on attached. */
   attached?: AttachedFile;
   sessions?: Session[];
@@ -1223,6 +1231,31 @@ export interface ManagerStatus {
 
 /** A task's branch: how it stands against its upstream, and after a git
  *  action, what it did. */
+/** A pull request in the session's repository, for a `#` mention. */
+export interface PullRequest {
+  number: number;
+  title: string;
+  /** "OPEN", "MERGED" or "CLOSED". */
+  state: string;
+  branch?: string;
+  author?: string;
+  url?: string;
+  draft?: boolean;
+  updatedAt?: string;
+}
+
+/** Something a message names, for the Mac to add its details: here, only
+ *  a pull request ("pr"); the Mac also names threads and projects. */
+export interface MentionRef {
+  kind: "pr" | "thread" | "project";
+  id?: string;
+  name?: string;
+  path?: string;
+  number?: number;
+  branch?: string;
+  url?: string;
+}
+
 export interface GitState {
   sessionId: string;
   /** Empty while HEAD is detached. */
@@ -1516,7 +1549,7 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_brief", "manager_schedules", "manager_settings",
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
-    "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
+    "transcript", "voice_account", "commands", "command_panel", "files", "prs", "attached", "usage",
     "limits", "search", "git", "change_undone", "change_titles", "review_guide", "prefs", "project_picture", "picture",
   ] as const)) return null;
 
@@ -1677,6 +1710,16 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     case "attached":
       if (!isRecord(value.attached) || !boundedString(value.attached.id, 64, true) ||
           typeof value.attached.done !== "boolean" || !optionalBoundedString(value.attached.path, 4096)) return null;
+      break;
+    case "prs":
+      value.prs ??= [];
+      if (!Array.isArray(value.prs) || value.prs.length > 100) return null;
+      // One the app can't read is left out, not the list.
+      value.prs = value.prs.filter((pr: unknown) =>
+        isRecord(pr) && Number.isInteger(pr.number) && (pr.number as number) > 0 && (pr.number as number) <= 10_000_000 &&
+        boundedString(pr.title, 512) && boundedString(pr.state, 32) &&
+        optionalBoundedString(pr.branch, 256) && optionalBoundedString(pr.url, 1024) &&
+        optionalBoundedString(pr.author, 256) && (pr.draft === undefined || typeof pr.draft === "boolean"));
       break;
     case "files":
       value.files ??= [];

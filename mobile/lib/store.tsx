@@ -81,6 +81,7 @@ import {
   Limits,
   SearchResults,
   Message,
+  MentionRef,
   Tool,
   Page,
   Prefs,
@@ -166,7 +167,7 @@ export interface Store {
   openSession(sessionId: string): void;
   closeSession(sessionId: string): void;
   loadOlder(sessionId: string): void;
-  sendMessage(sessionId: string, text: string, uploadIds?: string[]): string;
+  sendMessage(sessionId: string, text: string, uploadIds?: string[], references?: MentionRef[]): string;
   interruptSession(sessionId: string): void;
   /** Tell the agent to read the messages it is holding now, rather than when
    *  its current step ends (Ctrl-X Ctrl-S in Claude Code). */
@@ -263,7 +264,7 @@ export interface Store {
    *  conversation so far and `text` as the next message, and the thread is
    *  that agent's session from then on. Resolves with the new session's id;
    *  rejects with the Mac's reason. */
-  switchAgent(sessionId: string, kind: string, text: string, uploadIds?: string[]): Promise<string>;
+  switchAgent(sessionId: string, kind: string, text: string, uploadIds?: string[], references?: MentionRef[]): Promise<string>;
   /** Ask something beside a thread without adding to it: a new agent with
    *  the thread's context takes the question. Resolves with the side chat's
    *  id. */
@@ -1527,7 +1528,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 		}
       },
 
-      sendMessage(sessionId, text, uploadIds) {
+      sendMessage(sessionId, text, uploadIds, references) {
         const clientId = `send-${newFrameId()}`;
         const draftScope = credentials ? draftNamespace(credentials) : undefined;
         // Kept past the Mac's acknowledgement when the agent will not show the
@@ -1564,6 +1565,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           text,
           clientId,
           ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
         });
         if (!sent) {
           setPending((current) =>
@@ -1935,10 +1937,11 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 
       setViewing,
 
-      switchAgent(sessionId, kind, text, uploadIds) {
+      switchAgent(sessionId, kind, text, uploadIds, references) {
         return relatedSession({
           type: "switch_agent", sessionId, kind, text,
           ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
         });
       },
 
