@@ -65,7 +65,7 @@ export function VoiceButton({
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        onProblem("Enable microphone access for Agentman in Settings to use voice input.");
+        onProblem("Turn on Microphone for Agentman in Settings to say a message instead of typing it.");
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });

@@ -5,6 +5,8 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
+  Linking,
   Platform,
   StyleProp,
   StyleSheet,
@@ -54,7 +56,14 @@ export default function Scan() {
   const insets = useSafeAreaInsets();
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission, getPermission] = useCameraPermissions();
+  // Back from Settings, where someone may just have turned the camera on.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void getPermission();
+    });
+    return () => subscription.remove();
+  }, [getPermission]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // A camera fires this continuously while the code is in frame; without a
@@ -126,18 +135,40 @@ export default function Scan() {
             ) : (
               <PairIllustration style={styles.art} />
             )}
-            <Text style={styles.title}>Allow camera access</Text>
-            <Text style={styles.body}>
-              Agentman uses your camera to scan the QR code on your Mac. Frames are
-              never recorded or saved.
-            </Text>
-            <MotionPressable
-              style={styles.button}
-              onPress={() => void requestPermission()}
-              accessibilityRole="button"
-            >
-              <Text style={styles.buttonText}>Allow camera</Text>
-            </MotionPressable>
+            {/* Once someone has said no, iOS doesn't ask again: only
+                Settings can turn the camera back on. */}
+            {permission.canAskAgain ? (
+              <>
+                <Text style={styles.title}>Allow camera access</Text>
+                <Text style={styles.body}>
+                  Agentman uses the camera only to scan the code on your Mac. Nothing is
+                  recorded or saved.
+                </Text>
+                <MotionPressable
+                  style={styles.button}
+                  onPress={() => void requestPermission()}
+                  accessibilityRole="button"
+                  accessibilityHint="iOS asks you to confirm next"
+                >
+                  <Text style={styles.buttonText}>Allow camera</Text>
+                </MotionPressable>
+              </>
+            ) : (
+              <>
+                <Text style={styles.title}>The camera is off</Text>
+                <Text style={styles.body}>
+                  Turn on Camera for Agentman in Settings to scan the code on your Mac, or enter
+                  the code instead. The camera is only used to scan it.
+                </Text>
+                <MotionPressable
+                  style={styles.button}
+                  onPress={() => void Linking.openSettings()}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.buttonText}>Open Settings</Text>
+                </MotionPressable>
+              </>
+            )}
             <MotionPressable
               onPress={() => router.replace("/pair-code")}
               style={styles.secondaryButton}

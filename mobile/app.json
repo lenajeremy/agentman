@@ -11,7 +11,7 @@
       "bundleIdentifier": "dev.agentman.mobile",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSPhotoLibraryAddUsageDescription": "Allow Agentman to save an image from your Mac to your photo library."
+        "NSPhotoLibraryAddUsageDescription": "Agentman adds a picture to Photos only when you choose Save Image on it."
       },
       "buildNumber": "59",
       "appleTeamId": "N58PT393QS"
@@ -33,7 +33,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Agentman to scan a one-time pairing QR code.",
+          "cameraPermission": "Agentman uses the camera only to scan the pairing code on your Mac. Nothing is recorded or saved.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -41,7 +41,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Agentman to attach a screenshot or photo to a message for your agent."
+          "photosPermission": "Agentman opens only the photos you pick, to send them to your agent."
         }
       ],
       [
@@ -59,7 +59,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Agentman listens while you record with the mic button, so you can speak a message to an agent or to Agentman instead of typing it. Your Mac has Celery write it out."
+          "microphonePermission": "Agentman records only while the mic button is on, so you can say a message instead of typing it. Your Mac has Celery turn it into text, for you to check before you send it."
         }
       ],
       "expo-asset",
@@ -67,7 +67,7 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow Agentman to use Face ID to lock the app, so only you can reach your agents from this phone."
+          "faceIDPermission": "Agentman uses Face ID to unlock the app, so only you can reach your agents from this phone."
         }
       ]
     ],
