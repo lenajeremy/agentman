@@ -25,6 +25,17 @@ test("a fork with no words of its own is all context", () => {
   assert.equal(handedLabel(split.handoff!), "Forked from Claude Code");
 });
 
+test("what the Mac asks for itself isn't shown as the person's words", () => {
+  const forked = splitSentContext(
+    `${handoff("fork")}\n\nContext has been carried over to this forked thread. Briefly summarize where things stand and wait for my next instruction.`,
+  );
+  assert.equal(forked.text, "");
+  assert.equal(handedLabel(forked.handoff!), "Forked from Claude Code");
+  // The same words typed without a hand-over are the person's own.
+  const typed = "Briefly acknowledge the handoff and where things stand, then wait for my next instruction.";
+  assert.equal(splitSentContext(typed).text, typed);
+});
+
 test("a block cut short never shows as words", () => {
   const split = splitSentContext('<agentman-handoff from="codex" to="claude" mode="full">\nYou (Claude Code) are taking ov');
   assert.equal(split.text, "");

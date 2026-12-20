@@ -16,6 +16,13 @@ const HANDOFF_OPEN = "<agentman-handoff";
 const HANDOFF_CLOSE = "</agentman-handoff>";
 const REFERENCES_OPEN = "<referenced_context>\nAttached context from Agentman mentions:";
 const REFERENCES_CLOSE = "</referenced_context>";
+/** What the Mac asks for itself when a hand-over comes with no words of the
+ *  person's (context_handoff.go): not theirs, so not shown as theirs. */
+const STAND_INS = new Set([
+  "Acknowledge briefly that you have the parent context and are ready for a quick side question.",
+  "Context has been carried over to this forked thread. Briefly summarize where things stand and wait for my next instruction.",
+  "Briefly acknowledge the handoff and where things stand, then wait for my next instruction.",
+]);
 const BLOCK = /<(thread|project|pull_request)\s+([^>]+)>\n([\s\S]*?)\n<\/\1>/g;
 const ATTRIBUTE = /([a-z_]+)="([^"]*)"/g;
 
@@ -71,6 +78,7 @@ export function splitSentContext(message: string): SentContext {
     const close = text.indexOf(HANDOFF_CLOSE);
     // Cut short (a pane's preview of it): none of it is words.
     text = close >= 0 ? text.slice(close + HANDOFF_CLOSE.length).trim() : "";
+    if (STAND_INS.has(text)) text = "";
   }
   let found: SentReference[] = [];
   const start = text.lastIndexOf(REFERENCES_OPEN);
