@@ -922,7 +922,7 @@ struct DropMenu<Label: View, Header: View, Content: View>: View {
 
     private var usesInlineOverlay: Bool {
         #if DEBUG
-        if AgentThreadView.pictureMenu != nil { return true }
+        if AgentThreadView.pictureMenu != nil || SidebarRail.pictureSpacesMenu { return true }
         #endif
         return anchorView?.window?.isVisible != true
     }
@@ -1022,20 +1022,30 @@ extension DropMenu where Header == EmptyView {
 extension View {
     /// Replaces stock macOS right-click `.contextMenu` with Agentman's crafted
     /// floating menu card, preserving native left-click, scroll, and hover.
+    ///
+    /// `onOpen` runs once the menu shows and `onClose` once it is gone, so
+    /// what it opened over (the rail's list of a project's agents) can stay
+    /// while it is open.
     func agentContextMenu<Header: View, Content: View>(
         width: CGFloat = 264,
+        onOpen: @escaping () -> Void = {},
+        onClose: @escaping () -> Void = {},
         @ViewBuilder header: @escaping () -> Header,
         @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         overlay {
             RightClickInterceptor { screenPoint, window in
+                // After, not before: showing it closes the menu open
+                // before, whose onClose may be this one's.
                 MenuPanelPresenter.shared.showContextMenu(
                     at: screenPoint,
                     in: window,
                     width: width,
+                    onClose: onClose,
                     header: header,
                     content: content
                 )
+                onOpen()
             }
         }
     }

@@ -1046,7 +1046,8 @@ struct ConnectionFooter: View {
     @AppStorage("settingsTab") private var settingsTab = "general"
 
     var body: some View {
-        if quiet {
+        let note = FooterNote(store: store)
+        if note.quiet {
             // All well: nothing to say, so only the two buttons.
             // The spaces beside the two buttons, or on a line above them
             // when there are more than fit there.
@@ -1069,23 +1070,13 @@ struct ConnectionFooter: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(Palette.sidebar)
-            .help(connectedHelp)
+            .help(note.help)
         } else {
-            status
+            status(note)
         }
     }
 
-    /// Connected, with no update or setup to tell of.
-    private var quiet: Bool {
-        store.status == .connected && store.setup.note == nil && store.catchUp.note == nil
-    }
-
-    private var connectedHelp: String {
-        if let version = store.daemonInfo?.version { return "Mac connected · am \(version)" }
-        return "Mac connected"
-    }
-
-    private var status: some View {
+    private func status(_ note: FooterNote) -> some View {
         VStack(spacing: 0) {
             if !ProjectPrefs.shared.spaces.isEmpty {
                 SpaceSwitcher(scrolls: true)
@@ -1093,24 +1084,24 @@ struct ConnectionFooter: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
             }
-            statusLine
+            statusLine(note)
         }
         // Its own ground, so the list ends above it instead of running under.
         .background(Palette.sidebar)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 
-    private var statusLine: some View {
+    private func statusLine(_ note: FooterNote) -> some View {
         HStack(spacing: 7) {
-            if store.setup.note == .updating {
+            if note.updating {
                 Loader(size: 8)
                     .frame(width: 8, height: 8)
             } else {
                 Circle()
-                    .fill(color)
+                    .fill(note.color)
                     .frame(width: 7, height: 7)
             }
-            Text(text)
+            Text(note.text)
                 .font(TextStyle.caption)
                 .foregroundStyle(Palette.muted)
                 .lineLimit(1)
@@ -1121,19 +1112,41 @@ struct ConnectionFooter: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
-        // A setup that didn't work is explained in Settings, with what to
-        // do; an update to match am serve is Sparkle's to show.
-        .onTapGesture {
-            if case .failed = store.setup.note {
-                store.showSettings(.general)
-            } else if store.setup.note == nil, let note = store.catchUp.note {
-                store.catchUp.act(on: note)
-            }
-        }
-        .help(help)
+        .onTapGesture { note.act() }
+        .help(note.help)
+    }
+}
+
+/// What the foot of the sidebar tells: the connection to am serve, am
+/// serve being set up or updated by the app, and Agentman's own update to
+/// match it, a click away. Folded, the rail shows the setup and the update
+/// as a tile (RailNote).
+@MainActor
+struct FooterNote {
+    let store: AgentsStore
+
+    /// Connected, with no update or setup to tell of.
+    var quiet: Bool {
+        store.status == .connected && store.setup.note == nil && store.catchUp.note == nil
     }
 
-    private var help: String {
+    /// A setup or an update to tell of. The connection itself, when lost,
+    /// has the banner over the page.
+    var news: Bool { store.setup.note != nil || store.catchUp.note != nil }
+
+    var updating: Bool { store.setup.note == .updating }
+
+    /// A setup that didn't work is explained in Settings, with what to do;
+    /// an update to match am serve is Sparkle's to show.
+    func act() {
+        if case .failed = store.setup.note {
+            store.showSettings(.general)
+        } else if store.setup.note == nil, let note = store.catchUp.note {
+            store.catchUp.act(on: note)
+        }
+    }
+
+    var help: String {
         if case .failed(let message) = store.setup.note { return message + " Click for Settings." }
         if store.setup.note == nil, let note = store.catchUp.note {
             switch note {
@@ -1143,10 +1156,14 @@ struct ConnectionFooter: View {
                 return "Agentman \(version) is downloaded and installs when you quit. Click to restart into it now."
             }
         }
+        if quiet {
+            if let version = store.daemonInfo?.version { return "Mac connected · am \(version)" }
+            return "Mac connected"
+        }
         return store.socketPath
     }
 
-    private var color: Color {
+    var color: Color {
         switch store.setup.note {
         case .updated: return Palette.ok
         case .failed: return Palette.error
@@ -1160,7 +1177,7 @@ struct ConnectionFooter: View {
         }
     }
 
-    private var text: String {
+    var text: String {
         switch store.setup.note {
         case .updating: return "Updating am serve…"
         case .updated(let version): return version.isEmpty ? "am serve updated" : "am serve updated to \(version)"
@@ -1182,6 +1199,17 @@ struct ConnectionFooter: View {
             // The whole story, and the way back, is in the banner over the page.
             return "Not connected"
         }
+    }
+
+    /// The tile's mark in the rail: what kind of news it is.
+    var glyph: VectorGlyph {
+        switch store.setup.note {
+        case .updated: return .checkCircle
+        case .failed: return .alertTriangle
+        default: break
+        }
+        if case .restart = store.catchUp.note { return .reload }
+        return .arrowDown
     }
 }
 
