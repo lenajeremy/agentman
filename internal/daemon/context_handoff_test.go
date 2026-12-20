@@ -602,3 +602,36 @@ func TestSwitchAgentBringsPhoneUploads(t *testing.T) {
 		t.Fatal("more pictures than a message takes should be refused")
 	}
 }
+
+// A phone's question in a side chat brings its pictures too.
+func TestSideChatBringsPhoneUploads(t *testing.T) {
+	dir := t.TempDir()
+	cursorSrc := &handoffTestSource{
+		kind: protocol.KindCursorCLI,
+		sessions: []protocol.Session{{
+			ID: "cursor-cli:acp:parent-1", Kind: protocol.KindCursorCLI, Name: "Checkout", Cwd: dir,
+		}},
+		messages: map[string][]protocol.Message{
+			"cursor-cli:acp:parent-1": {{ID: "m1", Role: protocol.RoleUser, Text: "Fix the checkout layout"}},
+		},
+		nextID: "cursor-cli:acp:side-1",
+	}
+	reg := source.NewRegistry()
+	reg.Add(cursorSrc)
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+	d.SetAttachments(&fakeStore{paths: map[string]string{"TICKET1": "/Users/mac/.agentman/images/side/shot.png"}})
+
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqStartSideChat, SessionID: "cursor-cli:acp:parent-1",
+		Text: "Why is this button grey?", UploadIDs: []string{"TICKET1"}, ClientID: "side-1",
+	})
+	if reply.Type != protocol.EvtSessionStarted || reply.SessionID != "cursor-cli:acp:side-1" {
+		t.Fatalf("side chat reply = %+v", reply)
+	}
+	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/side/shot.png") {
+		t.Fatalf("the picture's path should reach the side chat: %+v", cursorSrc.launched)
+	}
+}

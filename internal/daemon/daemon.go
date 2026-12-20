@@ -1273,8 +1273,10 @@ func (d *Daemon) HandleFrom(
 	// locked: that can take up to 30 seconds each, and Stop must not wait for
 	// it.
 	var attachmentPaths []string
-	// A phone's switch to another agent brings its pictures the same way.
-	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession || req.Type == protocol.ReqSwitchAgent) && len(req.UploadIDs) > 0 {
+	// A phone's switch to another agent, or question in a side chat, brings
+	// its pictures the same way.
+	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession ||
+		req.Type == protocol.ReqSwitchAgent || req.Type == protocol.ReqStartSideChat) && len(req.UploadIDs) > 0 {
 		saved, saveErr := d.saveAttachments(ctx, req.SessionID, req.UploadIDs, req.UploadKeys)
 		if saveErr != nil && req.Type != protocol.ReqSendMessage {
 			return protocol.Event{
@@ -1722,10 +1724,10 @@ func (d *Daemon) HandleFrom(
 		return d.attachFile(req)
 
 	case protocol.ReqStartSideChat:
-		return d.startRelatedSession(ctx, req, protocol.RelationSide)
+		return d.startRelatedSession(ctx, req, protocol.RelationSide, attachmentPaths)
 
 	case protocol.ReqForkSession:
-		return d.startRelatedSession(ctx, req, protocol.RelationFork)
+		return d.startRelatedSession(ctx, req, protocol.RelationFork, nil)
 
 	case protocol.ReqSwitchAgent:
 		return d.switchAgentInPlace(ctx, req, attachmentPaths)
@@ -1891,11 +1893,14 @@ func validateRequest(req protocol.Request) error {
 		if req.ClientID == "" || len(req.Text) > maxMessageBytes || containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: invalid session launch")
 		}
+		if len(req.UploadIDs) > maxUploadIDs || len(req.UploadKeys) > maxUploadIDs {
+			return fmt.Errorf("daemon: too many images on one message")
+		}
 		if req.Type == protocol.ReqSwitchAgent {
 			if !isLaunchableKind(req.Kind) {
 				return fmt.Errorf("daemon: choose an agent to switch to")
 			}
-			if len(req.Images) > maxUploadIDs || len(req.UploadIDs) > maxUploadIDs || len(req.UploadKeys) > maxUploadIDs {
+			if len(req.Images) > maxUploadIDs {
 				return fmt.Errorf("daemon: too many images on one message")
 			}
 			if req.Model != "" && !switchValue(req.Model, maxWireModelBytes) {
