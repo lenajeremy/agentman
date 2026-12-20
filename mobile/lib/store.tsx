@@ -162,6 +162,9 @@ export interface Store {
   /** Saves the choice and tells the Mac, which is what sends the pushes. */
   setNotifyPrefs(prefs: NotifyPrefs): void;
   refresh(): void;
+  /** Hands the Mac this phone's push token, once notifications have just
+   *  been allowed: until then there was none to give. */
+  refreshPush(): void;
   openSession(sessionId: string): void;
   closeSession(sessionId: string): void;
   loadOlder(sessionId: string): void;
@@ -1363,6 +1366,18 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 
       refresh() {
         clientRef.current?.poke();
+      },
+
+      refreshPush() {
+        const client = clientRef.current;
+        if (!client) return;
+        void obtainPushToken()
+          .then((token) => {
+            if (!token || clientRef.current !== client) return;
+            pushToken.current = token;
+            registerPushToken(client);
+          })
+          .catch(() => {});
       },
 
       openSession(sessionId) {

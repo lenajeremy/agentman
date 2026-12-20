@@ -1,5 +1,4 @@
 import Feather from "@expo/vector-icons/Feather";
-import * as Notifications from "expo-notifications";
 import { useFocusEffect, useRouter } from "expo-router";
 import { ComponentRef, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
@@ -18,6 +17,7 @@ import { hostName, useFleet } from "../lib/fleet";
 import { useManager } from "../lib/manager";
 import { modelName } from "../lib/manager-models";
 import type { NotifyChoice } from "../lib/notification-prefs";
+import { notifyPermission, type NotifyPermission } from "../lib/notify-permission";
 import { PRIVACY_POLICY_URL } from "../lib/privacy";
 import { pushFailureReason } from "../lib/push";
 import { simulatorScroll } from "../lib/simulator";
@@ -86,12 +86,13 @@ export default function Settings() {
 
   // iOS can switch every alert off for the app, which nothing here
   // overrides: said beside the alerts, read again whenever the app is back.
-  const [allowed, setAllowed] = useState<boolean | null>(null);
+  // Not on yet: the person said "Not now", and turns them on in Notifications.
+  const [permission, setPermission] = useState<NotifyPermission | null>(null);
   const readPermission = useCallback(() => {
     if (Platform.OS === "web") return;
-    void Notifications.getPermissionsAsync()
-      .then((permission) => setAllowed(permission.granted || permission.canAskAgain))
-      .catch(() => setAllowed(null));
+    void notifyPermission()
+      .then(setPermission)
+      .catch(() => setPermission(null));
   }, []);
   useFocusEffect(readPermission);
   useEffect(() => {
@@ -167,8 +168,8 @@ export default function Settings() {
             <Toggle label="Agentman updates" value={alertOn("agentman")} onChange={(value) => setAlert("agentman", value)} />
             <Line
               label="More alerts"
-              value={allowed === false ? "Off in iOS Settings" : undefined}
-              tint={allowed === false ? color.needsYouText : undefined}
+              value={permission === "denied" ? "Off in iOS Settings" : permission === "undetermined" ? "Not on yet" : undefined}
+              tint={permission === "denied" ? color.needsYouText : undefined}
               onPress={() => router.push("/notifications")}
               last
             />

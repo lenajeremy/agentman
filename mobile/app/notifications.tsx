@@ -1,5 +1,4 @@
 import Feather from "@expo/vector-icons/Feather";
-import * as Notifications from "expo-notifications";
 import { useRouter } from "expo-router";
 import { ComponentProps, useCallback, useEffect, useState } from "react";
 import { Alert, AppState, Linking, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
@@ -12,6 +11,7 @@ import { MotionPressable } from "../components/MotionPressable";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { NotifyChoice, type NotifyPrefs } from "../lib/notification-prefs";
+import { askForNotifications, notifyPermission, type NotifyPermission } from "../lib/notify-permission";
 import { pushFailureReason } from "../lib/push";
 import { useStore } from "../lib/store";
 import { font, Palette, radius, size, space, scaled } from "../lib/theme";
@@ -69,13 +69,26 @@ export default function NotificationSettings() {
   // iOS can switch every alert off for the app, which no choice here can
   // override. Read again whenever the app comes back, since that is where
   // someone who just changed it in Settings returns to.
-  const [allowed, setAllowed] = useState<boolean | null>(null);
+  // Until iOS has asked, Settings has no switch for them: they're turned on
+  // here instead.
+  const [permission, setPermission] = useState<NotifyPermission | null>(null);
   const readPermission = useCallback(() => {
     if (Platform.OS === "web") return;
-    void Notifications.getPermissionsAsync()
-      .then((permission) => setAllowed(permission.granted))
-      .catch(() => setAllowed(null));
+    void notifyPermission()
+      .then(setPermission)
+      .catch(() => setPermission(null));
   }, []);
+  const [asking, setAsking] = useState(false);
+  const allow = async () => {
+    if (asking) return;
+    setAsking(true);
+    const granted = await askForNotifications().catch(() => false);
+    // Every Mac this phone is paired with can reach it now.
+    if (granted) for (const host of fleet.hosts) host.store.refreshPush();
+    setAsking(false);
+    readPermission();
+  };
+  const off = permission === "denied" || permission === "undetermined";
   useEffect(() => {
     readPermission();
     const subscription = AppState.addEventListener("change", (state) => {
@@ -158,7 +171,31 @@ export default function NotificationSettings() {
             </Text>
           ) : null}
 
-          {allowed === false ? (
+          {permission === "undetermined" ? (
+            <Appear>
+              <View style={[styles.card, styles.offer]}>
+                <Feather name="bell" size={16} color={color.text} />
+                <View style={styles.blockedCopy}>
+                  <Text style={styles.blockedTitle}>Notifications aren't on yet</Text>
+                  <Text style={styles.body}>
+                    Turn them on to hear when an agent asks you something or finishes, even with the app closed.
+                  </Text>
+                  <MotionPressable
+                    onPress={() => void allow()}
+                    disabled={asking}
+                    hitSlop={10}
+                    style={styles.link}
+                    accessibilityRole="button"
+                    accessibilityHint="iOS asks you to confirm next"
+                  >
+                    <Text style={styles.linkText}>Allow notifications</Text>
+                  </MotionPressable>
+                </View>
+              </View>
+            </Appear>
+          ) : null}
+
+          {permission === "denied" ? (
             <Appear>
               <View style={[styles.card, styles.blocked]}>
                 <Feather name="bell-off" size={16} color={color.needsYouText} />
@@ -178,7 +215,7 @@ export default function NotificationSettings() {
             </Appear>
           ) : null}
 
-          <Appear delay={allowed === false ? 30 : 0}>
+          <Appear delay={off ? 30 : 0}>
             <Text style={styles.sectionLabel}>Agentman</Text>
             <View style={styles.card}>
               <ToggleRow
@@ -372,6 +409,14 @@ const makeSiteStyles = (c: Palette) =>
       backgroundColor: c.needsYouWash,
       borderColor: c.needsYouEdge,
     },
+    // Not yet turned on is a choice, not a fault: a plain card.
+    offer: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: space.md,
+      paddingVertical: space.md,
+      marginTop: space.lg,
+    },
     blockedCopy: { flex: 1, gap: space.xs },
     blockedTitle: { ...font.sansBold, fontSize: size.body, color: c.text },
     link: { alignSelf: "flex-start", minHeight: 24, justifyContent: "center", marginTop: space.xs },
@@ -451,6 +496,14 @@ const makeClassicStyles = (c: Palette) =>
       marginTop: space.lg,
       backgroundColor: c.needsYouWash,
       borderColor: c.needsYouEdge,
+    },
+    // Not yet turned on is a choice, not a fault: a plain card.
+    offer: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: space.md,
+      paddingVertical: space.md,
+      marginTop: space.lg,
     },
     blockedCopy: { flex: 1, gap: space.xs },
     blockedTitle: { ...font.sansBold, fontSize: size.body, color: c.text },

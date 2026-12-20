@@ -1,6 +1,6 @@
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { AccessibilityInfo, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Appear } from "../components/Appear";
@@ -28,6 +28,8 @@ import { ago, font, type Palette, scaled } from "../lib/theme";
 import { isArchived, pinnedFirst, projectFolder, projectGroups, projectTitle, todayParts, when } from "../lib/today";
 import { currentSpace, entering, inSpace, sameSpace, spaceChoices, spaceLabel } from "../lib/spaces";
 import { useUpdates } from "../lib/updates-context";
+import { notifyPermission, wasOffered } from "../lib/notify-permission";
+import { simulatorRoute } from "../lib/simulator";
 import { folderName } from "../lib/session-view";
 
 let promptedThisLaunch = false;
@@ -119,6 +121,26 @@ export default function Home() {
       }, 1200);
       return () => clearTimeout(timer);
     }, [pending, outdatedDevice, paired, router]),
+  );
+  // Notifications are offered here, once, after pairing: on a screen that
+  // says what they're for before iOS asks. Not in a launch that offered an
+  // update, so one sheet at a time.
+  useFocusEffect(
+    useCallback(() => {
+      if (pending || !paired || promptedThisLaunch || Platform.OS === "web" || simulatorRoute()) return;
+      let current = true;
+      const timer = setTimeout(() => {
+        void Promise.all([notifyPermission(), wasOffered()]).then(([permission, offered]) => {
+          if (!current || promptedThisLaunch || permission !== "undetermined" || offered) return;
+          promptedThisLaunch = true;
+          router.push("/allow-notifications");
+        }).catch(() => {});
+      }, 900);
+      return () => {
+        current = false;
+        clearTimeout(timer);
+      };
+    }, [pending, paired, router]),
   );
 
   if (!activeStore.ready) return <View style={styles.page} />;
