@@ -68,6 +68,9 @@ export function Popover({
   align = "right",
   /** A line above the items saying what choosing one does. */
   title,
+  /** Wider than its widest short label, for rows named by people (a side
+   *  chat's question). */
+  width,
 }: {
   visible: boolean;
   onDismiss: () => void;
@@ -76,6 +79,7 @@ export function Popover({
   bottom?: number;
   align?: "left" | "right";
   title?: string;
+  width?: number;
 }) {
   const { hidden } = useAppLock();
   const styles = useStyles(makeStyles);
@@ -105,6 +109,7 @@ export function Popover({
           styles.card,
           align === "left" ? styles.cardLeft : styles.cardRight,
           { ...position, maxHeight, maxWidth: window.width - space.lg * 2 },
+          width !== undefined && { width },
         ]}
       >
         <ScrollView style={styles.scroll} bounces={false} accessibilityRole="menu">

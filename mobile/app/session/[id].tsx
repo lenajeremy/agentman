@@ -73,11 +73,21 @@ import {
 } from "../../lib/switching";
 import { chooseImageSource } from "../../lib/image-source-sheet";
 import { draftNamespace } from "../../lib/draft-policy";
-import { switchAgentError, switchTargets, type LaunchKind } from "../../lib/agents";
+import { sideChatError, switchAgentError, switchTargets, type LaunchKind } from "../../lib/agents";
 import { clearDraft, loadDraft, saveDraft } from "../../lib/drafts";
 import { useAttachments } from "../../lib/use-attachments";
-import { Message, isSideChat, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
-import { commandSend, listCommands, matchCommands, menuQuery as commandMenu, pickedCommand, runPanel, takesCommands } from "../../lib/commands";
+import { Message, isHiddenFromLists, isSideChat, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
+import {
+  commandSend,
+  listCommands,
+  matchCommands,
+  menuQuery as commandMenu,
+  pickedCommand,
+  runPanel,
+  sideCommands,
+  sideQuestion,
+  takesCommands,
+} from "../../lib/commands";
 import { findFiles, mentionAt, withMention } from "../../lib/mentions";
 import { withFiles } from "../../lib/files";
 import { sessionNeedsAnswer } from "../../lib/question-alerts";
@@ -101,6 +111,7 @@ import { markSeen } from "../../lib/seen";
 import { addSpoken } from "../../lib/voice";
 import { edged, eyebrow, heading } from "../../components/Brand";
 import {
+  ago,
   agentLabel,
   font,
   layout,
@@ -218,11 +229,17 @@ function SessionScreen() {
   // the conversation so far. The thread is that agent's session after.
   const [switchTo, setSwitchTo] = useState<LaunchKind | null>(null);
   const [agentMenu, setAgentMenu] = useState(false);
+  // Or a side chat: the next message is asked beside the thread, by a new
+  // agent that knows it, and nothing is added to the thread.
+  const [sideNext, setSideNext] = useState(false);
+  const [sideMenu, setSideMenu] = useState(false);
   const [handingOver, setHandingOver] = useState(false);
   const [handoverError, setHandoverError] = useState("");
   useEffect(() => {
     setSwitchTo(null);
     setAgentMenu(false);
+    setSideNext(false);
+    setSideMenu(false);
     setHandoverError("");
   }, [sessionId]);
   // Back from Review's "Ask for changes" or "Quote in chat": ready to write in.
@@ -526,7 +543,7 @@ function SessionScreen() {
   const blocked = Boolean(session?.question);
   // A switch staged for the next message takes it even from a session that
   // can no longer be typed to, as on the Mac: the message starts the other agent.
-  const canSend = session ? (session.inject !== "none" || switchTo !== null) && !blocked : false;
+  const canSend = session ? (session.inject !== "none" || switchTo !== null || sideNext) && !blocked : false;
   const submittedSend = submittedClientId
     ? store.pending.find((item) => item.clientId === submittedClientId)
     : undefined;
@@ -594,8 +611,9 @@ function SessionScreen() {
   // Its branch, for the header, read again as it settles or moves working directory.
   const { git } = useGitState(store, sessionId, `${settledState ?? ""}\0${sessionCwd ?? ""}`);
 
-  const submit = useCallback(async () => {
-    const text = draft.trim();
+  // `side` is a question asked with /btw: a side chat whatever is staged.
+  const submit = useCallback(async (side?: string) => {
+    const text = side ?? draft.trim();
     // An image or quote with no extra words is still a valid message.
     if ((!text && images.attachments.length === 0 && !pendingQuote) || !canSend || awaitingSend || handingOver)
       return;
@@ -623,6 +641,29 @@ function SessionScreen() {
       setSendingImages(false);
     }
 
+    if (side !== undefined || sideNext) {
+      // Said above the box while it starts, and why if it can't.
+      setSideNext(true);
+      setSwitchTo(null);
+      setHandingOver(true);
+      setHandoverError("");
+      store
+        .startSideChat(sessionId, message, uploadIds)
+        .then((id) => {
+          setDraft("");
+          draftRef.current = "";
+          if (draftScope) void clearDraft(draftScope, sessionId);
+          setPendingQuote(null);
+          images.clear();
+          setSideNext(false);
+          // Over the thread, so Back comes back to it.
+          router.push({ pathname: "/session/[id]", params: { id, ...(active ? { device: active } : {}) } });
+        })
+        .catch((reason: Error) => setHandoverError(sideChatError(reason.message)))
+        .finally(() => setHandingOver(false));
+      return;
+    }
+
     if (switchTo) {
       const to = switchTo;
       setHandingOver(true);
@@ -648,7 +689,7 @@ function SessionScreen() {
     images.clear();
     // Sending always comes back to the latest, wherever the reader was.
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [draft, pendingQuote, canSend, awaitingSend, handingOver, sessionId, store, images, sendingImages, switchTo, draftScope, active, router]);
+  }, [draft, pendingQuote, canSend, awaitingSend, handingOver, sessionId, store, images, sendingImages, switchTo, sideNext, draftScope, active, router]);
 
   const requestInterrupt = useCallback(() => {
     if (!store.daemonOnline) return;
@@ -784,6 +825,24 @@ function SessionScreen() {
   // Built here rather than in the header so every entry sits beside the action
   // it performs. An idle session simply has fewer rows — which is a popover
   // shrinking, not a control changing shape.
+  const parentName = session?.parentSessionId
+    ? store.sessions.find((candidate) => candidate.id === session.parentSessionId)?.name ?? ""
+    : "";
+  // This thread's side chats, newest first, for its menu.
+  const sideChats = useMemo(
+    () =>
+      store.sessions
+        .filter((candidate) => candidate.parentSessionId === sessionId && isSideChat(candidate))
+        .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
+    [store.sessions, sessionId],
+  );
+  const stageSideChat = () => {
+    setSwitchTo(null);
+    setHandoverError("");
+    setSideNext(true);
+    setTimeout(() => inputRef.current?.focus(), 250);
+  };
+
   const sessionMenuItems: PopoverItem[] = [];
   if (session) {
     sessionMenuItems.push({
@@ -843,8 +902,9 @@ function SessionScreen() {
       });
     }
     // Pinned first in its project, archived out of the lists until it works
-    // or asks again: as on the Mac, and kept for both.
-    if (store.prefs && !store.prefsOutdated) {
+    // or asks again: as on the Mac, and kept for both. Not for one the lists
+    // leave out anyway (a side chat).
+    if (store.prefs && !store.prefsOutdated && !isHiddenFromLists(session)) {
       const pinned = store.prefs.pinned?.includes(session.id) === true;
       const archived = isArchived(session, store.prefs);
       const choose = (choice: AgentChoice) => void store.changePrefs({ sessionId: session.id, choice }).catch(() => {});
@@ -878,6 +938,20 @@ function SessionScreen() {
         onPress: () => requestHandoff(move.to),
       });
     }
+    // A question beside the thread, by a new agent that knows it: the next
+    // message asks it. Its side chats are listed here once it has some.
+    // Both this and a switch are typed in the message box, which a question
+    // takes the place of until it's answered.
+    if (!isSideChat(session)) {
+      sessionMenuItems.push({
+        key: "side-chat",
+        label: sideChats.length > 0 ? "Side chats" : "Side chat",
+        icon: "message-circle",
+        detail: sideChats.length > 0 ? String(sideChats.length) : undefined,
+        disabled: sideChats.length > 0 ? false : !store.daemonOnline || handingOver || blocked,
+        onPress: () => (sideChats.length > 0 ? setSideMenu(true) : stageSideChat()),
+      });
+    }
     // Carry the thread on with another agent: the next message goes to it,
     // with the conversation so far. Not from a side chat, as on the Mac.
     if (!isSideChat(session)) {
@@ -885,7 +959,7 @@ function SessionScreen() {
         key: "switch-agent",
         label: switchTo ? "Switch to another agent" : "Switch agent",
         icon: "repeat",
-        disabled: !store.daemonOnline || handingOver,
+        disabled: !store.daemonOnline || handingOver || blocked,
         onPress: () => setAgentMenu(true),
       });
     }
@@ -1078,11 +1152,14 @@ function SessionScreen() {
 
   // The "/" menu. The list is asked for when "/" is first typed in a session,
   // and again after a minute, as skills come and go on the Mac.
-  const commandsOn = takesCommands(session) && canSend;
-  const menuQuery = commandsOn && !awaitingSend ? commandMenu(draft, pickedFromMenu, session?.kind === "codex") : null;
+  const commandsOn = takesCommands(session) && canSend && !switchTo;
+  // /btw and /side are Agentman's, so every agent has them but a side chat.
+  const sideCommandsOn = Boolean(session && !isSideChat(session)) && canSend && !switchTo && !sideNext;
+  const menuQuery =
+    (commandsOn || sideCommandsOn) && !awaitingSend ? commandMenu(draft, pickedFromMenu, session?.kind === "codex") : null;
   const slashMenuShown = menuQuery !== null;
   useEffect(() => {
-    if (!slashMenuShown || !store.daemonOnline || commandsLoading) return;
+    if (!slashMenuShown || !commandsOn || !store.daemonOnline || commandsLoading) return;
     const asked = commandsAsked.current;
     if (asked?.sessionId === sessionId && Date.now() - asked.at < 60_000) return;
     commandsAsked.current = { sessionId, at: Date.now() };
@@ -1101,7 +1178,7 @@ function SessionScreen() {
       })
       .finally(() => setCommandsLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slashMenuShown, sessionId, store.daemonOnline]);
+  }, [slashMenuShown, commandsOn, sessionId, store.daemonOnline]);
   useEffect(() => {
     setCommands([]);
     setCommandsError("");
@@ -1110,8 +1187,16 @@ function SessionScreen() {
     setPickedFromMenu(null);
   }, [sessionId]);
   const menuMatches = useMemo(
-    () => (menuQuery === null ? [] : matchCommands(commands, menuQuery.query, undefined, menuQuery.prefix)),
-    [commands, menuQuery],
+    () =>
+      menuQuery === null
+        ? []
+        : matchCommands(
+            [...(sideCommandsOn ? sideCommands : []), ...(commandsOn ? commands : [])],
+            menuQuery.query,
+            undefined,
+            menuQuery.prefix,
+          ),
+    [commands, menuQuery, commandsOn, sideCommandsOn],
   );
 
   // `@` mentions. The Mac is asked once typing pauses, and an answer for
@@ -1167,7 +1252,21 @@ function SessionScreen() {
   // reaches the transcript, and a bare /model opens the model menu, which is
   // the picker it would open in the terminal.
   const sendDraft = () => {
-    if (commandsOn && !switchTo && images.attachments.length === 0 && !panelBusy) {
+    if (sideCommandsOn) {
+      const question = sideQuestion(draft);
+      // The command alone opens a side chat to ask in; with a question, it
+      // asks it.
+      if (question === "" && images.attachments.length === 0 && !pendingQuote) {
+        clearComposer();
+        stageSideChat();
+        return;
+      }
+      if (question !== null) {
+        void submit(question);
+        return;
+      }
+    }
+    if (commandsOn && images.attachments.length === 0 && !panelBusy) {
       const action = commandSend(draft, commands);
       if (action.kind === "panel") {
         setPanelBusy(true);
@@ -1215,9 +1314,30 @@ function SessionScreen() {
               // when that can't be seen: scrolled up while it works, ended,
               // out of usage.
               <View style={styles.subtitleRow}>
-                <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
-                  {[projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
-                </Text>
+                {/* A side chat says whose it is, and goes back to it. */}
+                {isSideChat(session) && session.parentSessionId ? (
+                  <MotionPressable
+                    style={styles.parentLink}
+                    hitSlop={{ top: 8, bottom: 8 }}
+                    accessibilityRole="link"
+                    accessibilityLabel={`Side chat of ${parentName || "its thread"}. Go to the thread`}
+                    onPress={() =>
+                      router.dismissTo({
+                        pathname: "/session/[id]",
+                        params: { id: session.parentSessionId!, ...(active ? { device: active } : {}) },
+                      })
+                    }
+                  >
+                    <Feather name="message-circle" size={11} color={color.subtle} />
+                    <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
+                      {parentName ? `Side chat · ${parentName}` : "Side chat"}
+                    </Text>
+                  </MotionPressable>
+                ) : (
+                  <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
+                    {[projectTitle(store.prefs, projectFolder(session)), git?.branch].filter(Boolean).join(" · ")}
+                  </Text>
+                )}
                   {(displayState === "busy" && !atLatest) || displayState === "ended" || state.label === "Out of usage" ? (
                     <Animated.View
                       key={displayState}
@@ -1341,10 +1461,44 @@ function SessionScreen() {
             onPress: () => {
               setAgentMenu(false);
               setHandoverError("");
+              setSideNext(false);
               setSwitchTo(agent.kind);
               setTimeout(() => inputRef.current?.focus(), 250);
             },
           }))}
+        />
+      ) : null}
+      {session && sideMenu ? (
+        <Popover
+          visible
+          onDismiss={() => setSideMenu(false)}
+          top={headerHeight}
+          title="Side chats"
+          width={300}
+          items={[
+            {
+              key: "new",
+              label: "New side chat",
+              icon: "plus",
+              disabled: !store.daemonOnline || handingOver || blocked,
+              onPress: () => {
+                setSideMenu(false);
+                stageSideChat();
+              },
+            },
+            ...sideChats.map(
+              (side): PopoverItem => ({
+                key: side.id,
+                label: side.name,
+                icon: "message-circle",
+                detail: side.question ? "Needs you" : side.state === "busy" ? "Working" : ago(side.lastActivityAt),
+                onPress: () => {
+                  setSideMenu(false);
+                  router.push({ pathname: "/session/[id]", params: { id: side.id, ...(active ? { device: active } : {}) } });
+                },
+              }),
+            ),
+          ]}
         />
       ) : null}
       {session && switchMenu ? (
@@ -1597,8 +1751,8 @@ function SessionScreen() {
               {menuQuery !== null && (menuQuery.prefix === "/" || menuMatches.length > 0) ? (
                 <SlashMenu
                   commands={menuMatches}
-                  loading={commandsLoading}
-                  error={commandsError || undefined}
+                  loading={commandsOn && commandsLoading}
+                  error={(commandsOn && commandsError) || undefined}
                   onPick={(command) => {
                     const picked = pickedCommand(command);
                     setDraft(picked);
@@ -1620,37 +1774,50 @@ function SessionScreen() {
                   attachments={images.attachments}
                   onRemove={images.remove}
                 />
-                {session && switchTo ? (
+                {/* What the next message does, while it isn't the usual:
+                    another agent carries the thread on, or a side chat. */}
+                {session && (switchTo || sideNext) ? (
                   <View style={styles.switchNoteWrap}>
                     <View style={styles.switchNote}>
-                      <View style={styles.switchNoteMarks}>
-                        <AgentIcon kind={session.kind} size={13} />
-                        <Feather name="arrow-right" size={11} color={color.subtle} />
-                        <AgentIcon kind={switchTo} size={14} />
-                      </View>
+                      {switchTo ? (
+                        <View style={styles.switchNoteMarks}>
+                          <AgentIcon kind={session.kind} size={13} />
+                          <Feather name="arrow-right" size={11} color={color.subtle} />
+                          <AgentIcon kind={switchTo} size={14} />
+                        </View>
+                      ) : (
+                        <View style={styles.switchNoteMarks}>
+                          <Feather name="message-circle" size={15} color={color.text} />
+                        </View>
+                      )}
                       <View style={styles.switchNoteWords}>
                         <Text style={styles.switchNoteText} numberOfLines={1}>
-                          Next message continues on {agentLabel(switchTo).name}
+                          {switchTo
+                            ? `Next message continues on ${agentLabel(switchTo).name}`
+                            : "Next message starts a side chat"}
                         </Text>
                         <Text style={styles.switchNoteQuiet} numberOfLines={1}>
-                          The conversation so far goes with it
+                          {switchTo ? "The conversation so far goes with it" : "It knows this thread, and adds nothing to it"}
                         </Text>
                       </View>
                       <MotionPressable
                         onPress={() => {
                           setSwitchTo(null);
+                          setSideNext(false);
                           setHandoverError("");
                         }}
                         disabled={handingOver}
                         hitSlop={10}
                         accessibilityRole="button"
-                        accessibilityLabel={`Don't switch to ${agentLabel(switchTo).name}`}
+                        accessibilityLabel={switchTo ? `Don't switch to ${agentLabel(switchTo).name}` : "Don't start a side chat"}
                       >
                         <Feather name="x" size={14} color={color.subtle} />
                       </MotionPressable>
                     </View>
                     {handingOver ? (
-                      <Text style={styles.switchNoteStatus}>Starting {agentLabel(switchTo).name}…</Text>
+                      <Text style={styles.switchNoteStatus}>
+                        {switchTo ? `Starting ${agentLabel(switchTo).name}…` : "Starting side chat…"}
+                      </Text>
                     ) : handoverError ? (
                       <Text style={styles.switchNoteError}>{handoverError}</Text>
                     ) : null}
@@ -1715,7 +1882,9 @@ function SessionScreen() {
                       awaitingSend
                         ? "Waiting for delivery…"
                         : canSend
-                          ? `Message ${switchTo ? agentLabel(switchTo).name : session ? agentLabel(session.kind).name : "the agent"}…`
+                          ? sideNext
+                            ? "Ask on the side…"
+                            : `Message ${switchTo ? agentLabel(switchTo).name : session ? agentLabel(session.kind).name : "the agent"}…`
                           : "This session can't receive messages"
                     }
                     placeholderTextColor={color.faint}
@@ -1776,12 +1945,12 @@ function SessionScreen() {
                   <View
                     style={[
                       styles.modelSlot,
-                      Boolean(!switchTo && (session?.model || switching?.kind === "model")) && styles.modelSlotFilled,
+                      Boolean(!switchTo && !sideNext && (session?.model || switching?.kind === "model")) && styles.modelSlotFilled,
                     ]}
                   >
-                    {/* This agent's model, not the one a staged switch
-                        starts with (its own default). */}
-                    {!switchTo && (session?.model || switching?.kind === "model") ? (
+                    {/* This agent's model, not the one a staged switch or
+                        side chat starts with (its agent's default). */}
+                    {!switchTo && !sideNext && (session?.model || switching?.kind === "model") ? (
                       <ModelButton
                         agent={session?.kind}
                         model={modelLabel(
@@ -2942,6 +3111,7 @@ const makeSiteStyles = (c: Palette) =>
     // one whole one.
     subtitleModel: { flexShrink: 0 },
     subtitlePath: { flexShrink: 1 },
+    parentLink: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
     // Gives way with the path when the row runs out, and inside it the mode
     // name gives way first: the percentage is the part worth keeping whole.
     // Starts under the logo, past the screen edge and the back button, so
@@ -3351,6 +3521,7 @@ const makeClassicStyles = (c: Palette) =>
     // one whole one.
     subtitleModel: { flexShrink: 0 },
     subtitlePath: { flexShrink: 1 },
+    parentLink: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
     // Gives way with the path when the row runs out, and inside it the mode
     // name gives way first: the percentage is the part worth keeping whole.
     // Starts under the logo, past the screen edge and the back button, so

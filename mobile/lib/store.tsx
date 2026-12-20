@@ -264,6 +264,10 @@ export interface Store {
    *  that agent's session from then on. Resolves with the new session's id;
    *  rejects with the Mac's reason. */
   switchAgent(sessionId: string, kind: string, text: string, uploadIds?: string[]): Promise<string>;
+  /** Ask something beside a thread without adding to it: a new agent with
+   *  the thread's context takes the question. Resolves with the side chat's
+   *  id. */
+  startSideChat(sessionId: string, question: string, uploadIds?: string[]): Promise<string>;
   /** Hear from this agent itself, or not, on every device, even while
    *  Agentman speaks for the agents. Returns the problem, if any. */
   setAgentAlerts(sessionId: string, on: boolean): Promise<string | null>;
@@ -1897,6 +1901,13 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       switchAgent(sessionId, kind, text, uploadIds) {
         return relatedSession({
           type: "switch_agent", sessionId, kind, text,
+          ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+        });
+      },
+
+      startSideChat(sessionId, question, uploadIds) {
+        return relatedSession({
+          type: "start_side_chat", sessionId, text: question,
           ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
         });
       },

@@ -29,3 +29,13 @@ export function switchAgentError(error: string, agent: string): string {
   if (reason.startsWith("Not connected")) return reason;
   return `Couldn't move this thread to ${agent}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 }
+
+/** A side chat the Mac couldn't start, in words worth reading on a phone. */
+export function sideChatError(error: string): string {
+  const reason = error.replace(/^daemon: /, "");
+  if (reason.includes("unsupported request")) {
+    return "Update Agentman on your Mac to start side chats from here.";
+  }
+  if (reason.startsWith("Not connected")) return reason;
+  return `Couldn't start a side chat: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+}
