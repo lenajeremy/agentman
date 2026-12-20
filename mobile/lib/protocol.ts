@@ -276,6 +276,7 @@ export interface Envelope {
 export type RequestType =
   | "git_status"
   | "git_commit"
+  | "git_create_pr"
   | "git_push"
   | "list_sessions"
   | "subscribe"
@@ -1231,6 +1232,10 @@ export interface GitState {
   /** Commits not pushed; behind, the upstream's not here. */
   ahead: number;
   behind: number;
+  /** Commits the default branch doesn't have: what a pull request brings. */
+  aheadOfDefault?: number;
+  /** Where a first push goes: origin, else the first remote. */
+  remote?: string;
   /** Files changed and not committed. */
   changes: number;
   /** "committed", "pushed" or "pr_created". */
