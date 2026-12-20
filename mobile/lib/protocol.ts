@@ -161,6 +161,16 @@ export interface Session {
   /** Set while the agent is out of usage: its last turn ended at its plan's
    *  limit, and the reset it named hasn't come. */
   limit?: AgentLimit;
+  /** The session this one branched from: a side chat's thread, a fork's,
+   *  or the one it took over from another agent. */
+  parentSessionId?: string;
+  /** How it branched from parentSessionId: "side" (a side chat), "fork",
+   *  or "handoff" (the thread moved to another agent). */
+  relation?: "side" | "fork" | "handoff" | (string & {});
+  /** The session that took this conversation over when it moved to another
+   *  agent: the thread is that one now, so lists leave this one out and an
+   *  open thread follows. */
+  supersededBy?: string;
 }
 
 /** An agent's plan running out: its own line for it, and when it said its
@@ -224,8 +234,21 @@ export interface Message {
   images?: string[];
   isSidechain?: boolean;
   /** What a system row is about: "limit" for a turn that ended at the plan's
-   *  usage limit, "error" for one that ended with another error. */
+   *  usage limit, "error" for one that ended with another error, "handoff"
+   *  where the thread moved to another agent. */
   notice?: string;
+  /** For a "handoff" row: the agents it moved between. */
+  handoff?: HandoffNotice;
+}
+
+/** Where a thread moved from one agent to another, mid-conversation. */
+export interface HandoffNotice {
+  fromKind: AgentKind;
+  toKind: AgentKind;
+  toModel?: string;
+  /** "full" for the whole thread carried over, "delta" for only what was
+   *  said since that agent last had it. */
+  mode?: string;
 }
 
 export interface Page {
@@ -289,6 +312,9 @@ export type RequestType =
   | "resume_session"
   | "end_session"
   | "handoff_session"
+  | "start_side_chat"
+  | "fork_session"
+  | "switch_agent"
   | "create_directory"
   | "list_artifacts"
   | "read_artifact"
@@ -1992,7 +2018,23 @@ function isSession(value: unknown): value is Session {
     // Any word, so a newer Mac's move does not hide the session; the menu
     // offers only the moves it knows (handoffItem).
     (value.handoff === undefined || boundedString(value.handoff, 32, true)) &&
-    (value.limit === undefined || isAgentLimit(value.limit));
+    (value.limit === undefined || isAgentLimit(value.limit)) &&
+    (value.parentSessionId === undefined || boundedString(value.parentSessionId, 512, true)) &&
+    // Any word, as with handoff: a newer Mac's relation still lists.
+    (value.relation === undefined || boundedString(value.relation, 32, true)) &&
+    (value.supersededBy === undefined || boundedString(value.supersededBy, 512, true));
+}
+
+/** A side chat: a question asked beside a thread, kept out of the lists and
+ *  opened from its thread. */
+export function isSideChat(session: Pick<Session, "relation">): boolean {
+  return session.relation === "side";
+}
+
+/** Out of every list: a side chat, which its thread lists, and a session
+ *  another agent took over, whose thread is the newer session now. */
+export function isHiddenFromLists(session: Pick<Session, "relation" | "supersededBy">): boolean {
+  return isSideChat(session) || Boolean(session.supersededBy);
 }
 
 function isAgentLimit(value: unknown): value is AgentLimit {
@@ -2183,6 +2225,11 @@ function isSchedule(value: unknown): value is ManagerSchedule {
     (value.every === undefined || finiteNumber(value.every));
 }
 
+function isHandoffNotice(value: unknown): value is HandoffNotice {
+  return isRecord(value) && boundedString(value.fromKind, 64, true) && boundedString(value.toKind, 64, true) &&
+    optionalBoundedString(value.toModel, 128) && optionalBoundedString(value.mode, 32);
+}
+
 function isMessage(value: unknown): value is Message {
   if (!isRecord(value) || !boundedString(value.id, 4096, true) ||
       !boundedString(value.sessionId, 512, true) ||
@@ -2190,6 +2237,8 @@ function isMessage(value: unknown): value is Message {
       !finiteNumber(value.ts) || !optionalBoundedString(value.text, 512 * 1024) ||
       (value.isSidechain !== undefined && typeof value.isSidechain !== "boolean") ||
       !optionalBoundedString(value.notice, 64)) return false;
+  // Which agents a switch was between is a nicety: dropped, not the row.
+  if (value.handoff !== undefined && !isHandoffNotice(value.handoff)) delete value.handoff;
   if (value.tool === undefined) return true;
   // A title the app cannot use is dropped, not the message with it.
   if (isRecord(value.tool) && value.tool.title !== undefined && !optionalBoundedString(value.tool.title, 4096)) {

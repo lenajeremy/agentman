@@ -33,6 +33,7 @@ import { Markdown } from "../../components/Markdown";
 import { FindContext, Marked } from "../../components/FindMarks";
 import { markWords, searchable } from "../../lib/search";
 import type { SearchHit } from "../../lib/protocol";
+import { HandoffRow } from "../../components/HandoffRow";
 import { NoticeRow } from "../../components/NoticeRow";
 import { TurnNotice } from "../../components/TurnNotice";
 import { liveLimitNotice } from "../../lib/out-of-usage";
@@ -70,9 +71,10 @@ import {
 } from "../../lib/switching";
 import { chooseImageSource } from "../../lib/image-source-sheet";
 import { draftNamespace } from "../../lib/draft-policy";
+import { switchAgentError, switchTargets, type LaunchKind } from "../../lib/agents";
 import { clearDraft, loadDraft, saveDraft } from "../../lib/drafts";
 import { useAttachments } from "../../lib/use-attachments";
-import { Message, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
+import { Message, isSideChat, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
 import { commandSend, listCommands, matchCommands, menuQuery as commandMenu, pickedCommand, runPanel, takesCommands } from "../../lib/commands";
 import { findFiles, mentionAt, withMention } from "../../lib/mentions";
 import { withFiles } from "../../lib/files";
@@ -209,6 +211,18 @@ function SessionScreen() {
   const [inputFocused, setInputFocused] = useState(false);
   const [pendingQuote, setPendingQuote] = useState<PendingQuote | null>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Carrying the thread on with another agent, as on the Mac: picked from
+  // the menu, and done with the next message, which goes to that agent with
+  // the conversation so far. The thread is that agent's session after.
+  const [switchTo, setSwitchTo] = useState<LaunchKind | null>(null);
+  const [agentMenu, setAgentMenu] = useState(false);
+  const [handingOver, setHandingOver] = useState(false);
+  const [handoverError, setHandoverError] = useState("");
+  useEffect(() => {
+    setSwitchTo(null);
+    setAgentMenu(false);
+    setHandoverError("");
+  }, [sessionId]);
   // Back from Review's "Ask for changes" or "Quote in chat": ready to write in.
   useFocusEffect(useCallback(() => {
     const req = takeComposeRequest(sessionId);
@@ -256,8 +270,10 @@ function SessionScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, session?.id, seenAt, Boolean(store.prefs)]));
   // A conversation cleared (/clear) or switched away from (/resume) in its
-  // terminal goes on as another: the thread follows it there.
-  const successor = store.sessions.find((candidate) => candidate.previous === sessionId)?.id;
+  // terminal goes on as another, and one moved to another agent goes on as
+  // that agent's session: the thread follows it there.
+  const successor =
+    session?.supersededBy ?? store.sessions.find((candidate) => candidate.previous === sessionId)?.id;
   useEffect(() => {
     if (successor) {
       router.replace({ pathname: "/session/[id]", params: { id: successor, ...(active ? { device: active } : {}) } });
@@ -506,7 +522,9 @@ function SessionScreen() {
   // resolved, so the composer steps aside rather than accepting text that
   // would sit unread.
   const blocked = Boolean(session?.question);
-  const canSend = session ? session.inject !== "none" && !blocked : false;
+  // A switch staged for the next message takes it even from a session that
+  // can no longer be typed to, as on the Mac: the message starts the other agent.
+  const canSend = session ? (session.inject !== "none" || switchTo !== null) && !blocked : false;
   const submittedSend = submittedClientId
     ? store.pending.find((item) => item.clientId === submittedClientId)
     : undefined;
@@ -577,7 +595,7 @@ function SessionScreen() {
   const submit = useCallback(async () => {
     const text = draft.trim();
     // An image or quote with no extra words is still a valid message.
-    if ((!text && images.attachments.length === 0 && !pendingQuote) || !canSend || awaitingSend)
+    if ((!text && images.attachments.length === 0 && !pendingQuote) || !canSend || awaitingSend || handingOver)
       return;
     if (sendingImages) return;
     if (Platform.OS !== "web") {
@@ -603,12 +621,32 @@ function SessionScreen() {
       setSendingImages(false);
     }
 
+    if (switchTo) {
+      const to = switchTo;
+      setHandingOver(true);
+      setHandoverError("");
+      store
+        .switchAgent(sessionId, to, message, uploadIds)
+        .then((id) => {
+          setDraft("");
+          draftRef.current = "";
+          if (draftScope) void clearDraft(draftScope, sessionId);
+          setPendingQuote(null);
+          images.clear();
+          setSwitchTo(null);
+          router.replace({ pathname: "/session/[id]", params: { id, ...(active ? { device: active } : {}) } });
+        })
+        .catch((reason: Error) => setHandoverError(switchAgentError(reason.message, agentLabel(to).name)))
+        .finally(() => setHandingOver(false));
+      return;
+    }
+
     setSubmittedClientId(store.sendMessage(sessionId, message, uploadIds));
     setPendingQuote(null);
     images.clear();
     // Sending always comes back to the latest, wherever the reader was.
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [draft, pendingQuote, canSend, awaitingSend, sessionId, store, images, sendingImages]);
+  }, [draft, pendingQuote, canSend, awaitingSend, handingOver, sessionId, store, images, sendingImages, switchTo, draftScope, active, router]);
 
   const requestInterrupt = useCallback(() => {
     if (!store.daemonOnline) return;
@@ -836,6 +874,17 @@ function SessionScreen() {
         icon: move.icon,
         disabled: move.disabled,
         onPress: () => requestHandoff(move.to),
+      });
+    }
+    // Carry the thread on with another agent: the next message goes to it,
+    // with the conversation so far. Not from a side chat, as on the Mac.
+    if (!isSideChat(session)) {
+      sessionMenuItems.push({
+        key: "switch-agent",
+        label: switchTo ? "Switch to another agent" : "Switch agent",
+        icon: "repeat",
+        disabled: !store.daemonOnline || handingOver,
+        onPress: () => setAgentMenu(true),
       });
     }
     if (session.state === "busy") {
@@ -1116,7 +1165,7 @@ function SessionScreen() {
   // reaches the transcript, and a bare /model opens the model menu, which is
   // the picker it would open in the terminal.
   const sendDraft = () => {
-    if (commandsOn && images.attachments.length === 0 && !panelBusy) {
+    if (commandsOn && !switchTo && images.attachments.length === 0 && !panelBusy) {
       const action = commandSend(draft, commands);
       if (action.kind === "panel") {
         setPanelBusy(true);
@@ -1273,6 +1322,27 @@ function SessionScreen() {
           onDismiss={() => setMenuOpen(false)}
           top={headerHeight}
           items={sessionMenuItems}
+        />
+      ) : null}
+      {session && agentMenu ? (
+        <Popover
+          visible
+          onDismiss={() => setAgentMenu(false)}
+          top={headerHeight}
+          title="Continue this thread on"
+          items={switchTargets(session.kind).map((agent) => ({
+            key: agent.kind,
+            // The names the thread uses everywhere else ("Kiro").
+            label: agentLabel(agent.kind).name,
+            mark: <AgentIcon kind={agent.kind} size={16} />,
+            checked: agent.kind === switchTo,
+            onPress: () => {
+              setAgentMenu(false);
+              setHandoverError("");
+              setSwitchTo(agent.kind);
+              setTimeout(() => inputRef.current?.focus(), 250);
+            },
+          }))}
         />
       ) : null}
       {session && switchMenu ? (
@@ -1548,6 +1618,42 @@ function SessionScreen() {
                   attachments={images.attachments}
                   onRemove={images.remove}
                 />
+                {session && switchTo ? (
+                  <View style={styles.switchNoteWrap}>
+                    <View style={styles.switchNote}>
+                      <View style={styles.switchNoteMarks}>
+                        <AgentIcon kind={session.kind} size={13} />
+                        <Feather name="arrow-right" size={11} color={color.subtle} />
+                        <AgentIcon kind={switchTo} size={14} />
+                      </View>
+                      <View style={styles.switchNoteWords}>
+                        <Text style={styles.switchNoteText} numberOfLines={1}>
+                          Next message continues on {agentLabel(switchTo).name}
+                        </Text>
+                        <Text style={styles.switchNoteQuiet} numberOfLines={1}>
+                          The conversation so far goes with it
+                        </Text>
+                      </View>
+                      <MotionPressable
+                        onPress={() => {
+                          setSwitchTo(null);
+                          setHandoverError("");
+                        }}
+                        disabled={handingOver}
+                        hitSlop={10}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Don't switch to ${agentLabel(switchTo).name}`}
+                      >
+                        <Feather name="x" size={14} color={color.subtle} />
+                      </MotionPressable>
+                    </View>
+                    {handingOver ? (
+                      <Text style={styles.switchNoteStatus}>Starting {agentLabel(switchTo).name}…</Text>
+                    ) : handoverError ? (
+                      <Text style={styles.switchNoteError}>{handoverError}</Text>
+                    ) : null}
+                  </View>
+                ) : null}
                 {pendingQuote ? (
                   <View style={styles.quoteComposerWrap}>
                     <View style={styles.quoteChip}>
@@ -1607,7 +1713,7 @@ function SessionScreen() {
                       awaitingSend
                         ? "Waiting for delivery…"
                         : canSend
-                          ? `Message ${session ? agentLabel(session.kind).name : "the agent"}…`
+                          ? `Message ${switchTo ? agentLabel(switchTo).name : session ? agentLabel(session.kind).name : "the agent"}…`
                           : "This session can't receive messages"
                     }
                     placeholderTextColor={color.faint}
@@ -1668,10 +1774,12 @@ function SessionScreen() {
                   <View
                     style={[
                       styles.modelSlot,
-                      Boolean(session?.model || switching?.kind === "model") && styles.modelSlotFilled,
+                      Boolean(!switchTo && (session?.model || switching?.kind === "model")) && styles.modelSlotFilled,
                     ]}
                   >
-                    {session?.model || switching?.kind === "model" ? (
+                    {/* This agent's model, not the one a staged switch
+                        starts with (its own default). */}
+                    {!switchTo && (session?.model || switching?.kind === "model") ? (
                       <ModelButton
                         agent={session?.kind}
                         model={modelLabel(
@@ -1690,10 +1798,10 @@ function SessionScreen() {
                   />
                   <MotionPressable
                     onPress={sendDraft}
-                    disabled={!canSend || awaitingSend || nothingToSend || panelBusy}
+                    disabled={!canSend || awaitingSend || handingOver || nothingToSend || panelBusy}
                     style={[
                       styles.send,
-                      (!canSend || awaitingSend || nothingToSend) &&
+                      (!canSend || awaitingSend || handingOver || nothingToSend) &&
                         styles.sendDisabled,
                     ]}
                     pressedScale={0.92}
@@ -2278,6 +2386,13 @@ function MessageRow({
   }
 
   if (message.role === "system") {
+    if (message.notice === "handoff") {
+      return (
+        <Appear enabled={fresh}>
+          <HandoffRow text={message.text ?? ""} handoff={message.handoff} />
+        </Appear>
+      );
+    }
     if (message.notice === "limit" && !liveLimit) {
       return (
         <Appear enabled={fresh}>
@@ -3553,6 +3668,24 @@ const makeRedesignStyles = (c: Palette) =>
     dockAwayDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: c.needsYou },
     dockAwayText: { ...font.sansBold, fontSize: scaled(14.5), color: c.text, flex: 1 },
     dockAwayShow: { ...font.sansMedium, fontSize: scaled(13.5), color: c.subtle },
+    switchNoteWrap: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 2, gap: 6 },
+    switchNote: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: 10,
+      backgroundColor: c.toolCard,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.toolCardEdge,
+    },
+    switchNoteMarks: { flexDirection: "row", alignItems: "center", gap: 4 },
+    switchNoteWords: { flex: 1, gap: 1 },
+    switchNoteText: { ...font.sansMedium, fontSize: scaled(12.5), color: c.text },
+    switchNoteQuiet: { ...font.sans, fontSize: scaled(12), color: c.subtle },
+    switchNoteStatus: { ...font.sans, fontSize: scaled(12), color: c.subtle, paddingHorizontal: 2 },
+    switchNoteError: { ...font.sans, fontSize: scaled(12), color: c.errorText, paddingHorizontal: 2 },
     quoteComposerWrap: {
       flexDirection: "row",
       paddingHorizontal: 14,

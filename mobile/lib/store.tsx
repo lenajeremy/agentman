@@ -89,6 +89,7 @@ import {
   QuestionAnswer,
   Request as DaemonRequest,
   decodePrefs,
+  isHiddenFromLists,
   SendStatus,
   Session,
   WorkspaceResult,
@@ -258,6 +259,11 @@ export interface Store {
    *  conversation carries on there; resolves with the id it goes by now.
    *  Rejects with the Mac's reason, mid-turn for one. */
   handoffSession(sessionId: string): Promise<string>;
+  /** Carry a thread on with another agent: the Mac starts it with the
+   *  conversation so far and `text` as the next message, and the thread is
+   *  that agent's session from then on. Resolves with the new session's id;
+   *  rejects with the Mac's reason. */
+  switchAgent(sessionId: string, kind: string, text: string, uploadIds?: string[]): Promise<string>;
   /** Hear from this agent itself, or not, on every device, even while
    *  Agentman speaks for the agents. Returns the problem, if any. */
   setAgentAlerts(sessionId: string, on: boolean): Promise<string | null>;
@@ -477,6 +483,26 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     else request.reject(new Error("Your Mac didn't respond. Check the Today tab before trying again."));
     return true;
   }, []);
+
+  // A side chat, a fork or a switch to another agent: the Mac starts an
+  // agent with the thread's context, which can take a while with a cold
+  // start, and answers with the new session's id.
+  const relatedSession = useCallback((request: DaemonRequest) => {
+    return new Promise<string>((resolve, reject) => {
+      const id = clientRef.current?.send({ ...request, clientId: newFrameId() });
+      if (!id) {
+        reject(new Error("Not connected to your Mac right now."));
+        return;
+      }
+      const timer = setTimeout(() => settleLaunchRequest(id), 60_000);
+      launchRequests.current.set(id, {
+        resolve: (event) => {
+          if (event.sessionId) resolve(event.sessionId);
+          else reject(new Error("The Mac started an agent but returned no session ID."));
+        }, reject, timer,
+      });
+    });
+  }, [settleLaunchRequest]);
 
   // The Mac is asked once per session while a resume is starting, however
   // many screens or taps ask: see resumeOnce.
@@ -1265,7 +1291,12 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     if (daemonOnline && folderFilterRef.current) loadFolderSessions(folderFilterRef.current);
   }, [daemonOnline, loadFolderSessions]);
 
-  const liveSessions = useMemo(() => sessions.filter(session => !isHidden(session, dismissals)), [sessions, dismissals]);
+  // Side chats are listed by their thread, and a session another agent took
+  // over by the session it became.
+  const liveSessions = useMemo(
+    () => sessions.filter((session) => !isHidden(session, dismissals) && !isHiddenFromLists(session)),
+    [sessions, dismissals],
+  );
   const visibleSessions = useMemo(() => {
     if (!folderFilter) {
       return liveSessions;
@@ -1281,7 +1312,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         merged.push(session);
       }
     }
-    return merged.filter((session) => !isHidden(session, dismissals));
+    return merged.filter((session) => !isHidden(session, dismissals) && !isHiddenFromLists(session));
   }, [sessions, liveSessions, folderSessions, folderFilter, folderRoot, dismissals]);
 
   // Moving through a form, or closing its question: sent for the question on
@@ -1863,6 +1894,13 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
 
+      switchAgent(sessionId, kind, text, uploadIds) {
+        return relatedSession({
+          type: "switch_agent", sessionId, kind, text,
+          ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+        });
+      },
+
       setAgentAlerts(sessionId, on) {
         // The answer is the session as changed, which every app also hears.
         return new Promise<string | null>((resolve) => {
@@ -2075,7 +2113,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
     }),
-    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
+    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, relatedSession, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
   );
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
