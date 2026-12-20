@@ -313,6 +313,7 @@ export type RequestType =
   | "end_session"
   | "handoff_session"
   | "start_side_chat"
+  | "manager_viewing"
   | "fork_session"
   | "switch_agent"
   | "create_directory"
@@ -384,6 +385,9 @@ export interface Request {
   size?: number;
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
+  /** The threads in front of the user, on manager_viewing: Agentman puts
+   *  up no card and pushes nothing for them. */
+  viewing?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
   queue?: { agent: string; folder: string; task: string };
   queueId?: string;

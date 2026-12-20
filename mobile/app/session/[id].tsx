@@ -244,6 +244,13 @@ function SessionScreen() {
     setSideMenu(false);
     setHandoverError("");
   }, [sessionId]);
+  // On screen while focused, so Agentman doesn't tell you about the agent
+  // you're looking at.
+  const { setViewing } = store;
+  useFocusEffect(useCallback(() => {
+    setViewing([sessionId]);
+    return () => setViewing([]);
+  }, [sessionId, setViewing]));
   // Back from Review's "Ask for changes" or "Quote in chat": ready to write in.
   useFocusEffect(useCallback(() => {
     const req = takeComposeRequest(sessionId);

@@ -271,6 +271,9 @@ export interface Store {
   /** Copy a thread into a new one to try another way, the original left as
    *  it is. Resolves with the copy's id. */
   forkSession(sessionId: string): Promise<string>;
+  /** The threads on screen, [] for none: Agentman stays quiet about them,
+   *  as it does for what the Mac shows. */
+  setViewing(sessionIds: string[]): void;
   /** Hear from this agent itself, or not, on every device, even while
    *  Agentman speaks for the agents. Returns the problem, if any. */
   setAgentAlerts(sessionId: string, on: boolean): Promise<string | null>;
@@ -1226,10 +1229,39 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     void loadDismissals(scope).then(setDismissals);
   }, [scope]);
 
+  // The thread on screen, told to Agentman as the Mac tells it what it
+  // shows, so it puts up no card and pushes nothing about the agent the
+  // user is looking at. Agentman forgets after two minutes unless told
+  // again, so it is said again every minute while a thread is open, and
+  // nothing is said to be on screen while the app is in the background.
+  const viewerId = useRef(`phone-${newFrameId()}`).current;
+  const viewingRef = useRef<string[]>([]);
+  const viewingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tellViewing = useCallback(() => {
+    const shown = AppState.currentState === "active" ? viewingRef.current : [];
+    clientRef.current?.send({ type: "manager_viewing", clientId: viewerId, viewing: shown });
+  }, [viewerId]);
+  const setViewing = useCallback((sessionIds: string[]) => {
+    const before = viewingRef.current;
+    viewingRef.current = sessionIds;
+    if (viewingTimer.current) clearInterval(viewingTimer.current);
+    viewingTimer.current = sessionIds.length > 0 ? setInterval(tellViewing, 60_000) : null;
+    if (before.join() !== sessionIds.join()) tellViewing();
+  }, [tellViewing]);
+  useEffect(() => () => {
+    if (viewingTimer.current) clearInterval(viewingTimer.current);
+  }, []);
+  // A reconnect is a new Mac, or one that may have forgotten.
+  useEffect(() => {
+    if (daemonOnline && viewingRef.current.length > 0) tellViewing();
+  }, [daemonOnline, tellViewing]);
+
   // A phone spends most of its life asleep. Reconnect the moment it wakes,
   // rather than waiting out a backoff the user is watching.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) => {
+      // Off screen in the background, back on when it returns.
+      if (viewingRef.current.length > 0 && (next === "active" || next === "background")) tellViewing();
       if (next !== "active") return;
       clientRef.current?.poke();
       // A socket iOS kept open while the app slept can look connected and
@@ -1237,7 +1269,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       catchUpOpenThreadsRef.current();
     });
     return () => subscription.remove();
-  }, []);
+  }, [tellViewing]);
 
   // The folder filter reads from a different place than the status board.
   // Discovery streams what is running; a folder's list is fetched, because a
@@ -1901,6 +1933,8 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
 
+      setViewing,
+
       switchAgent(sessionId, kind, text, uploadIds) {
         return relatedSession({
           type: "switch_agent", sessionId, kind, text,
@@ -2131,7 +2165,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
     }),
-    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, relatedSession, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
+    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, relatedSession, setViewing, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
   );
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
