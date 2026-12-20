@@ -268,6 +268,9 @@ export interface Store {
    *  the thread's context takes the question. Resolves with the side chat's
    *  id. */
   startSideChat(sessionId: string, question: string, uploadIds?: string[]): Promise<string>;
+  /** Copy a thread into a new one to try another way, the original left as
+   *  it is. Resolves with the copy's id. */
+  forkSession(sessionId: string): Promise<string>;
   /** Hear from this agent itself, or not, on every device, even while
    *  Agentman speaks for the agents. Returns the problem, if any. */
   setAgentAlerts(sessionId: string, on: boolean): Promise<string | null>;
@@ -1910,6 +1913,10 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           type: "start_side_chat", sessionId, text: question,
           ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
         });
+      },
+
+      forkSession(sessionId) {
+        return relatedSession({ type: "fork_session", sessionId, text: "" });
       },
 
       setAgentAlerts(sessionId, on) {

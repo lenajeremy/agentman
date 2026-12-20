@@ -73,7 +73,7 @@ import {
 } from "../../lib/switching";
 import { chooseImageSource } from "../../lib/image-source-sheet";
 import { draftNamespace } from "../../lib/draft-policy";
-import { sideChatError, switchAgentError, switchTargets, type LaunchKind } from "../../lib/agents";
+import { forkError, sideChatError, switchAgentError, switchTargets, type LaunchKind } from "../../lib/agents";
 import { clearDraft, loadDraft, saveDraft } from "../../lib/drafts";
 import { useAttachments } from "../../lib/use-attachments";
 import { Message, isHiddenFromLists, isSideChat, type AgentChoice, type Question, type SlashCommand } from "../../lib/protocol";
@@ -233,6 +233,8 @@ function SessionScreen() {
   // agent that knows it, and nothing is added to the thread.
   const [sideNext, setSideNext] = useState(false);
   const [sideMenu, setSideMenu] = useState(false);
+  // A copy of the thread to try another way, the original left as it is.
+  const [forking, setForking] = useState(false);
   const [handingOver, setHandingOver] = useState(false);
   const [handoverError, setHandoverError] = useState("");
   useEffect(() => {
@@ -952,6 +954,24 @@ function SessionScreen() {
         onPress: () => (sideChats.length > 0 ? setSideMenu(true) : stageSideChat()),
       });
     }
+    // A copy of the thread, to try another way: a new agent with the
+    // conversation so far, opened once it starts.
+    sessionMenuItems.push({
+      key: "fork",
+      label: forking ? "Forking…" : "Fork thread",
+      icon: "git-branch",
+      disabled: !store.daemonOnline || forking,
+      onPress: () => {
+        setForking(true);
+        store
+          .forkSession(session.id)
+          .then((id) =>
+            router.push({ pathname: "/session/[id]", params: { id, ...(active ? { device: active } : {}) } }),
+          )
+          .catch((reason: Error) => setToast(forkError(reason.message)))
+          .finally(() => setForking(false));
+      },
+    });
     // Carry the thread on with another agent: the next message goes to it,
     // with the conversation so far. Not from a side chat, as on the Mac.
     if (!isSideChat(session)) {
@@ -1314,13 +1334,13 @@ function SessionScreen() {
               // when that can't be seen: scrolled up while it works, ended,
               // out of usage.
               <View style={styles.subtitleRow}>
-                {/* A side chat says whose it is, and goes back to it. */}
-                {isSideChat(session) && session.parentSessionId ? (
+                {/* A side chat or fork says whose it is, and goes to it. */}
+                {(isSideChat(session) || session.relation === "fork") && session.parentSessionId ? (
                   <MotionPressable
                     style={styles.parentLink}
                     hitSlop={{ top: 8, bottom: 8 }}
                     accessibilityRole="link"
-                    accessibilityLabel={`Side chat of ${parentName || "its thread"}. Go to the thread`}
+                    accessibilityLabel={`${isSideChat(session) ? "Side chat of" : "Forked from"} ${parentName || "its thread"}. Go to the thread`}
                     onPress={() =>
                       router.dismissTo({
                         pathname: "/session/[id]",
@@ -1328,9 +1348,11 @@ function SessionScreen() {
                       })
                     }
                   >
-                    <Feather name="message-circle" size={11} color={color.subtle} />
+                    <Feather name={isSideChat(session) ? "message-circle" : "git-branch"} size={11} color={color.subtle} />
                     <Text style={[styles.subtitle, styles.subtitlePath]} numberOfLines={1}>
-                      {parentName ? `Side chat · ${parentName}` : "Side chat"}
+                      {isSideChat(session)
+                        ? parentName ? `Side chat · ${parentName}` : "Side chat"
+                        : parentName ? `Forked from ${parentName}` : "Forked thread"}
                     </Text>
                   </MotionPressable>
                 ) : (

@@ -39,3 +39,11 @@ export function sideChatError(error: string): string {
   if (reason.startsWith("Not connected")) return reason;
   return `Couldn't start a side chat: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 }
+
+/** A fork the Mac couldn't start, in words worth reading on a phone. */
+export function forkError(error: string): string {
+  const reason = error.replace(/^daemon: /, "");
+  if (reason.includes("unsupported request")) return "Update Agentman on your Mac to fork threads from here.";
+  if (reason.startsWith("Not connected")) return reason;
+  return `Couldn't fork this thread: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+}
