@@ -65,6 +65,11 @@ enum CodeHighlighter {
             fn let mut const static struct enum impl trait pub use mod crate self Self super return if else match for in while loop
             break continue move ref as where async await dyn unsafe true false type
             """), cacheKey: "rs"))
+        add(["kr"], Language(keywords: words("""
+            fn struct enum let mut arena new as in if else when for while break continue return fails fail try true false none
+            """), types: words("""
+            int i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize float f32 f64 char bool str void
+            """), cacheKey: "kr"))
         add(["java", "kt", "kts", "scala"], Language(keywords: words("""
             class interface object fun val var public private protected internal static final abstract override return if else when
             for while do switch case default break continue new this super import package try catch finally throw null true false

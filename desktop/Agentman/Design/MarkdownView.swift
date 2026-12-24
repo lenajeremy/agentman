@@ -605,7 +605,7 @@ enum MarkdownCodeText {
         let key = "\(fence)\n\(code)" as NSString
         if let cached = colouredCache.object(forKey: key) { return cached }
         let named = ["typescript": "ts", "javascript": "js", "python": "py", "shell": "sh", "bash": "sh", "zsh": "sh",
-                     "console": "sh", "rust": "rs", "ruby": "rb", "kotlin": "kt", "yml": "yaml", "golang": "go"]
+                     "console": "sh", "rust": "rs", "ruby": "rb", "kotlin": "kt", "yml": "yaml", "golang": "go", "kraken": "kr"]
         let text = NSMutableAttributedString(string: code)
         if !fence.isEmpty, let grammar = CodeHighlighter.language(for: "code." + (named[fence] ?? fence)) {
             for (range, token) in CodeHighlighter.tokens(in: code, language: grammar) {
