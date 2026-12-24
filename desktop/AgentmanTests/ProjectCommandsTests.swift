@@ -28,7 +28,7 @@ final class ProjectCommandsTests: XCTestCase {
         """)
         let found = commands("package.json")
         XCTAssertEqual(found.map(\.name), ["dev", "test", "build", "test:unit", "lint"])
-        XCTAssertEqual(found.map(\.command), ["npm run dev", "npm run test", "npm run build", "npm run test:unit", "npm run lint"])
+        XCTAssertEqual(found.map(\.command), ["npm run dev", "npm test", "npm run build", "npm run test:unit", "npm run lint"])
         XCTAssertEqual(found.map(\.title), ["Dev", "Test", "Build", "Test Unit", "Lint"])
         XCTAssertEqual(found.map(\.icon), [.run, .test, .build, .test, .check])
         XCTAssertEqual(found[0].detail, "vite")

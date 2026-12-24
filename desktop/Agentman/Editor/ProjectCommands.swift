@@ -214,6 +214,18 @@ enum CommandFinder {
         let read: @Sendable (Place) -> Found
     }
 
+    /// Whether a file is one commands are read from, or decides how they run.
+    static func reads(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent
+        return names.contains(name) || path.hasSuffix(".vscode/tasks.json")
+    }
+
+    private static let names: Set<String> = [
+        sharedFile, "package.json", "GNUmakefile", "Makefile", "makefile", "justfile", "Justfile", ".justfile", "Cargo.toml", "go.mod",
+        "Package.swift", "pyproject.toml", "pytest.ini", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
+        "t3.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json", "main.go", "main.rs",
+    ]
+
     static let sources: [Source] = [
         Source(read: shared), Source(read: package), Source(read: make), Source(read: just), Source(read: cargo),
         Source(read: go), Source(read: swift), Source(read: python), Source(read: compose), Source(read: tasks), Source(read: t3),
@@ -242,7 +254,9 @@ enum CommandFinder {
                   // One npm runs itself, before or after another.
                   !["pre", "post"].contains(where: { name.hasPrefix($0) && scripts[String(name.dropFirst($0.count))] != nil }),
                   !(name == "test" && body.contains("no test specified")) else { return nil }
-            return place.command(file, name, runner + " " + word(name), detail: body)
+            // As people type it.
+            let command = runner == "npm run" && name == "test" ? "npm test" : runner + " " + word(name)
+            return place.command(file, name, command, detail: body)
         }
         return Found(file: file, list: commands)
     }

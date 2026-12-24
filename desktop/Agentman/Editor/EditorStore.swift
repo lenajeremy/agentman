@@ -994,6 +994,9 @@ final class EditorStore {
 
     // MARK: - Commands
 
+    /// The commands the project has, and the ones the user added.
+    @ObservationIgnored private(set) lazy var commands = ProjectCommands(root: root)
+
     /// The commands whose last run is on its way out, to start again after.
     private(set) var startingAgain: Set<String> = []
 
@@ -1197,6 +1200,8 @@ final class EditorStore {
             if stamps != changeStamps {
                 // A commit takes files off the list, and changes none.
                 let edited = stamps.contains { changeStamps[$0.key] != $0.value }
+                let names = Set(stamps.keys).union(changeStamps.keys).filter { stamps[$0] != changeStamps[$0] }
+                if names.contains(where: CommandFinder.reads) { Task { await commands.refresh() } }
                 changeStamps = stamps
                 changeRevision += 1
                 if edited { ended.filter(\.settled).forEach { $0.codeChanged() } }
