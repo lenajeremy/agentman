@@ -83,6 +83,10 @@ struct ProjectCommand: Identifiable, Equatable, Sendable {
     /// Shown as a button until the user chooses others, as its file asks.
     var asksForButton = false
 
+    /// The file in front, run by itself (FileRunner), and not one of the
+    /// project's own.
+    var isFile: Bool { id.hasPrefix("file:") }
+
     /// Its name on a button: "Test Unit" for "test:unit".
     var title: String { given ?? Self.title(name) }
 

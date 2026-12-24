@@ -51,6 +51,8 @@ final class FileRunnerTests: XCTestCase {
         XCTAssertNil(found("page.js", "document.querySelector('a')\n"))
         XCTAssertNil(found("main.ts", "import './app.css'\nmount()\n"))
         XCTAssertNil(found("App.tsx", "render()\n"))
+        XCTAssertNil(found("keep.ts", "import { store } from '../store'\nstore.subscribe(() => {})\n"))
+        XCTAssertEqual(found("seed.ts", "import { db } from './db.ts'\ndb.seed()\n"), "node seed.ts")
         XCTAssertNil(found("types.ts", "interface A { b: string }\ntype C = A\n"))
         try write("web/package.json", "{}")
         XCTAssertEqual(found("web/scripts/seed.ts", "seed()\n"), "web: node scripts/seed.ts")

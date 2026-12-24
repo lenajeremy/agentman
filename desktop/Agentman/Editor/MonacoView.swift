@@ -283,6 +283,7 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                     call("agentman.saved(id)", ["id": tab.id.uuidString])
                 }
                 if was.base != tab.base { sendBase(document) }
+                if was.path != tab.path { opened[tab.id] = tab; showRun(of: document) }
             } else {
                 let doc: [String: Any] = [
                     "id": tab.id.uuidString, "uri": document.url.absoluteString, "text": document.text,
@@ -294,7 +295,9 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                 }
                 if tab.base > 0 { sendBase(document) }
             }
+            let isNew = opened[tab.id] == nil
             opened[tab.id] = tab
+            if isNew { showRun(of: document) }
         }
         defer { revealPending() }
         let wantedLayout = panes.map { pane in pane.flatMap { id in tabs.contains { $0.id == id } ? id : nil } }
@@ -317,6 +320,54 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     /// The file as git has it, which the page marks changes against.
     private func sendBase(_ document: EditorDocument) {
         call("agentman.setBase(id, text)", ["id": document.id.uuidString, "text": document.gitBase ?? NSNull()])
+    }
+
+    /// A file's ▶ in the margin, and what its last run printed, below its
+    /// code.
+    func showRun(of document: EditorDocument) {
+        guard ready, opened[document.id] != nil, let store else { return }
+        let run = store.run(of: document)
+        let line = document.runnable?.line
+        call("agentman.setRun(id, line, running, output)", [
+            "id": document.id.uuidString, "line": line ?? NSNull() as Any,
+            "running": run?.isRunning == true, "output": run.flatMap(Self.output) ?? NSNull() as Any,
+        ])
+    }
+
+    /// A run as the page shows it; nil once its output was cleared.
+    static func output(_ run: CommandRun) -> [String: Any]? {
+        guard !run.cleared else { return nil }
+        let printed = run.printed()
+        var output: [String: Any] = [
+            "run": run.id.uuidString, "name": run.command.title, "cut": printed.isCut, "elapsed": run.elapsed, "stopping": run.stopping,
+            "asks": printed.endsMidLine,
+            "lines": printed.lines.suffix(RunOutput.most).map { line in
+                line.map { span -> [String: Any] in
+                    var part: [String: Any] = ["t": span.text]
+                    switch span.style.ink {
+                    case .named(let index): part["c"] = index
+                    case .own(let rgb): part["c"] = String(format: "#%06X", rgb)
+                    case nil: break
+                    }
+                    if span.style.bold { part["b"] = true }
+                    if span.style.faint { part["f"] = true }
+                    return part
+                }
+            },
+        ]
+        switch run.state {
+        case .running: output["state"] = "running"
+        case .passed: output["state"] = "passed"
+        case .stopped: output["state"] = "stopped"
+        case .failed(let code):
+            output["state"] = "failed"
+            output["code"] = Int(code)
+            // The shell's own words for this are "command not found".
+            if code == 127, let program = run.command.command.split(separator: " ").first {
+                output["note"] = "\(program) isn’t installed, or your shell can’t find it."
+            }
+        }
+        return output
     }
 
     private static func tabSize(_ indent: String) -> Int {
@@ -463,6 +514,23 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
         case "lspClosed":
             // am serve went away, or restarted: find it again.
             connectLanguages(after: .seconds(2))
+        case "run":
+            // ▶ in the margin, or a button on the output below the code.
+            guard let document = document(body["id"]), let store else { return }
+            switch body["action"] as? String {
+            case "run": Task { await store.runFile(document) }
+            case "stop": store.stopFile(document)
+            case "clear": store.clearOutput(of: document)
+            case "terminal": store.showRunInTerminal(document)
+            case "open":
+                if let page = body["url"] as? String {
+                    guard let url = URL(string: page), ["http", "https"].contains(url.scheme) else { return }
+                    return LocalPage.open(url)
+                }
+                guard let path = body["path"] as? String, let line = body["line"] as? Int else { return }
+                store.open(place: path, line: line, column: body["column"] as? Int ?? 1, from: document)
+            default: break
+            }
         case "log":
             Self.log.error("page: \(String(describing: body["message"] ?? ""), privacy: .public)")
         default:
@@ -792,7 +860,21 @@ enum EditorTheme {
                 "diff.changed": hex(Palette.codeNumber),
                 "invalid": hex(Palette.errorText),
             ]
-            theme = ["dark": dark, "colors": colors, "syntax": syntax]
+            // What a run printed, below the code (editor-web/src/output.ts).
+            let run: [String: String] = [
+                "background": hex(Look.site ? EditorInk.side : Color(light: 0xF8F8F8, dark: 0x161616)),
+                "border": hex(Look.site ? EditorInk.edge : Color(light: 0xE4E4E4, dark: 0x282828)),
+                "hover": hex(Look.site ? EditorInk.row : Color(light: 0xECECEC, dark: 0x262626)),
+                "bar": hex(Look.site ? EditorInk.edge : Color(light: 0xC6C6C6, dark: 0x4A4A4A)),
+                "text": hex(Color(light: 0x2A2A2A, dark: 0xE2E2E2)),
+                "label": hex(Color(light: 0x3C3C3C, dark: 0xCFCFCF)),
+                "icon": hex(Color(light: 0x737373, dark: 0x949494)),
+                "muted": hex(Color(light: 0x6E6E6E, dark: 0x8A8A8A)),
+                "error": hex(Palette.error),
+                "errorText": hex(Palette.errorText),
+            ]
+            let ansi = (dark ? AgentmanTerminalView.dark : AgentmanTerminalView.light).map { String(format: "#%06X", $0) }
+            theme = ["dark": dark, "colors": colors, "syntax": syntax, "run": run, "ansi": ansi]
         }
         return theme
     }

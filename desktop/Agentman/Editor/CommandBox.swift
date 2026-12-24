@@ -254,6 +254,7 @@ struct CommandList: View {
     private static let few = 5
 
     private enum Line: Identifiable {
+        case file(EditorDocument)
         case rule(String)
         case heading(String)
         case command(ProjectCommand, button: Bool)
@@ -261,6 +262,7 @@ struct CommandList: View {
 
         var id: String {
             switch self {
+            case .file: "file"
             case .rule(let of): "rule " + of
             case .heading(let title): "heading " + title
             case .command(let command, _): command.id
@@ -272,7 +274,7 @@ struct CommandList: View {
             switch self {
             case .rule: 11
             case .heading: 26
-            case .command, .more: 28
+            case .file, .command, .more: 28
             }
         }
     }
@@ -285,6 +287,10 @@ struct CommandList: View {
         var lists: [(title: String, commands: [ProjectCommand], buttons: Bool)] = [("Buttons", buttons, true)]
         lists += commands.sources.map { source in (source.title, source.commands.filter { !ids.contains($0.id) }, false) }
         var lines: [Line] = []
+        // The file in front, first.
+        if let file = store.runnableFile, query.isEmpty || "run this file \(file.name)".localizedCaseInsensitiveContains(query) {
+            lines += [.heading(file.name), .file(file)]
+        }
         for var list in lists {
             if !query.isEmpty { list.commands = list.commands.filter { Self.matches($0, in: list.title, query) } }
             guard !list.commands.isEmpty else { continue }
@@ -388,6 +394,13 @@ struct CommandList: View {
         switch line {
         case .rule:
             rule
+        case .file(let document):
+            let run = store.run(of: document)
+            let running = run?.isRunning == true
+            CommandListRow(mark: .command(.run, run), title: "Run This File", detail: document.runnable?.command.command,
+                           trailing: running ? "Stop" : nil, keys: "⌘R") {
+                if running { store.stopFile(document) } else { Task { await store.runFile(document) } }
+            }
         case .heading(let title):
             Text(title)
                 .font(Fonts.sans(11.5, .medium))

@@ -94,6 +94,8 @@ enum FileRunner {
         } else {
             "node"
         }
+        // "./store", with no ending, is found by a bundler and not by Node.
+        if runner == "node", !asks, file.line(#/^(import\b|export\b|\}).*["']\.{1,2}\/([^"']*\/)?[^"'.\/]+["']/#) != nil { return nil }
         return Found(command: "\(runner) \(path)", folder: folder)
     }
 

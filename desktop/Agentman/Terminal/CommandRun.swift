@@ -31,6 +31,19 @@ final class CommandRun {
     /// Told the page's address, the first time it is known.
     @ObservationIgnored var onPage: ((URL) -> Void)?
     @ObservationIgnored private var finder = PageFinder()
+    /// What it printed, for a file's run, which shows it under the code. A
+    /// command's is in its tab.
+    @ObservationIgnored private var output = RunOutput()
+    @ObservationIgnored private var unread: [UInt8] = []
+    @ObservationIgnored private var telling = false
+    /// Told, at most a few times a second, that there is more to show.
+    @ObservationIgnored var onOutput: (() -> Void)?
+    @ObservationIgnored private var began: Date?
+    /// Its output was taken away from under the code.
+    @ObservationIgnored var cleared = false
+    /// How long it ran.
+    @ObservationIgnored private(set) var took: TimeInterval?
+    @ObservationIgnored let id = UUID()
 
     init(_ command: ProjectCommand) { self.command = command }
 
@@ -39,9 +52,47 @@ final class CommandRun {
     /// How it ended, while that is still so of the code as it is.
     var result: State? { state == .running || state == .stopped || outdated ? nil : state }
 
-    func started(group: pid_t) { self.group = group }
+    func started(group: pid_t) {
+        self.group = group
+        began = Date()
+    }
+
+    /// How long it has run, or ran.
+    var elapsed: TimeInterval { took ?? began.map { Date().timeIntervalSince($0) } ?? 0 }
+
+    /// What it printed, up to now.
+    func printed() -> RunOutput {
+        if unread.count > Self.mostUnread {
+            // Faster than anyone reads: only the end of it, from a line's
+            // start. Its terminal has more.
+            output.skip()
+            let end = unread.suffix(Self.mostUnread / 2)
+            unread = Array(end[((end.firstIndex(of: 0x0A) ?? end.startIndex - 1) + 1)...])
+        }
+        output.read(unread)
+        unread.removeAll(keepingCapacity: true)
+        return output
+    }
+
+    private static let mostUnread = 1 << 18
+
+    private func tell() {
+        guard onOutput != nil, !telling else { return }
+        telling = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            self?.telling = false
+            self?.onOutput?()
+        }
+    }
 
     func read(_ bytes: ArraySlice<UInt8>) {
+        if command.isFile {
+            unread += bytes
+            // Kept short while nobody looks, too.
+            if unread.count > Self.mostUnread * 4 { _ = printed() }
+            tell()
+        }
         guard isRunning, let found = finder.read(bytes), found != page else { return }
         let first = page == nil
         page = found
@@ -69,6 +120,7 @@ final class CommandRun {
     func stop() {
         guard isRunning, !stopping else { return }
         stopping = true
+        onOutput?()
         guard let group else { return ended(nil) }
         Task { await ProcessGroup.end(group) }
     }
@@ -77,6 +129,8 @@ final class CommandRun {
     func ended(_ code: Int32?) {
         guard isRunning else { return }
         page = nil
+        took = began.map { Date().timeIntervalSince($0) }
+        defer { onOutput?() }
         // ⌃C in its terminal is the user stopping it too.
         if stopping || code == 128 + SIGINT || code == 128 + SIGTERM {
             state = .stopped
