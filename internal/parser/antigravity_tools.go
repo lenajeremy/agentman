@@ -172,7 +172,7 @@ func summarizeAntigravityArgs(name string, args map[string]any) string {
 }
 
 var (
-	antigravityExit = regexp.MustCompile(`^The command exited with code (-?\d+)\.?$`)
+	antigravityExit = regexp.MustCompile(`^(?:The command|Command) exited with code (-?\d+)\.?$`)
 	// antigravityNotes are lines agy addresses to the model. Matched whole.
 	antigravityNotes = regexp.MustCompile(`^(?:` +
 		`Created At: .*|Completed At: .*|` +
@@ -244,7 +244,7 @@ func antigravityOutcome(step antigravityStep) toolOutcome {
 	var kept []string
 	for _, line := range strings.Split(step.Content, "\n") {
 		trimmed := strings.TrimSpace(strings.TrimRight(line, "\r"))
-		if antigravityNotes.MatchString(trimmed) || trimmed == "Output:" {
+		if antigravityNotes.MatchString(trimmed) || trimmed == "Output:" || trimmed == "Command output:" {
 			continue
 		}
 		if match := antigravityExit.FindStringSubmatch(trimmed); match != nil {
