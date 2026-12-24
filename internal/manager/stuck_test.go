@@ -137,6 +137,23 @@ func TestStepsStartedTogetherAreOneTry(t *testing.T) {
 	}
 }
 
+func TestATryThatPartlyWorkedIsNotAFailure(t *testing.T) {
+	// Steps started together finish in any order: which is last says nothing.
+	for _, worked := range []int{1, 2, 3} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		r.messages = failedSteps(6)
+		for i := range r.messages {
+			// Steps 1 to 3 are one try; 4, 5 and 6 one each.
+			r.messages[i].Ts = 1_000_000 + int64(max(i, 3))*60_000
+		}
+		r.messages[worked].Tool.Status = protocol.ToolOK
+		r.sweep()
+		if len(cards(r.h)) != 0 || len(r.h.agents.sent(protocol.ReqSendMessage)) != 0 {
+			t.Fatalf("three failed tries and one that partly worked (step %d) counted as four", worked)
+		}
+	}
+}
+
 func TestStepsAPersonRefusedAreNotFailures(t *testing.T) {
 	for _, said := range []string{
 		"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit…",
@@ -197,9 +214,43 @@ func TestAntigravityIsToldToReadItNow(t *testing.T) {
 	}
 }
 
+func TestAMessageAntigravityStillHoldsIsNotCountedAsRead(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		r.session.Kind = protocol.KindAntigravity
+		r.messages = failedSteps(failingRun)
+		answer := r.h.agents.answer
+		r.h.agents.answer = func(req protocol.Request) protocol.Event {
+			if req.Type != protocol.ReqSendQueued {
+				return answer(req)
+			}
+			if held {
+				now := r.session
+				now.Queued = []string{nudgeText}
+				r.h.agents.setSessions([]protocol.Session{now})
+			}
+			return protocol.Event{Status: protocol.StatusFailed, Error: "source: it can't"}
+		}
+		r.sweep()
+		if got := len(cards(r.h)); (got == 1) != held {
+			t.Fatalf("held %v: %d cards", held, got)
+		}
+	}
+}
+
+func TestKiroInItsTerminalReadsItMidTurn(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustHandle)
+	r.session.Kind = protocol.KindKiro
+	r.messages = failedSteps(failingRun)
+	r.sweep()
+	if len(r.h.agents.sent(protocol.ReqSendMessage)) != 1 || len(cards(r.h)) != 0 {
+		t.Fatal("not told")
+	}
+}
+
 func TestOneThatWouldReadItLateIsOnlyOffered(t *testing.T) {
 	for name, change := range map[string]func(*protocol.Session){
-		"holds messages until its turn ends": func(s *protocol.Session) { s.Kind = protocol.KindKiro },
+		"holds messages until its turn ends": func(s *protocol.Session) { s.Kind, s.Inject = protocol.KindKiro, protocol.InjectAPI },
 		"has no pane":                        func(s *protocol.Session) { s.Inject = protocol.InjectHook },
 		"has the user's message waiting": func(s *protocol.Session) {
 			s.Kind, s.Queued = protocol.KindAntigravity, []string{"Try the other file"}

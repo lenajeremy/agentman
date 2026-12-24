@@ -177,13 +177,17 @@ func failingFinding(session protocol.Session, messages []protocol.Message) stuck
 			steps = append(steps, message)
 		}
 	}
-	tries, first, triedAt := 0, len(steps), int64(0)
-	for i := len(steps) - 1; i >= 0 && failed(steps[i]); i-- {
-		// Steps started together are one try.
-		if at := steps[i].Ts; tries == 0 || at == 0 || triedAt-at > startedTogether.Milliseconds() {
-			tries, triedAt = tries+1, at
+	// Steps started together are one try, which failed only if they all did.
+	tries, first := 0, len(steps)
+	for first > 0 {
+		start := first - 1
+		for at := steps[start].Ts; start > 0 && at != 0 && at-steps[start-1].Ts <= startedTogether.Milliseconds(); {
+			start--
 		}
-		first = i
+		if slices.ContainsFunc(steps[start:first], func(step protocol.Message) bool { return !failed(step) }) {
+			break
+		}
+		tries, first = tries+1, start
 	}
 	if tries < failingRun {
 		return stuckFinding{}
@@ -264,7 +268,8 @@ func (m *Manager) actOnStuck(ctx context.Context, settings protocol.ManagerSetti
 	m.stuck[session.ID] = finding.key
 	if finding.reason == stuckFailing && trustLevel(settings, session.Cwd) == protocol.TrustHandle && session.Question == nil &&
 		readsMidTurn(session) && m.verifies.spendNudge(session.ID, finding.askID) {
-		if err := m.nudge(ctx, session); err == nil {
+		// One it holds may be read too late to be true: the user is told too.
+		if read, err := m.nudge(ctx, session); err == nil && read {
 			text := finding.summary + " Told it to stop and try something else."
 			m.addEntry(protocol.ManagerEntry{Role: "activity", Tool: "unstick", Text: text, SessionID: session.ID})
 			m.note(text)
@@ -284,32 +289,43 @@ func readsMidTurn(session protocol.Session) bool {
 	switch session.Kind {
 	case protocol.KindClaude, protocol.KindCodex, protocol.KindOpenCode, protocol.KindAntigravity:
 		return true
+	case protocol.KindKiro:
+		// Typed into its terminal it steers the turn; sent through its API it waits.
+		return session.Inject == protocol.InjectTmux
 	}
 	return false
 }
 
-// nudge tells an agent to stop and try something else, now. Antigravity holds
-// a message until its turn ends unless it's told to read it.
-func (m *Manager) nudge(ctx context.Context, session protocol.Session) error {
+// nudge tells an agent to stop and try something else, now, and reports
+// whether it reads that while it works. Antigravity holds a message until its
+// turn ends unless it's told to read it, which it can't be while it asks
+// something or its message box on the Mac has text in it.
+func (m *Manager) nudge(ctx context.Context, session protocol.Session) (read bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, agentSendTimeout)
 	defer cancel()
 	if _, err := m.sendTo(ctx, session, nudgeText); err != nil {
-		return err
+		return false, err
 	}
-	if session.Kind != protocol.KindAntigravity || len(session.Queued) > 0 {
-		return nil
+	if session.Kind != protocol.KindAntigravity {
+		return readsMidTurn(session), nil
+	}
+	if len(session.Queued) > 0 {
+		return false, nil // sending ours on would send the user's too
 	}
 	for try := 0; try < readNowTries; try++ {
 		if m.agents.Request(ctx, protocol.Request{Type: protocol.ReqSendQueued, SessionID: session.ID}).Status == protocol.StatusDelivered {
-			return nil
+			return true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return false, nil
 		case <-time.After(readNowEvery):
 		}
 	}
-	return nil
+	// Nothing to send on, if it had already been read.
+	return !slices.ContainsFunc(m.agents.Sessions(), func(now protocol.Session) bool {
+		return now.ID == session.ID && slices.ContainsFunc(now.Queued, isOwnMessage)
+	}), nil
 }
 
 func (m *Manager) openOfferLocked(sessionID, kind string) *protocol.ManagerEntry {
@@ -359,8 +375,12 @@ func (m *Manager) takeStuckOffer(ctx context.Context, card *protocol.ManagerCard
 	}
 	switch option {
 	case "nudge":
-		if err := m.nudge(ctx, session); err != nil {
+		read, err := m.nudge(ctx, session)
+		if err != nil {
 			return "", err
+		}
+		if !read {
+			return "Told it to try something else, which it reads when its turn ends", nil
 		}
 		return "Told it to try something else", nil
 	case "ask":
