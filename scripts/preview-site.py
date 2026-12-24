@@ -7,8 +7,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1] / 'site'
-ROUTES = {'/': '/index.html', '/mac': '/mac.html', '/ios': '/ios.html',
-          '/start': '/start.html', '/privacy': '/privacy.html',
+ROUTES = {'/': '/index.html', '/board': '/board.html', '/mac': '/mac.html',
+          '/ios': '/ios.html', '/start': '/start.html', '/privacy': '/privacy.html',
           '/install': '/install.sh', '/iphone': '/ios.html'}
 
 class PreviewHandler(SimpleHTTPRequestHandler):
