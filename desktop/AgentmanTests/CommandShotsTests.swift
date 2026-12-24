@@ -122,7 +122,7 @@ extension SiteShotsTests {
         end(editor)
     }
 
-    private func shootMenu(_ editor: EditorStore, _ world: World, dark: Bool, height: CGFloat, typed: String? = nil, to url: URL) throws {
+    func shootMenu(_ editor: EditorStore, _ world: World, dark: Bool, height: CGFloat, typed: String? = nil, to url: URL) throws {
         let nav = MenuNavigationModel()
         try shoot(DropMenuCard(width: CommandList.width, nav: nav) { EmptyView() } content: { CommandList(store: editor, add: { _ in }, edit: { _ in }) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 20).background(EditorInk.code),

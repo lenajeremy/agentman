@@ -85,6 +85,7 @@ extension SiteShotsTests {
             let (world, editor) = try krakenProject()
             editor.open("hello.kr")
             try shot(world, editor, dark: dark, to: "run-kraken-\(name)") { self.runFront(editor) }
+            try shootMenu(editor, world, dark: dark, height: 440, to: try out.appendingPathComponent("run-menu-\(name).png"))
             end(editor)
         }
     }
