@@ -12,11 +12,16 @@ import (
 	"github.com/lenajeremy/agentman/internal/source"
 )
 
+type handoffLaunch struct {
+	cwd, prompt string
+	images      []string
+}
+
 type handoffTestSource struct {
 	kind     protocol.Kind
 	sessions []protocol.Session
 	messages map[string][]protocol.Message
-	launched []struct{ cwd, prompt string }
+	launched []handoffLaunch
 	nextID   string
 }
 
@@ -31,8 +36,8 @@ func (s *handoffTestSource) Follow(ctx context.Context, _ string, _ chan<- []pro
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (s *handoffTestSource) Launch(_ context.Context, cwd, prompt string) (string, error) {
-	s.launched = append(s.launched, struct{ cwd, prompt string }{cwd: cwd, prompt: prompt})
+func (s *handoffTestSource) Launch(_ context.Context, cwd, prompt string, images []string) (string, error) {
+	s.launched = append(s.launched, handoffLaunch{cwd: cwd, prompt: prompt, images: images})
 	return s.nextID, nil
 }
 
@@ -594,8 +599,9 @@ func TestSwitchAgentBringsPhoneUploads(t *testing.T) {
 	if reply.Uploads != 1 {
 		t.Fatalf("the phone is told its picture went too: %d", reply.Uploads)
 	}
-	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/claude-parent-1/shot.png") {
-		t.Fatalf("the picture's path should reach Cursor: %+v", cursorSrc.launched)
+	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/claude-parent-1/shot.png") ||
+		len(cursorSrc.launched[0].images) != 1 {
+		t.Fatalf("the picture and its path should reach Cursor: %+v", cursorSrc.launched)
 	}
 
 	tooMany := validateRequest(protocol.Request{
@@ -635,8 +641,9 @@ func TestSideChatBringsPhoneUploads(t *testing.T) {
 	if reply.Type != protocol.EvtSessionStarted || reply.SessionID != "cursor-cli:acp:side-1" {
 		t.Fatalf("side chat reply = %+v", reply)
 	}
-	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/side/shot.png") {
-		t.Fatalf("the picture's path should reach the side chat: %+v", cursorSrc.launched)
+	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/side/shot.png") ||
+		len(cursorSrc.launched[0].images) != 1 {
+		t.Fatalf("the picture and its path should reach the side chat: %+v", cursorSrc.launched)
 	}
 }
 

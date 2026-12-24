@@ -32,7 +32,7 @@ func TestCursorACPRealStreamingAndResume(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	id, err := source.Launch(ctx, cwd, "Write twelve distinct short facts about the moon, numbered one through twelve. End with STREAM_OK. Do not use tools or edit files.")
+	id, err := source.Launch(ctx, cwd, "Write twelve distinct short facts about the moon, numbered one through twelve. End with STREAM_OK. Do not use tools or edit files.", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestCursorACPRealQueuedFollowUp(t *testing.T) {
 	defer source.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	id, err := source.Launch(ctx, cwd, "Write twelve short facts about the moon. Do not use tools or edit files.")
+	id, err := source.Launch(ctx, cwd, "Write twelve short facts about the moon. Do not use tools or edit files.", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestCursorACPRealInterrupt(t *testing.T) {
 	defer source.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	id, err := source.Launch(ctx, cwd, "Write 300 numbered, short facts about the moon. Do not use tools or edit files.")
+	id, err := source.Launch(ctx, cwd, "Write 300 numbered, short facts about the moon. Do not use tools or edit files.", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

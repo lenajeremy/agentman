@@ -37,9 +37,9 @@ var codexLaunchHold = 15 * time.Second
 // `codex resume` needs.
 const codexRolloutWait = 5 * time.Second
 
-// StartThread starts a conversation in dir with its first message and
-// returns its thread id.
-func (s *CodexSource) StartThread(ctx context.Context, dir, prompt string) (string, error) {
+// StartThread starts a conversation in dir with its first message, and the
+// pictures sent with it as pictures, and returns its thread id.
+func (s *CodexSource) StartThread(ctx context.Context, dir, prompt string, images []string) (string, error) {
 	server := s.connection()
 	streams := s.codexStreams()
 	// A first message Codex's terminal would read itself (a slash command)
@@ -63,7 +63,11 @@ func (s *CodexSource) StartThread(ctx context.Context, dir, prompt string) (stri
 		streams.close(hold)
 	}()
 
-	input := []any{map[string]any{"type": "text", "text": prompt, "text_elements": []any{}}}
+	input := make([]any, 0, len(images)+1)
+	for _, path := range images {
+		input = append(input, map[string]any{"type": "localImage", "path": path})
+	}
+	input = append(input, map[string]any{"type": "text", "text": prompt, "text_elements": []any{}})
 	if err := server.call(ctx, "turn/start", map[string]any{"threadId": thread.ID, "input": input}, nil); err != nil {
 		return "", fmt.Errorf("source: Codex started the session but did not take its first message: %w", err)
 	}

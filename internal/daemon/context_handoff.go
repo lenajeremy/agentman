@@ -582,7 +582,7 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 	userText := d.appendMentionContext(ctx, parent.Cwd, req.Text, req.References)
 	prompt := buildRelatedPrompt(relation, parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 
-	id, err := d.launchInDirectory(ctx, targetKind, parent.Cwd, prompt)
+	id, err := d.launchInDirectory(ctx, targetKind, parent.Cwd, prompt, attachmentPaths)
 	if err != nil {
 		return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
 	}
@@ -756,7 +756,7 @@ func (d *Daemon) switchAgentInPlace(ctx context.Context, req protocol.Request, a
 		}
 
 		handoffPrompt := buildInPlaceHandoffPrompt("full", current, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
-		id, err := d.launchInDirectory(ctx, targetKind, current.Cwd, handoffPrompt)
+		id, err := d.launchInDirectory(ctx, targetKind, current.Cwd, handoffPrompt, attachmentPaths)
 		if err != nil {
 			return protocol.Event{Type: protocol.EvtError, SessionID: req.SessionID, Error: err.Error()}
 		}
