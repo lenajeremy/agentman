@@ -1,7 +1,7 @@
 // Builds the editor page that Agentman for Mac shows in each editor window:
 // Monaco, without its own language services (language servers supply those),
 // into ../Agentman/Resources/EditorWeb, which the app serves from its
-// agentman-editor:// scheme.
+// agentman-editor:// scheme. Beside it, the script that draws diagrams.
 //
 //   npm run build            once
 //   npm run build -- --dev   unminified, with source maps
@@ -75,6 +75,21 @@ await build({
   assetNames: '[name]',
   define: { WORKER_SOURCE: JSON.stringify(worker.outputFiles[0].text) },
   plugins: [core, deep],
+  logLevel: 'warning',
+})
+
+// Mermaid, which the app runs itself to draw diagrams in replies and
+// documents: one plain script, with no page to load it into.
+await build({
+  entryPoints: [join(here, 'src/mermaid.ts')],
+  bundle: true,
+  format: 'iife',
+  platform: 'neutral',
+  mainFields: ['module', 'main'],
+  conditions: ['import'],
+  outfile: join(out, 'mermaid.js'),
+  minify: !dev,
+  target: 'safari17',
   logLevel: 'warning',
 })
 

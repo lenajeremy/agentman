@@ -32,6 +32,12 @@ before each build of the app, which needs [Node.js](https://nodejs.org) the
 first time and whenever `editor-web/` changes. `-legacyEditor YES` brings back
 the editor's text view from before Monaco.
 
+Mermaid blocks in replies and Markdown previews are drawn by
+[Mermaid](https://github.com/mermaid-js/mermaid), built from the same folder
+into `mermaid.js`. The app runs it in JavaScriptCore, with no page and no
+network, and draws the SVG it gives back (`Design/DiagramEngine.swift`,
+`Design/SVGDrawing.swift`).
+
 Errors, completions, hover and Go to Definition come from language servers
 that `am serve` runs on this Mac (`internal/lsp`): the page asks the daemon
 where they are over the socket (`lsp_endpoint`) and talks to them over a

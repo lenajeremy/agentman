@@ -12,7 +12,7 @@ for dir in /usr/local/bin /opt/homebrew/bin "$HOME"/.nvm/versions/node/*/bin "$H
 done
 export PATH
 
-if [ -f "$out" ] && [ -z "$(find src build.mjs package.json package-lock.json -newer "$out" 2>/dev/null | head -1)" ]; then
+if [ -f "$out" ] && [ -f "${out%/*}/mermaid.js" ] && [ -z "$(find src build.mjs package.json package-lock.json -newer "$out" 2>/dev/null | head -1)" ]; then
   exit 0
 fi
 if ! command -v node >/dev/null 2>&1; then
@@ -23,5 +23,6 @@ if ! command -v node >/dev/null 2>&1; then
   echo "error: building the editor page needs Node.js (https://nodejs.org)"
   exit 1
 fi
-[ -d node_modules/monaco-editor ] || npm ci --no-audit --no-fund
+# Mermaid came after Monaco: a folder installed before it is brought up to date.
+[ -d node_modules/monaco-editor ] && [ -d node_modules/mermaid ] || npm ci --no-audit --no-fund
 node build.mjs
