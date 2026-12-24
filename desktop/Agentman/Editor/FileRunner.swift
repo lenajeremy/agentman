@@ -180,7 +180,8 @@ enum FileRunner {
         if let package = file.nearest(["Package.swift"]) {
             let parts = File.inside(package, file.path).split(separator: "/").map(String.init)
             guard parts.count >= 3, parts[0] == "Sources", main != nil || file.name == "main.swift" else { return nil }
-            return Found(command: "swift run --quiet \(word(parts[1]))", folder: package, line: main)
+            let name = file.read(File.join(package, "Package.swift")).map { product(from: parts[1], in: $0.text) } ?? parts[1]
+            return Found(command: "swift run --quiet \(word(name))", folder: package, line: main)
         }
         if file.shebang == nil {
             // One of an app's files, which Xcode builds.
@@ -188,6 +189,15 @@ enum FileRunner {
                   main != nil || file.line(#/^(await\s+|try\s+)*[A-Za-z_][\w.]*\(|^(for|while|repeat)\b/#) != nil else { return nil }
         }
         return Found(command: (main == nil ? "swift " : "swiftc -parse-as-library -o \(binary(file)) ") + word(file.path) + (main == nil ? "" : " && \(binary(file))"), line: main)
+    }
+
+    /// What `swift run` calls the program in one of a package's folders: the
+    /// product it is part of, or its target, which may have another name.
+    private static func product(from folder: String, in manifest: String) -> String {
+        let target = manifest.matches(of: #/\.executableTarget\s*\(\s*name:\s*"([^"]+)"((?:[^()]|\([^()]*\))*)\)/#)
+            .first { $0.2.firstMatch(of: #/\bpath:\s*"(?:\./)?([^"]+?)/?"/#)?.1 == "Sources/\(folder)" }.map { String($0.1) } ?? folder
+        return manifest.matches(of: #/\.executable\s*\(\s*name:\s*"([^"]+)"\s*,\s*targets:\s*\[([^\]]*)\]/#)
+            .first { $0.2.contains("\"\(target)\"") }.map { String($0.1) } ?? target
     }
 
     private static func c(_ file: File) -> Found? {

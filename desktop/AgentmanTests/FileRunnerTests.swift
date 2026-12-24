@@ -102,6 +102,25 @@ final class FileRunnerTests: XCTestCase {
         try write("p/Package.swift")
         XCTAssertEqual(found("p/Sources/tool/main.swift", "print(1)\n"), "p: swift run --quiet tool")
         XCTAssertNil(found("p/Sources/tool/Other.swift", "struct A {}\n"))
+        // `swift run` goes by the product's name, then the target's.
+        try write("q/Package.swift", """
+        let package = Package(name: "q", products: [
+            .library(name: "Kit", targets: ["Kit"]),
+            .executable(name: "my-cli", targets: ["CLI"]),
+            .executable(
+                name: "server",
+                targets: ["Kit", "Web"]
+            ),
+        ], targets: [
+            .executableTarget(name: "CLI", dependencies: [.product(name: "Args", package: "args")]),
+            .executableTarget(name: "Web", dependencies: ["Kit"], path: "Sources/web-app"),
+            .executableTarget(name: "Plain", path: "Sources/plain/"),
+        ])
+        """)
+        XCTAssertEqual(found("q/Sources/CLI/main.swift", "print(1)\n"), "q: swift run --quiet my-cli")
+        XCTAssertEqual(found("q/Sources/web-app/main.swift", "print(1)\n"), "q: swift run --quiet server")
+        XCTAssertEqual(found("q/Sources/plain/main.swift", "print(1)\n"), "q: swift run --quiet Plain")
+        XCTAssertEqual(found("q/Sources/Other/main.swift", "print(1)\n"), "q: swift run --quiet Other")
         try write("app/project.yml")
         XCTAssertNil(found("app/a.swift", "print(1)\n"))
 
