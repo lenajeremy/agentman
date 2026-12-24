@@ -14,6 +14,8 @@ as the phone, so nothing goes through the relay.
 
 Needs Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 (`brew install xcodegen`). The Xcode project is generated from `project.yml`.
+The terminal library also needs Xcode's Metal toolchain, a download of its own:
+`xcodebuild -downloadComponent MetalToolchain`.
 
 ```sh
 cd desktop
