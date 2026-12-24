@@ -3,315 +3,341 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agentman — Keep your harness. Add a GUI.</title>
+    <title>Agentman — Your coding agents, all in one place</title>
     <meta
       name="description"
-      content="A GUI for the coding harness you already use. Keep your tools and workflow, and access all your agents from your Mac and iPhone."
+      content="Follow Claude Code, Codex and other coding agents on your computer. Review changes and reply from your Mac or iPhone. Free and open source."
     />
-    <meta name="theme-color" content="#ff5f1f" />
+    <meta name="theme-color" content="#ff6929" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Agentman — Keep your harness. Add a GUI." />
+    <meta property="og:title" content="Agentman — Your coding agents, all in one place" />
     <meta
       property="og:description"
-      content="A GUI for the coding harness you already use. Keep your tools and workflow, and access all your agents from your Mac and iPhone."
+      content="Follow Claude Code, Codex and other coding agents on your computer. Review changes and reply from your Mac or iPhone. Free and open source."
     />
     <meta property="og:url" content="https://agentman-nu.vercel.app/" />
     <meta property="og:image" content="https://agentman-nu.vercel.app/og/home.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Agentman: your agents, your harness, one workspace." />
+    <meta property="og:image:alt" content="Agentman — Your coding agents, all in one place" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://agentman-nu.vercel.app/og/home.jpg" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.png" sizes="48x48" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="preload" href="/fonts/rubik-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/inter-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
-    <script>
-      document.documentElement.classList.add("js");
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("motion");
-    </script>
-    <link rel="stylesheet" href="/third-party/lenis-1.3.26.css" />
-    <link rel="stylesheet" href="/site.css?v=20261109" />
-    <script src="/third-party/lenis-1.3.26.min.js" defer></script>
-    <script src="/site.js?v=20261105" defer></script>
-    <script src="/mascot.js" defer></script>
+    <link rel="preload" href="/fonts/rubik-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site.css?v=20261224" />
+    <script src="/site.js?v=20261224" defer></script>
+    <link rel="stylesheet" href="/story.css?v=20261224" />
+    <script src="/story.js?v=20261224" defer></script>
+    <script type="module" src="/mascot.js"></script>
   </head>
-  <body>
-    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-      <symbol id="i-github" viewBox="0 0 24 24">
-        <path
-          fill="currentColor"
-          d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.2-3.1-.1-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.1 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"
-        />
-      </symbol>
-      <!-- Apple's mark from Simple Icons (CC0), only to say which platform a download is for. -->
-      <symbol id="l-apple" viewBox="0 0 24 24">
-        <path
-          fill="currentColor"
-          d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"
-        />
-      </symbol>
-      <symbol id="i-arrow" viewBox="0 0 16 16">
-        <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-      </symbol>
-    </svg>
-
-    <a class="skip-link" href="#main">Skip to content</a>
-
-    <header class="top flood edge-bottom">
-      <nav class="nav wrap" aria-label="Main">
-        <a class="wordmark" href="/" aria-label="Agentman home"
-          ><img src="/apple-touch-icon.png" alt="" width="28" height="28" /><span>Agentman</span></a
+  <body class="story">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav class="wrap top" aria-label="Main">
+        <a class="brand" href="/" aria-label="Agentman home"
+          ><img src="/icon.svg" width="32" height="32" alt="" />Agentman</a
         >
-        <div class="nav-links">
-          <a href="/board">Board</a><a href="/mac">Mac</a><a href="/ios">iPhone</a><a href="/start">Setup</a
-          ><a href="https://github.com/lenajeremy/agentman">GitHub</a>
+        <button class="menu" aria-expanded="false" aria-controls="pages" hidden>
+          Menu<span aria-hidden="true"></span>
+        </button>
+        <div class="pages" id="pages">
+          <a href="/#how-it-works">How it works</a><a href="/board">Today</a><a href="/mac">Mac</a
+          ><a href="/ios">iPhone</a><a href="/start">Setup</a
+          ><a class="source" href="https://github.com/lenajeremy/agentman"
+            ><svg aria-hidden="true" class="icon"><use href="/icons.svg#i-github" /></svg>GitHub<svg
+              class="external"
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+            >
+              <path d="M3 13 13 3M4 3h9v9" stroke="currentColor" stroke-width="1.6" fill="none" /></svg
+          ></a>
         </div>
-        <a class="pill pill-white pill-small" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"
-          ><svg aria-hidden="true"><use href="#l-apple" /></svg>Download for Mac</a
-        >
       </nav>
-
-      <a class="announce edge-top edge-bottom" href="/board">
-        <span>New: the Board. Every agent, sorted by what it needs from you</span>
-        <svg aria-hidden="true"><use href="#i-arrow" /></svg>
-      </a>
-
-      <div class="hero wrap" id="main">
-        <h1 data-split>Your agents.<br />Your harness.<br /><span class="squiggle">One workspace.</span></h1>
-        <p class="hero-sub" data-reveal style="--d: 250ms">
-          Give Claude Code, Codex, Antigravity, and the tools you already use a GUI. Keep your workflow.
-          Reach every agent from your phone.
-        </p>
-        <div class="hero-actions" data-reveal style="--d: 350ms">
-          <a class="pill pill-white" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"
-            ><svg aria-hidden="true"><use href="#l-apple" /></svg>Download for Mac</a
-          ><a class="pill pill-ink" href="/ios">Get the iPhone app</a>
-        </div>
-        <p class="fine" data-reveal style="--d: 450ms">macOS 15 or later · Free and open source</p>
-
-        <div class="badge" data-reveal="pop" style="--d: 600ms" aria-hidden="true">
-          <svg class="badge-ring" viewBox="0 0 200 200">
-            <defs><path id="ring" d="M100 100m-78 0a78 78 0 1 1 156 0a78 78 0 1 1-156 0" /></defs>
-            <text><textPath href="#ring" textLength="486">FREE · OPEN SOURCE · MAC + IPHONE · </textPath></text>
-          </svg>
-          <canvas class="badge-mascot" data-mascot data-enter="0.4" width="240" height="240"></canvas>
-        </div>
-
-        <a class="more" href="#harness"
-          ><span>More<br />details</span
-          ><svg viewBox="0 0 14 52" aria-hidden="true"
-            ><path d="M7 1c-5 4 5 8 0 12s5 8 0 12 5 8 0 12M2 44l5 6 5-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg
-        ></a>
-      </div>
-
-      <figure class="hero-shot wrap" data-tilt>
-        <img
-          src="/media/board-hero.webp"
-          alt="The Board in Agentman for Mac: four agents waiting on you, ten working and six idle, each as a card in its column"
-          width="2560"
-          height="1642"
-          fetchpriority="high"
-        />
-      </figure>
     </header>
-
-    <main>
-      <section class="works cream edge-bottom" aria-labelledby="works-heading">
-        <h2 id="works-heading" class="label wavy-rule"><span>Works with the agents you already use</span></h2>
-        <div class="marquee">
-          <ul class="marquee-track">
-            <li><img src="/media/agents/claude.svg" alt="" width="34" height="34" />Claude Code</li>
-            <li><img class="mono" src="/media/agents/openai.svg" alt="" width="34" height="34" />Codex</li>
-            <li><img class="mono" src="/media/agents/cursor.svg" alt="" width="34" height="34" />Cursor</li>
-            <li><img src="/media/agents/opencode.svg" alt="" width="34" height="34" />OpenCode</li>
-            <li><img src="/media/agents/kiro.svg" alt="" width="34" height="34" />Kiro</li>
-            <li><img src="/media/agents/antigravity.svg" alt="" width="34" height="34" />Antigravity</li>
-            <li><img src="/media/agents/meta.svg" alt="" width="34" height="34" />Muse</li>
-          </ul>
-          <ul class="marquee-track" aria-hidden="true">
-            <li><img src="/media/agents/claude.svg" alt="" width="34" height="34" />Claude Code</li>
-            <li><img class="mono" src="/media/agents/openai.svg" alt="" width="34" height="34" />Codex</li>
-            <li><img class="mono" src="/media/agents/cursor.svg" alt="" width="34" height="34" />Cursor</li>
-            <li><img src="/media/agents/opencode.svg" alt="" width="34" height="34" />OpenCode</li>
-            <li><img src="/media/agents/kiro.svg" alt="" width="34" height="34" />Kiro</li>
-            <li><img src="/media/agents/antigravity.svg" alt="" width="34" height="34" />Antigravity</li>
-            <li><img src="/media/agents/meta.svg" alt="" width="34" height="34" />Muse</li>
-          </ul>
+    <main id="main">
+      <section class="sunrise"><div class="wrap hero">
+        <div>
+          <h1>All your <br class="phone-break"/>coding agents.<br/><span>One workspace.</span></h1>
         </div>
-      </section>
-
-      <section class="block" id="harness" aria-labelledby="harness-heading">
-        <div class="wrap center">
-          <h2 id="harness-heading" data-split>Keep the harness<br />you already use.</h2>
-          <p class="lede" data-reveal>
-            Agentman isn’t another harness. It’s a GUI for yours. Keep your commands, configuration, and
-            subscriptions.
-          </p>
+        <div class="intro">
+          <p>Run Claude Code, Codex and more on your computer. Review changes and reply from your Mac or iPhone.</p>
+          <div class="actions">
+            <a class="button" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"
+              ><svg aria-hidden="true" class="icon"><use href="/icons.svg#l-apple" /></svg>Download for Mac</a
+            ><a class="button soft" href="/ios"
+              ><svg aria-hidden="true" class="icon"><use href="/icons.svg#i-phone" /></svg>Get for iPhone</a
+            >
+          </div>
         </div>
-        <ul class="cards wrap">
-          <li class="card" data-reveal style="--d: 0ms">
-            <h3>One place to follow <em>every thread</em></h3>
-            <div class="card-art threads" aria-hidden="true">
-              <div class="thread"><img src="/media/agents/claude.svg" alt="" /><b>checkout-flow</b><span class="state working">Working</span></div>
-              <div class="thread"><img class="mono" src="/media/agents/openai.svg" alt="" /><b>api-migrations</b><span class="state needs">Needs you</span></div>
-              <div class="thread"><img src="/media/agents/opencode.svg" alt="" /><b>docs-refresh</b><span class="state working">Working</span></div>
-              <div class="thread"><img src="/media/agents/kiro.svg" alt="" /><b>onboarding-v2</b><span class="state idle">Idle</span></div>
-            </div>
-          </li>
-          <li class="card" data-reveal style="--d: 120ms">
-            <h3>Your existing <em>agent accounts</em></h3>
-            <div class="card-art logos" aria-hidden="true">
-              <span style="--r: -8deg"><img src="/media/agents/claude.svg" alt="" /></span>
-              <span style="--r: 6deg"><img class="mono" src="/media/agents/openai.svg" alt="" /></span>
-              <span style="--r: -4deg"><img class="mono" src="/media/agents/cursor.svg" alt="" /></span>
-              <span style="--r: 9deg"><img src="/media/agents/antigravity.svg" alt="" /></span>
-              <span style="--r: -10deg"><img src="/media/agents/kiro.svg" alt="" /></span>
-              <span style="--r: 5deg"><img src="/media/agents/opencode.svg" alt="" /></span>
-            </div>
-            <p class="card-note">Your accounts. Your subscriptions.</p>
-          </li>
-          <li class="card" data-reveal style="--d: 240ms">
-            <h3>Free and <em>open source</em></h3>
-            <div class="card-art repo" aria-hidden="true">
-              <div class="repo-head"><svg><use href="#i-github" /></svg>lenajeremy/agentman</div>
-              <div class="repo-line"><em>$</em> git clone github.com/lenajeremy/agentman</div>
-              <div class="repo-tags"><span>MIT licensed</span><span>Mac</span><span>iPhone</span><span>CLI</span></div>
-            </div>
-          </li>
+      </div>
+      <div class="wrap stage duet">
+        <a class="stamp" href="https://github.com/lenajeremy/agentman" aria-label="Agentman is free and open source on GitHub">
+          <svg viewBox="0 0 160 160" aria-hidden="true">
+            <defs><path id="loop" d="M80 80 m-62 0 a62 62 0 1 1 124 0 a62 62 0 1 1-124 0"/></defs>
+            <text><textPath href="#loop" textLength="389">FREE · OPEN SOURCE · MAC + IPHONE · </textPath></text>
+          </svg>
+          <canvas data-mascot data-enter="-1" width="240" height="240" aria-hidden="true"></canvas>
+        </a>
+        <a
+          class="shot window"
+          href="/media/today.webp"
+          aria-label="Enlarge screenshot. Today on Mac shows a Codex approval and three changes ready for review."
+          ><img
+            fetchpriority="high"
+            src="/media/today.webp"
+            alt="Today on Mac shows a Codex approval and three changes ready for review."
+            width="2560"
+            height="1600"
+        /></a>
+        <a
+          class="shot device"
+          href="/media/phone-today.webp"
+          aria-label="Enlarge screenshot. The same approval on iPhone, above three tasks in progress."
+          ><img
+            fetchpriority="high"
+            src="/media/phone-today.webp"
+            alt="The same approval on iPhone, above three tasks in progress."
+            width="1206"
+            height="2622"
+        /></a>
+      </div>
+      </section><div class="wrap agents" id="harness">
+        <h2>Works with the agents you already use</h2>
+        <ul>
+          <li><img src="/media/agents/claude.svg" alt="" width="26" height="26" />Claude Code</li>
+          <li><img src="/media/agents/openai.svg" alt="" width="26" height="26" />Codex</li>
+          <li><img src="/media/agents/antigravity.svg" alt="" width="26" height="26" />Antigravity</li>
+          <li><img src="/media/agents/cursor.svg" alt="" width="26" height="26" />Cursor</li>
+          <li><img src="/media/agents/opencode-light.svg" alt="" width="26" height="26" />OpenCode</li>
+          <li><img src="/media/agents/kiro.svg" alt="" width="26" height="26" />Kiro</li>
+          <li><img src="/media/agents/meta.svg" alt="" width="26" height="26" />Muse</li>
         </ul>
-      </section>
-
-      <section class="block block-tight" aria-labelledby="board-heading">
-        <div class="wrap center">
-          <h2 id="board-heading" data-split>Thirty agents.<br />One <span class="outline">look.</span></h2>
-          <p class="lede" data-reveal style="--d: 120ms">
-            The Board sorts every agent by what it needs from you, and tells you the moment one finishes or
-            needs you.
-          </p>
-          <a class="link" data-reveal style="--d: 200ms" href="/board">See how the Board works <svg aria-hidden="true"><use href="#i-arrow" /></svg></a>
-        </div>
-        <figure class="shot wrap" data-reveal="rise">
-          <img src="/media/board-color.webp" width="2400" height="1539" loading="lazy" alt="The Board with every agent tinted by its project, and the sidebar listing them by what they need" />
-        </figure>
-      </section>
-
-      <div class="outline-strip" aria-hidden="true">
-        <div data-drift>Your agents ✦ Your harness ✦ One workspace ✦ Your agents ✦ Your harness ✦ One workspace ✦</div>
       </div>
 
-      <section class="block block-tight" aria-labelledby="review-heading">
-        <div class="wrap center">
-          <h2 id="review-heading" data-split>The conversation.<br />The changes.<br />Right beside it.</h2>
-          <p class="lede" data-reveal style="--d: 120ms">
-            Follow a thread, inspect a diff, and open the project in the editor. Keep the context while you
-            review the work.
-          </p>
-          <a class="link" data-reveal style="--d: 200ms" href="/mac">Explore Agentman for Mac <svg aria-hidden="true"><use href="#i-arrow" /></svg></a>
+      <section class="tour" id="how-it-works" aria-labelledby="how-title">
+        <div class="pin">
+          <div class="wrap how">
+            <div class="how-head">
+              <h2 id="how-title">How it works<span class="stop">.</span></h2>
+              <p>Follow one request from your terminal to your phone and back.</p>
+            </div>
+
+            <!-- One request, drawn live. story.js moves it as you scroll. Without
+                 it, the scene rests at the moment the request crosses the relay. -->
+            <div
+              class="scene"
+              role="img"
+              aria-label="Codex asks to run git push origin main in a terminal. The request crosses the relay as scrambled text and arrives on an iPhone with Allow and Deny buttons."
+            >
+              <div class="track" aria-hidden="true">
+                <div class="term">
+                  <div class="bar"><i></i><i></i><i></i><span>codex · ~/api</span></div>
+                  <div class="tty">
+                    <p><b class="path">~/api</b> <b class="arrow">❯</b> am codex</p>
+                    <p class="hello"><b>&gt;_</b> OpenAI Codex <span class="dim">in ~/api</span></p>
+                    <p class="ask"><b>›</b><span class="typed">Move orders to Postgres 17. Check the totals before you push.</span></p>
+                    <div class="swap">
+                      <p class="dim" data-on=".17-.31" data-rest="off"><b class="dot live">•</b>Working (<span data-clock>8m 20s</span> • esc to interrupt)</p>
+                      <p data-on=".31-9"><b class="dot">•</b>I ran the migration on staging. It took 41 seconds. All 2.4 million orders match, down to the cent.</p>
+                    </div>
+                    <div class="swap">
+                      <div class="request" data-on=".36-.86">
+                        <p>Would you like to run this command?</p>
+                        <p class="cmd"><b>$</b> git push origin main</p>
+                        <p class="pick"><b>›</b>1. Yes, proceed</p>
+                        <p class="opt">2. Yes, and don’t ask again for git push</p>
+                        <p class="opt">3. No, and tell Codex what to do</p>
+                      </div>
+                      <div data-on=".86-9" data-rest="off">
+                        <p><b class="yes">✔</b>You approved git push origin main</p>
+                        <p data-on=".9-9"><b class="dot">•</b>Ran git push origin main<br /><span class="dim">└ 3f9a2c1..b81d04e &nbsp;main → main</span></p>
+                        <p data-on=".94-9"><b class="dot">•</b>Pushed. Orders are on Postgres 17.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="line">
+                  <span class="wire"></span><span class="wire hot"></span>
+                  <code class="chip out">git push origin main</code>
+                  <code class="chip back">Allow</code>
+                  <div class="relay">
+                    <span class="noise"></span>
+                    <code class="chip out">k7Qz9fW+x2/Lb8Rt0PqV</code>
+                    <code class="chip back"></code>
+                  </div>
+                  <div class="relay-label">
+                    <svg class="icon"><use href="/icons.svg#i-lock" /></svg><b>Relay</b><span>Sees only scrambled text</span>
+                  </div>
+                </div>
+
+                <div class="cell">
+                  <div class="glass">
+                    <div class="status"><span>09:41</span><i></i><svg viewBox="0 0 50 12" fill="currentColor"><path d="M0 8h2.5v4H0zM4 5.500h2.500v6.500H4zM8 3h2.500v9H8zM12 0h2.500v12H12z"/><rect x="24" y=".5" width="21" height="11" rx="3.200" fill="none" stroke="currentColor" opacity=".5"/><rect x="25.700" y="2.200" width="17.600" height="7.600" rx="1.800"/><path d="M46.500 4v4c1-.3 1.600-1.100 1.600-2s-.6-1.700-1.600-2z" opacity=".6"/></svg></div>
+                    <div class="title">Agents</div>
+                    <div class="fold" data-on=".53-.76">
+                      <div>
+                        <p class="group hot">Needs you <span>1</span></p>
+                        <div class="request-card">
+                          <p class="who"><img src="/media/agents/openai.svg" alt="" />Migrate orders to Postgres 17</p>
+                          <p class="q">Run this command?</p>
+                          <code>git push origin main</code>
+                          <p class="answer"><b data-press=".7-.76">Allow</b><span>Deny</span></p>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="fold" data-on=".93-9" data-rest="off">
+                      <div>
+                        <p class="group">Ready to review <span>1</span></p>
+                        <div class="rows"><p><img src="/media/agents/openai.svg" alt="" /><span><b>Migrate orders to Postgres 17</b>api · just now</span><i class="done">✓</i></p></div>
+                      </div>
+                    </div>
+                    <p class="group">Working <span data-count>3</span></p>
+                    <div class="rows">
+                      <div class="fold" data-on="0-.53 .76-.93" data-rest="off"><div><p><img src="/media/agents/openai.svg" alt="" /><span><b>Migrate orders to Postgres 17</b>api · <span data-clock-short>8m</span></span><i></i></p></div></div>
+                      <p><img src="/media/agents/claude.svg" alt="" /><span><b>Throttle webhooks</b>api · 3m</span><i></i></p>
+                      <p><img src="/media/agents/opencode.svg" alt="" /><span><b>Refresh the API reference</b>docs · 6m</span><i></i></p>
+                      <p><img src="/media/agents/cursor.svg" alt="" /><span><b>Fix cart badges</b>storefront · 8m</span><i></i></p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <ol class="steps">
+              <li class="step">
+                <h3><span class="number">1</span>Agents run on your computer</h3>
+                <p>Start one from the Mac app or with <code>am codex</code>. It uses the files and accounts you already have.</p>
+              </li>
+              <li class="step">
+                <h3><span class="number">2</span>You see what one needs</h3>
+                <p>The exact command reaches your Mac and iPhone. It’s end-to-end encrypted, so the relay can’t read it.</p>
+              </li>
+              <li class="step">
+                <h3><span class="number">3</span>You answer from either one</h3>
+                <p>Tap <b>Allow</b> and your reply goes back the same way. Codex carries on.</p>
+              </li>
+            </ol>
+          </div>
         </div>
-        <figure class="shot wrap" data-reveal="rise">
-          <img
-            src="/media/mac-editor.webp"
-            alt="Agentman's editor with a project's files, a changed checkout component with its change bars, and 52 tests passing in the terminal"
-            width="2560"
-            height="1648"
-            loading="lazy"
-          />
-        </figure>
       </section>
 
-      <section class="block zone" id="iphone" data-zone="blue" aria-labelledby="pocket-heading">
-        <div class="wrap split">
-          <div class="split-copy">
-            <h2 id="pocket-heading" data-split>Every agent.<br />In your pocket.</h2>
-            <p class="lede" data-reveal style="--d: 120ms">
-              Access all your agents from your phone. Read any conversation, send a message, and answer
-              approvals wherever you are.
-            </p>
-            <div class="zone-actions" data-reveal style="--d: 200ms">
-              <a class="pill pill-zone" href="/ios">Get the iPhone app</a
-              ><a class="pill pill-zone-ghost" href="/start#pair">Pair your phone</a>
+      <div class="sheets">
+        <section class="sheet on-cream" id="review">
+          <div class="wrap">
+            <p class="kicker">Agentman for Mac</p>
+            <div class="lead">
+              <h2>Review changes<br />beside the chat<span class="stop">.</span></h2>
+              <p>See what changed and why, next to the conversation. Related edits are grouped, so you can check them together before you commit.</p>
+            </div>
+            <a class="shot window crop-review" href="/media/review.webp" aria-label="Enlarge screenshot. A review that groups the changed files and explains each group."
+              ><picture
+                ><source media="(max-width: 760px)" srcset="/media/guide.webp" width="896" height="1660" />
+                <img loading="lazy" src="/media/review.webp" alt="A review that groups the changed files and explains each group." width="2880" height="1800" /></picture
+            ></a>
+          </div>
+        </section>
+        <section class="sheet on-orange" id="editor">
+          <div class="bleed">
+            <div class="say">
+              <h2>Fix it yourself in the editor<em>.</em></h2>
+              <p>Open the project, change a file and run the tests in the terminal below. Your agent sees the same files.</p>
+            </div>
+            <a class="shot window crop-edit" href="/media/editor.webp" aria-label="Enlarge screenshot. The checkout code in the editor, with 52 passing tests in the terminal below."
+            ><img loading="lazy" src="/media/editor.webp" alt="The checkout code in the editor, with 52 passing tests in the terminal below." width="2560" height="1648" /></a>
+          </div>
+        </section>
+        <section class="sheet on-ink" id="search">
+          <div class="wrap find">
+            <h2>Find any task by its name<span class="stop">.</span></h2>
+            <p>Press <kbd>⌘</kbd> <kbd>K</kbd> and type part of it. If you can’t remember the name, ask Agentman instead.</p>
+            <div class="palette" role="img" aria-label="Typing onboard narrows the list to two onboarding tasks.">
+              <div aria-hidden="true">
+                <p class="query"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8.500" cy="8.500" r="6" /><path d="m13.200 13.200 4.600 4.600" /></svg><span data-query>onboard</span><i class="caret"></i><kbd>esc</kbd></p>
+                <p class="label">Tasks</p>
+                <div class="fold" data-task="migrate orders to postgres 17" data-rest="off"><div><p><img src="/media/agents/openai.svg" alt="" /><b>Migrate orders to Postgres 17</b><span>api</span></p></div></div>
+                <div class="fold" data-task="throttle webhooks" data-rest="off"><div><p><img src="/media/agents/claude.svg" alt="" /><b>Throttle webhooks</b><span>api</span></p></div></div>
+                <div class="fold" data-task="refresh the api reference" data-rest="off"><div><p><img src="/media/agents/opencode.svg" alt="" /><b>Refresh the API reference</b><span>docs</span></p></div></div>
+                <div class="fold" data-task="onboarding push prompt"><div><p><img src="/media/agents/antigravity.svg" alt="" /><b>Onboarding push prompt</b><span>ios</span></p></div></div>
+                <div class="fold" data-task="onboarding screens for v2"><div><p><img src="/media/agents/claude.svg" alt="" /><b>Onboarding screens for v2</b><span>ios</span></p></div></div>
+                <div class="fold" data-task="fix cart badges" data-rest="off"><div><p><img src="/media/agents/cursor.svg" alt="" /><b>Fix cart badges</b><span>storefront</span></p></div></div>
+                <div class="fold" data-task="add apple pay to checkout" data-rest="off"><div><p><img src="/media/agents/claude.svg" alt="" /><b>Add Apple Pay to checkout</b><span>storefront</span></p></div></div>
+                <p class="label">Actions</p>
+                <div><p><b class="glyph">+</b><b>New task: “<span data-echo>onboard</span>”</b></p></div>
+                <div><p><b class="glyph">?</b><b>Ask Agentman: “<span data-echo>onboard</span>”</b></p></div>
+              </div>
             </div>
           </div>
-          <div class="phone-wrap">
-          <canvas class="tile-sticker" data-sticker="bell" data-enter="0.3" width="300" height="300" aria-hidden="true"></canvas>
-          <div class="phone-tile" data-reveal="rise" data-parallax>
-            <img
-              src="/media/iphone-agents-dark.webp"
-              width="840"
-              height="1740"
-              loading="lazy"
-              alt="Agentman for iPhone: agents across projects, with one waiting for approval to run a database migration"
-            />
+        </section>
+        <section class="sheet on-cream" id="usage">
+          <div class="wrap">
+            <div class="lead">
+              <h2>Know what<br />each agent costs<span class="stop">.</span></h2>
+              <p>See spending by agent, model and day. Check your plan limits before you start something big.</p>
+            </div>
+            <a class="shot window crop-usage" href="/media/usage.webp" aria-label="Enlarge screenshot. Thirty days of spending across Claude Code, Codex and OpenCode."
+            ><img loading="lazy" src="/media/usage.webp" alt="Thirty days of spending across Claude Code, Codex and OpenCode." width="2880" height="1800" /><i class="wipe" aria-hidden="true"></i></a>
+            <a class="link" href="/mac">Explore the Mac app<svg aria-hidden="true" class="icon"><use href="/icons.svg#i-arrow" /></svg></a>
           </div>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <section class="own cream edge-top edge-bottom" aria-labelledby="own-heading">
-        <div class="wrap center">
-          <h2 id="own-heading" data-split>Make it your <span class="outline">own.</span></h2>
-          <ul class="trio">
-            <li data-reveal style="--d: 0ms">
-              <canvas class="trio-sticker" data-sticker="terminal" width="260" height="260" aria-hidden="true"></canvas>
-              <p>Keep your tools. Use the harness and workflow you already know.</p>
-              <span class="tag">Your harness</span>
-            </li>
-            <li data-reveal style="--d: 120ms">
-              <canvas class="trio-sticker" data-sticker="phone" width="260" height="260" aria-hidden="true"></canvas>
-              <p>Bring your agents along. Reach every conversation from your phone.</p>
-              <span class="tag">Mac + iPhone</span>
-            </li>
-            <li data-reveal style="--d: 240ms">
-              <canvas class="trio-sticker" data-sticker="heart" width="260" height="260" aria-hidden="true"></canvas>
-              <p>Make it yours. Read the code, change it, or run your own copy.</p>
-              <span class="tag">MIT licensed</span>
-            </li>
-          </ul>
-          <div class="terminal" data-reveal aria-label="Using Agentman from the terminal">
-            <div class="terminal-bar"><i></i><i></i><i></i><span>~/projects</span></div>
-            <div class="terminal-body">
-              <div><em>$</em> brew install lenajeremy/agentman/agentman-cli</div>
-              <div><em>$</em> am install-hooks</div>
-              <div class="dim">✓ Your existing agents are connected</div>
-              <div><em>$</em> am serve</div>
-              <div class="dim">Agentman is watching your agents.</div>
-              <div><em>$</em> am pair</div>
+      <section class="away" id="iphone">
+        <div class="wrap pocket">
+          <div class="phone-copy">
+            <p class="kicker">Agentman for iPhone</p>
+            <h2>Leave your desk.<br /><em>Stay in the loop.</em></h2>
+            <p>Get a notification when an agent needs you. Read the conversation, approve the command or send a reply.</p>
+            <div class="actions">
+              <a class="button" href="/ios"><svg aria-hidden="true" class="icon"><use href="/icons.svg#i-phone" /></svg>Get for iPhone</a>
             </div>
           </div>
-          <a class="pill pill-ink" href="https://github.com/lenajeremy/agentman"
-            ><svg aria-hidden="true"><use href="#i-github" /></svg>Explore on GitHub</a
-          >
+          <div class="phones-art">
+            <a class="shot device far" href="/media/phone-projects.webp" aria-label="Enlarge screenshot. Every project on iPhone, with the agents working in each."
+              ><img loading="lazy" src="/media/phone-projects.webp" alt="Every project on iPhone, with the agents working in each." width="1206" height="2622"
+            /></a>
+            <a class="shot device near" href="/media/phone-approval.webp" aria-label="Enlarge screenshot. The order migration conversation and the command awaiting approval."
+              ><img loading="lazy" src="/media/phone-approval.webp" alt="The order migration conversation and the command awaiting approval." width="1206" height="2622"
+            /></a>
+            <canvas class="bell" data-sticker="bell" data-tone="cream" width="360" height="360" aria-hidden="true"></canvas>
+          </div>
         </div>
       </section>
 
-      <section class="closing flood" id="download" aria-labelledby="download-heading">
-        <div class="closing-word" aria-hidden="true"><span data-drift data-drift-dir="-1">Agentman</span></div>
-        <div class="wrap center">
-          <canvas class="closing-mascot" data-reveal="pop" data-mascot data-enter="0.2" width="320" height="320" aria-hidden="true"></canvas>
-          <h2 id="download-heading" data-split>Keep your harness.<br />Take your agents with you.</h2>
-          <p class="lede" data-reveal style="--d: 120ms">A GUI for the tools you already use, with every agent in reach on your phone.</p>
-          <div class="hero-actions">
-            <a class="pill pill-white" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"
-              ><svg aria-hidden="true"><use href="#l-apple" /></svg>Download for Mac</a
-            ><a class="pill pill-ink" href="/ios">Get the iPhone app</a>
+      <section class="finish" id="download">
+        <div class="wrap">
+          <h2>Bring your agents<br />together<span class="stop">.</span></h2>
+          <p>Free and open source. Requires macOS 15 or later.</p>
+          <div class="actions">
+            <a class="button" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"><svg aria-hidden="true" class="icon"><use href="/icons.svg#l-apple" /></svg>Download for Mac</a>
+            <a class="button soft" href="/start">Setup guide<svg aria-hidden="true" class="icon"><use href="/icons.svg#i-arrow" /></svg></a>
           </div>
-          <a class="fine fine-link" href="/start">Setup guide <svg aria-hidden="true"><use href="#i-arrow" /></svg></a>
+          <div class="crew" aria-hidden="true">
+            <span><img src="/media/agents/kiro.svg" alt="" /></span>
+            <span><img src="/media/agents/cursor.svg" alt="" /></span>
+            <span><img src="/media/agents/claude.svg" alt="" /></span>
+            <canvas data-mascot data-enter="-1" width="600" height="600"></canvas>
+            <span><img src="/media/agents/openai.svg" alt="" /></span>
+            <span><img src="/media/agents/antigravity.svg" alt="" /></span>
+            <span><img src="/media/agents/opencode-light.svg" alt="" /></span>
+            <span><img src="/media/agents/meta.svg" alt="" /></span>
+          </div>
         </div>
       </section>
     </main>
-
-    <footer class="footer">
-      <div class="wrap footer-row">
-        <a class="wordmark" href="/"
-          ><img src="/apple-touch-icon.png" alt="" width="24" height="24" /><span>Agentman</span
-          ><small>MIT licensed</small></a
+    <footer>
+      <div class="wrap foot">
+        <a class="brand" href="/" aria-label="Agentman home"
+          ><img src="/icon.svg" width="32" height="32" alt="" />Agentman</a
         >
         <nav aria-label="Footer">
-          <a href="https://github.com/lenajeremy/agentman">GitHub</a><a href="/board">Board</a><a href="/mac">Mac</a><a href="/ios">iPhone</a
-          ><a href="/start">Setup</a><a href="https://github.com/lenajeremy/agentman#readme">Docs</a
-          ><a href="/privacy">Privacy</a>
+          <a href="/#how-it-works">How it works</a><a href="/board">Today</a><a href="/mac">Mac</a
+          ><a href="/ios">iPhone</a><a href="/start">Setup</a
+          ><a href="https://github.com/lenajeremy/agentman">GitHub</a
+          ><a href="https://github.com/lenajeremy/agentman#readme">Docs</a><a href="/privacy">Privacy</a>
         </nav>
       </div>
     </footer>
