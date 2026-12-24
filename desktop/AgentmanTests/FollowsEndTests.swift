@@ -169,6 +169,44 @@ final class FollowsEndTests: XCTestCase {
         XCTAssertEqual(pulledBack, 0, "pulled back to the end \(pulledBack) times")
     }
 
+    /// Forty messages arriving in a conversation that showed one: it goes to
+    /// the last of them, unless the reader scrolls first, and then it stays
+    /// where they went.
+    func testAConversationThatFillsOpensAtItsEndUnlessTheReaderScrolls() throws {
+        for readerScrolls in [false, true] {
+            let feed = Feed()
+            feed.rows = [200]
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0
+            window.contentView = NSHostingView(rootView: FeedView(feed: feed).frame(width: 600, height: 500))
+            window.orderFrontRegardless()
+            defer { window.orderOut(nil) }
+            settle(0.3)
+            feed.rows = Array(200..<280)
+            func find(_ view: NSView) -> NSScrollView? {
+                (view as? NSScrollView) ?? view.subviews.lazy.compactMap(find).first
+            }
+            let scroll = try XCTUnwrap(find(try XCTUnwrap(window.contentView)))
+            let clip = scroll.contentView
+            func gap() -> CGFloat {
+                (scroll.documentView?.frame.height ?? 0) - clip.bounds.height + scroll.contentInsets.bottom - clip.bounds.origin.y
+            }
+            settle(2) { (scroll.documentView?.frame.height ?? 0) > 1500 }
+            if readerScrolls {
+                clip.scroll(to: NSPoint(x: 0, y: 600))
+                scroll.reflectScrolledClipView(clip)
+                NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+                settle(1)
+                XCTAssertGreaterThan(gap(), 300, "Pulled back to the end from where the reader scrolled")
+            } else {
+                settle(3) { abs(gap()) <= 2 }
+                settle(0.5)
+                XCTAssertLessThanOrEqual(abs(gap()), 2, "It stopped short of its last message")
+            }
+        }
+    }
+
     // Too few messages to scroll has no top to reach: earlier ones load
     // until there are enough.
     func testAShortConversationLoadsUntilItScrolls() {

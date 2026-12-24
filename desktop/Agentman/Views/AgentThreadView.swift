@@ -631,8 +631,11 @@ struct AgentThreadView: View {
                             }
                         }
                         .onChange(of: store.messages[session.id]?.last?.id) { old, last in
-                            guard old != nil, last != nil, following.atEnd else { return }
-                            withAnimation(.easeOut(duration: 0.2)) {
+                            guard let old, last != nil, following.atEnd else { return }
+                            // One or two slide in. A conversation's worth
+                            // arriving at once is just shown at its end.
+                            let few = store.messages[session.id]?.suffix(4).contains { $0.id == old } == true
+                            withAnimation(few ? .easeOut(duration: 0.2) : nil) {
                                 proxy.scrollTo("end", anchor: .bottom)
                             }
                         }
