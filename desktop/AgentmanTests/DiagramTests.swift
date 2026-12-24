@@ -110,6 +110,28 @@ final class DiagramTests: XCTestCase {
         XCTAssertEqual(unfinished("```mermaid\r\nflowchart LR\r\n```\r\n"), [false])
     }
 
+    // Lines that look like a closing fence and are still code, as Markdown
+    // has it: a shorter one, the other mark, one with words after it, and
+    // one too far in.
+    func testAFenceThatDoesNotCloseABlockLeavesItUnfinished() {
+        XCTAssertEqual(unfinished("````mermaid\nflowchart LR\n```"), [true])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n~~~"), [true])
+        XCTAssertEqual(unfinished("~~~mermaid\nflowchart LR\n```"), [true])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n``` no"), [true])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n    ```"), [true])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n\t```"), [true])
+        XCTAssertEqual(unfinished("- ```mermaid\n  flowchart LR\n      ```"), [true])
+        XCTAssertEqual(unfinished("> ```mermaid\n> flowchart LR\n>     ```"), [true])
+        // And ones that do.
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n`````"), [false])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n   ```"), [false])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n```  \t"), [false])
+        XCTAssertEqual(unfinished("  ```mermaid\n  flowchart LR\n```"), [false])
+        XCTAssertEqual(unfinished("- ```mermaid\n  flowchart LR\n  ```"), [false])
+        XCTAssertEqual(unfinished(">```mermaid\n>flowchart LR\n>```"), [false])
+        XCTAssertEqual(unfinished("> 1. ```mermaid\n>    flowchart LR\n>    ```\n\nDone."), [false])
+    }
+
     // MARK: How large
 
     func testADiagramFitsAndThenScrolls() {

@@ -190,14 +190,28 @@ private struct BlockBuilder {
     init(source: String) { self.source = source }
 
     /// Whether a code block runs to the end of the text with nothing closing
-    /// it. Its last line is a fence of its own when it is closed.
+    /// it. Its last line is a fence of its own when it is closed: of the same
+    /// mark as the one that opened it, as long or longer, with nothing after
+    /// it, and no more than three spaces in. Anything else is still code.
     private func unfinished(_ code: CodeBlock) -> Bool {
         guard let range = code.range else { return false }
         // A Windows line ending is one character to Swift, and not a "\n".
         let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
-        guard lines.indices.contains(range.upperBound.line - 1), range.upperBound.line > range.lowerBound.line else { return true }
-        let last = lines[range.upperBound.line - 1].drop { $0 == " " || $0 == "\t" || $0 == ">" }.trimmingCharacters(in: .whitespaces)
-        return last.count < 3 || !(last.allSatisfy { $0 == "`" } || last.allSatisfy { $0 == "~" })
+        let first = range.lowerBound.line - 1, last = range.upperBound.line - 1
+        guard last > first, lines.indices.contains(first), lines.indices.contains(last) else { return true }
+        let tick = UInt8(ascii: "`"), tilde = UInt8(ascii: "~"), space = UInt8(ascii: " "), tab = UInt8(ascii: "\t")
+        let opening = lines[first].utf8.dropFirst(range.lowerBound.column - 1).drop { $0 == space }
+        guard let mark = opening.first, mark == tick || mark == tilde else { return false }
+        var closing = lines[last].utf8[...], indent = 0
+        while let next = closing.first, next == space || next == tab || next == UInt8(ascii: ">") {
+            indent = next == tab ? (indent / 4 + 1) * 4 : indent + 1
+            closing.removeFirst()
+        }
+        // In a list or a quote, counted from where the block starts.
+        let start = code.parent is Markdown.Document ? 0 : range.lowerBound.column - 1
+        let fence = closing.prefix { $0 == mark }.count
+        return fence < opening.prefix { $0 == mark }.count || indent > start + 3
+            || !closing.dropFirst(fence).allSatisfy { $0 == space || $0 == tab }
     }
 
     mutating func blocks(of parent: Markup) -> [MarkdownBlock] {
