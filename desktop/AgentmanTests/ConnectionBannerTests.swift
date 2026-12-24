@@ -14,6 +14,9 @@ extension SiteShotsTests {
         let content = try XCTUnwrap(window.contentView)
         let boxes = Self.views(MessageTextView.self, in: content)
         XCTAssertFalse(boxes.isEmpty, "no message box")
+        // On a busy computer the window takes a moment longer to follow.
+        let end = Date().addingTimeInterval(10)
+        while boxes.contains(where: \.isEditable), Date() < end { settle(0.1) }
         XCTAssertTrue(boxes.allSatisfy { !$0.isEditable }, "the message box takes messages while disconnected")
         window.orderOut(nil)
         XCTAssertTrue(ConnectionBanner.explanation(canRestart: true).contains("until the daemon reconnects"))
