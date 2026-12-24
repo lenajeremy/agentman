@@ -48,6 +48,28 @@ func TestAntigravityPaneShowsHeldMessagesAndTheirKey(t *testing.T) {
 	}
 }
 
+// As agy 1.5 draws it: its own "▸ Thought for" lines look like held messages.
+func TestAntigravityThoughtsAreNotHeldMessages(t *testing.T) {
+	bottom := `
+──────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                 auto · Gemini Neon · xhigh`
+	for name, above := range map[string]string{
+		"higher up":  "▸ Thought for 1m 1s, 9.2k tokens\n\n  I found it.\n▸ A point in the reply\n\n⣟  Working...\n     ○  Run the tests\n",
+		"just above": "⣟  Working...\n▸ Thought for 5s, 227 tokens\n",
+	} {
+		_, texts, key := antigravityPaneQueue(paneLines(above + "▸ Stop, and tell me what you… (alt+m to send immediately)" + bottom))
+		if !slices.Equal(texts, []string{"Stop, and tell me what you…"}) || key != "M-m" {
+			t.Errorf("%s: texts = %q, key = %q", name, texts, key)
+		}
+	}
+	_, texts, _ := antigravityPaneQueue(paneLines("▸ Thought for a while about this, and it's wrong" + bottom))
+	if len(texts) != 1 {
+		t.Errorf("a message that begins like one was dropped: %q", texts)
+	}
+}
+
 func TestAntigravityLogFollowsHeldMessages(t *testing.T) {
 	log := strings.Join([]string{
 		`I1019 23:32:02.170794 940 input_loop.go:106] HandleUserInput called with text: "Write a story."`,

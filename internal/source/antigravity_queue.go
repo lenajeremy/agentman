@@ -59,11 +59,9 @@ func antigravityPaneQueue(lines []string) (shown bool, texts []string, key strin
 	if !shown {
 		return false, nil, ""
 	}
-	// Held messages sit just above the prompt box; reading only the bottom of
-	// the pane keeps a "▸" in the conversation from being taken for one.
-	for _, line := range lines[max(0, len(lines)-24):] {
+	for _, line := range antigravityHeldLines(lines) {
 		text, ok := strings.CutPrefix(strings.TrimSpace(line), "▸ ")
-		if !ok {
+		if !ok || antigravityThought.MatchString(text) {
 			continue
 		}
 		if match := antigravitySendHint.FindStringSubmatchIndex(text); match != nil {
@@ -84,6 +82,25 @@ func antigravityPaneQueue(lines []string) (shown bool, texts []string, key strin
 		key = antigravityDefaultSendKey
 	}
 	return true, texts, key
+}
+
+// antigravityThought is agy's own line for how long it thought, which starts
+// with the same mark as a held message: "▸ Thought for 1m 1s, 9.2k tokens".
+var antigravityThought = regexp.MustCompile(`^Thought for (?:\d+h ?)?(?:\d+m ?)?(?:[\d.]+s)?(?:, [\d.]+k? tokens?)?$`)
+
+// antigravityHeldLines is the part of the pane held messages are drawn in: the
+// lines straight above the prompt box, up to the first empty one. A "▸" any
+// higher is the conversation's. Without a box to go by it is the pane's bottom.
+func antigravityHeldLines(lines []string) []string {
+	_, top, ok := antigravityPromptBox(lines)
+	if !ok {
+		return lines[max(0, len(lines)-24):]
+	}
+	first := top
+	for first > 0 && strings.TrimSpace(lines[first-1]) != "" {
+		first--
+	}
+	return lines[first:top]
 }
 
 // tmuxKeyName turns agy's "alt+m" or "ctrl+x" into tmux's "M-m" or "C-x".
@@ -201,6 +218,21 @@ func (s *AntigravitySource) SendQueued(ctx context.Context, sessionID string) er
 // the last two rules at the bottom of the pane, holds nothing but its ">".
 // A pane it cannot find the box in counts as not empty.
 func antigravityPromptEmpty(lines []string) bool {
+	bottom, top, ok := antigravityPromptBox(lines)
+	if !ok {
+		return false
+	}
+	for _, line := range lines[top+1 : bottom] {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && trimmed != ">" {
+			return false
+		}
+	}
+	return true
+}
+
+// antigravityPromptBox finds the two rules around agy's prompt box, at the
+// bottom of the pane.
+func antigravityPromptBox(lines []string) (bottom, top int, ok bool) {
 	var rules []int
 	for i := len(lines) - 1; i >= 0 && i >= len(lines)-12 && len(rules) < 2; i-- {
 		if trimmed := strings.TrimSpace(lines[i]); len(trimmed) >= 10 && strings.Trim(trimmed, "─") == "" {
@@ -208,12 +240,7 @@ func antigravityPromptEmpty(lines []string) bool {
 		}
 	}
 	if len(rules) < 2 {
-		return false
+		return 0, 0, false
 	}
-	for _, line := range lines[rules[1]+1 : rules[0]] {
-		if trimmed := strings.TrimSpace(line); trimmed != "" && trimmed != ">" {
-			return false
-		}
-	}
-	return true
+	return rules[0], rules[1], true
 }
