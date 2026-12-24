@@ -9,7 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AppState, Platform } from "react-native";
+import { Alert, AppState, Platform } from "react-native";
 
 import {
   Client,
@@ -91,10 +91,12 @@ import {
   Request as DaemonRequest,
   decodePrefs,
   isHiddenFromLists,
+  sideChatsOf,
   SendStatus,
   Session,
   WorkspaceResult,
 } from "./protocol";
+import { picturesStayedBehind } from "./agents";
 import { splitSentContext } from "./sent-context";
 import {
   reconcileQuestionAlerts,
@@ -229,6 +231,11 @@ export interface Store {
   /** Keeps a conversation a search found, though it is neither running
    *  nor listed, so it can be opened. */
   rememberSession(session: Session): void;
+  /** A thread's side chats, newest first: the running ones, and those
+   *  findSideChats has found since. */
+  sideChats(sessionId: string): Session[];
+  /** Looks for a thread's side chats whose agents have ended. */
+  findSideChats(session: Session): void;
   /** The folder the list is narrowed to, or null for everything. */
   folderFilter: string | null;
   /** Where that folder is on the Mac, once the Mac has said. */
@@ -512,8 +519,10 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       const timer = setTimeout(() => settleLaunchRequest(id), 60_000);
       launchRequests.current.set(id, {
         resolve: (event) => {
-          if (event.sessionId) resolve(event.sessionId);
-          else reject(new Error("The Mac started an agent but returned no session ID."));
+          if (!event.sessionId) return reject(new Error("The Mac started an agent but returned no session ID."));
+          resolve(event.sessionId);
+          const behind = picturesStayedBehind(request.uploadIds?.length ?? 0, event);
+          if (behind) Alert.alert("Pictures not sent", behind);
         }, reject, timer,
       });
     });
@@ -1899,6 +1908,27 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 
       rememberSession(session) {
         setFoundSessions((current) => [session, ...current.filter((other) => other.id !== session.id)].slice(0, 50));
+      },
+
+      sideChats(sessionId) {
+        return sideChatsOf(sessionId, sessions, foundSessions);
+      },
+
+      findSideChats(session) {
+        // One whose agent has ended is only in its folder's history.
+        const id = clientRef.current?.send({ type: "directory_sessions", path: session.cwd });
+        if (!id) return;
+        const timer = setTimeout(() => settleLaunchRequest(id), 30_000);
+        launchRequests.current.set(id, {
+          resolve: (event) => {
+            const past = sideChatsOf(session.id, event.sessions ?? []);
+            if (past.length === 0) return;
+            const ids = new Set(past.map((side) => side.id));
+            setFoundSessions((current) => [...past, ...current.filter((other) => !ids.has(other.id))].slice(0, 50));
+          },
+          reject: () => {},
+          timer,
+        });
       },
 
       listFolders() {

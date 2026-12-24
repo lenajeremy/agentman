@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { launchAgents, switchAgentError, switchTargets } from "./agents.ts";
+import { launchAgents, picturesStayedBehind, switchAgentError, switchTargets } from "./agents.ts";
 
 test("a thread can move to every agent but its own", () => {
   const targets = switchTargets("claude").map((agent) => agent.kind);
@@ -29,4 +29,11 @@ test("a refused switch reads plainly", () => {
     switchAgentError("That session's folder is no longer on disk", "Codex"),
     "Couldn't move this thread to Codex: that session's folder is no longer on disk",
   );
+});
+
+test("an older Mac that left the pictures out is told of", () => {
+  assert.equal(picturesStayedBehind(0, {}), null);
+  assert.equal(picturesStayedBehind(2, { uploads: 2 }), null);
+  assert.match(picturesStayedBehind(1, {}) ?? "", /the picture wasn't sent/);
+  assert.match(picturesStayedBehind(2, {}) ?? "", /the pictures weren't sent/);
 });

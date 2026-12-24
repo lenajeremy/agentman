@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { canCreatePR, pullRequestURL } from "./git-actions.ts";
+import { canCreatePR, keepPullRequest, pullRequestURL } from "./git-actions.ts";
 
 const pushed = {
   sessionId: "s", branch: "rate-limits", defaultBranch: "main", upstream: "origin/rate-limits",
@@ -31,4 +31,16 @@ test("only a web page is opened", () => {
   assert.equal(pullRequestURL({ ...pushed, done: "pr_created", url: "https://github.com/o/r/pull/7" }), "https://github.com/o/r/pull/7");
   assert.equal(pullRequestURL({ ...pushed, done: "pr_created", url: "javascript:alert(1)" }), null);
   assert.equal(pullRequestURL({ ...pushed, done: "pushed", url: "https://github.com/o/r/pull/7" }), null);
+});
+
+test("a pull request opened here is still there after a refresh", () => {
+  const opened = { ...pushed, done: "pr_created", url: "https://github.com/o/r/pull/7" };
+  assert.deepEqual(keepPullRequest(opened, { ...pushed }), opened);
+  // Kept through one refresh after another.
+  assert.deepEqual(keepPullRequest(keepPullRequest(opened, { ...pushed }), { ...pushed }), opened);
+  // Not on another branch, nor once there is more to send, nor over newer news.
+  for (const now of [{ ...pushed, branch: "other" }, { ...pushed, changes: 1 }, { ...pushed, ahead: 1 }, { ...pushed, aheadOfDefault: 4 }, { ...pushed, done: "pushed" }]) {
+    assert.equal(keepPullRequest(opened, now), now);
+  }
+  assert.equal(keepPullRequest(null, pushed), pushed);
 });

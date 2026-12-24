@@ -591,6 +591,9 @@ func TestSwitchAgentBringsPhoneUploads(t *testing.T) {
 	if reply.Type != protocol.EvtSessionStarted || reply.SessionID != "cursor-cli:acp:child-1" {
 		t.Fatalf("switch reply = %+v", reply)
 	}
+	if reply.Uploads != 1 {
+		t.Fatalf("the phone is told its picture went too: %d", reply.Uploads)
+	}
 	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/claude-parent-1/shot.png") {
 		t.Fatalf("the picture's path should reach Cursor: %+v", cursorSrc.launched)
 	}

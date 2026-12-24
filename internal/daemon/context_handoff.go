@@ -545,6 +545,14 @@ func buildInPlaceHandoffPrompt(
 	return preamble + "\n\n" + cleaned
 }
 
+// withUploads says in a started session's event how many pictures went with it.
+func withUploads(event protocol.Event, paths []string) protocol.Event {
+	if event.Type == protocol.EvtSessionStarted {
+		event.Uploads = len(paths)
+	}
+	return event
+}
+
 func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, relation string, attachmentPaths []string) protocol.Event {
 	d.mu.Lock()
 	if id := d.launches[req.ClientID]; id != "" {

@@ -6,6 +6,7 @@ import {
   decodeControl,
   decodeDaemonEvent,
   decodeEnvelope,
+  sideChatsOf,
 } from "./protocol.ts";
 
 test("accepts a valid daemon event envelope", () => {
@@ -644,4 +645,14 @@ test("a project's picture is only taken whole and of a known type", () => {
   assert.deepEqual(decodeDaemonEvent({ type: "project_picture", projectPicture: picture })?.projectPicture, picture);
   assert.equal(decodeDaemonEvent({ type: "project_picture", projectPicture: { ...picture, type: "svg" } }), null);
   assert.equal(decodeDaemonEvent({ type: "project_picture", projectPicture: { ...picture, data: "" } }), null);
+});
+
+test("a thread's side chats, running and ended, newest first", () => {
+  const session = (id: string, lastActivityAt: number, more = {}) => ({
+    id, kind: "claude", name: id, cwd: "/p", state: "idle", lastActivityAt, relation: "side", parentSessionId: "parent", ...more,
+  }) as unknown as Parameters<typeof sideChatsOf>[1][number];
+  const live = [session("a", 5), session("other", 9, { parentSessionId: "elsewhere" }), session("fork", 8, { relation: "fork" })];
+  const past = [session("a", 1), session("b", 7)];
+  assert.deepEqual(sideChatsOf("parent", live, past).map((side) => [side.id, side.lastActivityAt]), [["b", 7], ["a", 5]]);
+  assert.deepEqual(sideChatsOf("nobody", live, past), []);
 });

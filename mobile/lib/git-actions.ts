@@ -11,6 +11,17 @@ export function canCreatePR(git: GitState | null | undefined): boolean {
   return (git.aheadOfDefault ?? 0) > 0 && Boolean(git.upstream || git.remote);
 }
 
+/**
+ * The branch as just read, still with the pull request opened from it here:
+ * the Mac says so once, in its answer to opening it. Gone once there is
+ * something new to commit or push.
+ */
+export function keepPullRequest(before: GitState | null, now: GitState): GitState {
+  if (before?.done !== "pr_created" || now.done || now.branch !== before.branch) return now;
+  if (now.changes > 0 || now.ahead > 0 || (now.aheadOfDefault ?? 0) !== (before.aheadOfDefault ?? 0)) return now;
+  return { ...now, done: before.done, url: before.url };
+}
+
 /** The pull request a git action opened or found, when it is a web page to
  *  open: nothing else is opened from here. */
 export function pullRequestURL(git: GitState | null | undefined): string | null {
