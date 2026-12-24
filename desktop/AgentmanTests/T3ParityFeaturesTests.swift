@@ -6,6 +6,15 @@ import XCTest
 
 @MainActor
 final class T3ParityFeaturesTests: XCTestCase {
+    /// What the app asked for. It asks from several tasks at once, and two
+    /// adding to one list together ended the test app.
+    private final class Asked: @unchecked Sendable {
+        private let door = NSLock()
+        private var requests: [DaemonRequest] = []
+        func add(_ request: DaemonRequest) { door.withLock { requests.append(request) } }
+        var all: [DaemonRequest] { door.withLock { requests } }
+    }
+
 
     // MARK: - 1. Side chats (/btw), lineage, and top-level filtering
 
@@ -276,9 +285,9 @@ final class T3ParityFeaturesTests: XCTestCase {
 
     func testInPlaceProviderStagingLazyHandoffAndStateTransfer() async throws {
         let client = DaemonClient(socketPath: "/nonexistent/agentman-inplace.sock")
-        nonisolated(unsafe) var captured: [DaemonRequest] = []
+        let captured = Asked()
         client.answer = { req in
-            captured.append(req)
+            captured.add(req)
             if req.type == .switchAgent {
                 var ev = DaemonEvent(type: "session_started")
                 ev.sessionId = "codex:h2"
@@ -318,7 +327,7 @@ final class T3ParityFeaturesTests: XCTestCase {
         // 1. Staging another provider is lazy — zero daemon RPCs until send.
         store.stageProviderSwitch(for: "claude:p1", to: "codex", model: "gpt-5.4")
         XCTAssertEqual(store.pendingProviderSwitch["claude:p1"], PendingProviderSwitch(kind: "codex", model: "gpt-5.4"))
-        XCTAssertTrue(captured.filter { $0.type == .switchAgent }.isEmpty, "Staging must not spawn a session prematurely")
+        XCTAssertTrue(captured.all.filter { $0.type == .switchAgent }.isEmpty, "Staging must not spawn a session prematurely")
 
         // Picking current provider cancels staging cleanly.
         store.stageProviderSwitch(for: "claude:p1", to: "claude")
@@ -336,7 +345,7 @@ final class T3ParityFeaturesTests: XCTestCase {
         XCTAssertEqual(store.activeSideChat["codex:h2"], "claude:side-1")
         XCTAssertEqual(store.messages["codex:h2"]?.count, 3, "Stitched timeline must be prefetched before switching selection")
 
-        let swReq = try XCTUnwrap(captured.first { $0.type == .switchAgent })
+        let swReq = try XCTUnwrap(captured.all.first { $0.type == .switchAgent })
         XCTAssertEqual(swReq.kind, "codex")
         XCTAssertEqual(swReq.model, "gpt-5.4")
         XCTAssertEqual(swReq.references, [ref])
@@ -482,9 +491,9 @@ final class T3ParityFeaturesTests: XCTestCase {
 
     func testSendAndStartAttachMentionReferencesToDaemonRequest() async throws {
         let client = DaemonClient(socketPath: "/nonexistent/agentman-refs.sock")
-        nonisolated(unsafe) var captured: [DaemonRequest] = []
+        let captured = Asked()
         client.answer = { req in
-            captured.append(req)
+            captured.add(req)
             if req.type == .sendMessage {
                 var ev = DaemonEvent(type: "send_result")
                 ev.sessionId = req.sessionId
@@ -509,12 +518,12 @@ final class T3ParityFeaturesTests: XCTestCase {
         let ref = MentionRef(kind: "thread", id: "claude:prev", name: "Prev", path: "/tmp/prev")
         let ok = await store.send("Check Thread \"Prev\"", references: [ref], to: "claude:cur")
         XCTAssertTrue(ok)
-        let sendReq = try XCTUnwrap(captured.first { $0.type == .sendMessage })
+        let sendReq = try XCTUnwrap(captured.all.first { $0.type == .sendMessage })
         XCTAssertEqual(sendReq.references, [ref])
 
         let startErr = await store.startAgent(kind: "claude", folder: NSHomeDirectory() + "/Desktop", message: "Start with ref", references: [ref])
         XCTAssertNil(startErr)
-        let startReq = try XCTUnwrap(captured.first { $0.type == .startSession })
+        let startReq = try XCTUnwrap(captured.all.first { $0.type == .startSession })
         XCTAssertEqual(startReq.references, [ref])
     }
 
@@ -533,9 +542,9 @@ final class T3ParityFeaturesTests: XCTestCase {
 
     func testRelatedSessionRPCsSendExpectedRequests() async throws {
         let client = DaemonClient(socketPath: "/nonexistent/agentman-related.sock")
-        nonisolated(unsafe) var seen: [DaemonRequest] = []
+        let seen = Asked()
         client.answer = { req in
-            seen.append(req)
+            seen.add(req)
             var ev = DaemonEvent(type: "session_started")
             switch req.type {
             case .startSideChat: ev.sessionId = "claude:side-9"
@@ -572,7 +581,7 @@ final class T3ParityFeaturesTests: XCTestCase {
         XCTAssertNil(switchErr)
         XCTAssertEqual(store.selection, .agent("codex:handoff-9"))
 
-        let related = seen.filter { [.startSideChat, .forkSession, .switchAgent].contains($0.type) }
+        let related = seen.all.filter { [.startSideChat, .forkSession, .switchAgent].contains($0.type) }
         XCTAssertEqual(related.map(\.type), [.startSideChat, .forkSession, .switchAgent])
         XCTAssertEqual(related[0].text, "Quick check?")
         XCTAssertEqual(related[1].text, "Try SQLite instead")
