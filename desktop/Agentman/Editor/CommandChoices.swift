@@ -246,8 +246,7 @@ final class ProjectCommands {
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let line = draft.command.trimmingCharacters(in: .whitespacesAndNewlines)
         let old = draft.id
-        let wasButton = old.map(isButton) ?? false
-        let place = old.flatMap { id in buttons.firstIndex { $0.id == id } }
+        let shown = buttons.map(\.id)
         var saved = ProjectCommand(id: "", name: name, command: line, icon: draft.icon, folder: draft.folder, given: name, opensPage: draft.opensPage)
         saved.asksForButton = draft.button
         let id: String
@@ -279,15 +278,14 @@ final class ProjectCommands {
             if let old, old != id { choices.shortcuts[old] = nil }
             for (other, keys) in choices.shortcuts where keys == draft.shortcut && other != id { choices.shortcuts[other] = nil }
             choices.shortcuts[id] = draft.shortcut
-            guard draft.button || wasButton else { return }
-            var ids = choices.buttons ?? CommandFinder.suggested(asFound)
-            if let old, let place, draft.button, ids.indices.contains(place) {
-                ids.removeAll { $0 == old || $0 == id }
-                ids.insert(id, at: min(place, ids.count))
-            } else {
-                ids.removeAll { $0 == old || $0 == id }
-                if draft.button { ids.append(id) }
-            }
+            // The first choice starts from what was showing.
+            var ids = choices.buttons ?? shown
+            let place = ids.firstIndex { $0 == old }
+            ids.removeAll { $0 == old || $0 == id }
+            if draft.button { ids.insert(id, at: min(place ?? ids.count, ids.count)) }
+            // What the project suggests anyway is not a choice yet. A name
+            // it would suggest, with its button off, is one.
+            if choices.buttons == nil, ids == CommandFinder.suggested(asFound) { return }
             choices.buttons = ids
         }
         return nil

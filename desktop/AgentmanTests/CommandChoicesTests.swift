@@ -100,6 +100,32 @@ final class CommandChoicesTests: XCTestCase {
         XCTAssertEqual(theirs.kind(of: theirs.buttons[0].id), .own)
     }
 
+    func testANewCommandLeavesTheOtherButtons() async throws {
+        // Named as one the project would suggest, and not wanted as a button.
+        let commands = await load()
+        XCTAssertNil(commands.save(.init(name: "dev", command: "./dev", button: false, shared: true)))
+        XCTAssertFalse(commands.isButton("agentman.json:dev"))
+        XCTAssertEqual(commands.buttons.map(\.id), ["package.json:dev", "package.json:test", "package.json:build"])
+        let again = await load()
+        XCTAssertFalse(again.isButton("agentman.json:dev"))
+        // Wanted: beside the ones that were there.
+        XCTAssertNil(again.save(.init(name: "Seed", command: "./seed", shared: true)))
+        XCTAssertEqual(again.buttons.map(\.id), ["package.json:dev", "package.json:test", "package.json:build", "agentman.json:Seed"])
+    }
+
+    func testASharedButtonJoinsTheSuggestedOnes() async throws {
+        let commands = await load()
+        XCTAssertNil(commands.save(.init(name: "Seed", command: "./seed", shared: true)))
+        XCTAssertEqual(commands.buttons.map(\.title), ["Dev", "Test", "Build", "Seed"])
+        // Off, with nothing it changes, is no choice.
+        CommandChoices.defaults.removeObject(forKey: CommandChoices.key)
+        try write("agentman.json", "{}")
+        let fresh = await load()
+        XCTAssertNil(fresh.save(.init(name: "Clean", command: "./clean", button: false, shared: true)))
+        XCTAssertNil(fresh.choices.buttons)
+        XCTAssertEqual(fresh.buttons.map(\.title), ["Dev", "Test", "Build"])
+    }
+
     func testAFileWithAMistakeIsLeftAlone() async throws {
         try write("agentman.json", "{ oops")
         let commands = await load()
