@@ -34,7 +34,7 @@ extension SiteShotsTests {
     private func krakenProject() throws -> (World, EditorStore) {
         let world = try world(fresh: true)
         let root = world.folders["storefront"]!
-        let compiler = "/Users/mac/Desktop/pl/target/release/kraken"
+        let compiler = NSHomeDirectory() + "/.cargo/bin/kraken"
         guard FileManager.default.isExecutableFile(atPath: compiler) else { throw XCTSkip("No Kraken here") }
         try FileManager.default.createDirectory(at: root.appendingPathComponent("target/release"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("target/release/kraken"), withDestinationURL: URL(fileURLWithPath: compiler))
