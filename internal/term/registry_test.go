@@ -430,7 +430,7 @@ func TestTheAgentsTerminalIsReusedWhileItRuns(t *testing.T) {
 	folder := t.TempDir()
 	w := dial(t, ctx, base, url.Values{"watch": {folder}})
 	nextState(t, ctx, w, func(State) bool { return true })
-	// Until its pane is found, there is no terminal to show. to find the agent's pane, there is no terminal to show.
+	// Until its pane is found, there is no terminal to show.
 	ask(t, ctx, w, map[string]string{"type": "agent", "session": "claude:1", "title": "demo"})
 	for {
 		_, data, err := w.Read(ctx)
@@ -455,6 +455,9 @@ func TestTheAgentsTerminalIsReusedWhileItRuns(t *testing.T) {
 		t.Fatalf("agent tab = %+v in %+v", agent, st)
 	}
 	r.Activate(folder, st.Shells[0].ID)
+	// Seen before asking again: two changes that come to the same state are
+	// sent as none, and there would be nothing to wait for.
+	nextState(t, ctx, w, func(s State) bool { return s.Active == st.Shells[0].ID })
 	ask(t, ctx, w, map[string]string{"type": "agent", "session": "claude:1", "title": "demo"})
 	st = nextState(t, ctx, w, func(s State) bool { return s.Active == agent.ID })
 	if len(st.Shells) != 2 {
