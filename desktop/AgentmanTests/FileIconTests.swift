@@ -10,7 +10,7 @@ final class FileIconTests: XCTestCase {
             "middleware.ts": "typescript", "next-env.d.ts": "typescript-def", "next.config.ts": "next",
             "package-lock.json": "nodejs", "package.json": "nodejs", "postcss.config.mjs": "postcss",
             "README.md": "readme", "skills-lock.json": "json", "test.py": "python", "tsconfig.json": "tsconfig",
-            "page.tsx": "react_ts", "main.go": "go", "go.mod": "go-mod", "App.swift": "swift", "lib.rs": "rust",
+            "page.tsx": "react_ts", "main.go": "go", "go.mod": "go-mod", "App.swift": "swift", "lib.rs": "rust", "main.kr": "kraken",
             "notes.md": "markdown", "Dockerfile": "docker", ".gitignore": "git", ".env.local": "tune",
             "something.unknownext": "file",
         ]

@@ -690,6 +690,7 @@ enum FileIcon {
         case "js", "jsx", "mjs", "cjs": Color(red: 0.86, green: 0.70, blue: 0.10)
         case "py": Color(red: 0.25, green: 0.48, blue: 0.75)
         case "rs": Color(red: 0.80, green: 0.42, blue: 0.27)
+        case "kr": Color(red: 1.0, green: 0.36, blue: 0.23)
         case "json", "yaml", "yml", "toml", "plist": Color(red: 0.75, green: 0.58, blue: 0.13)
         case "md", "txt": Palette.muted
         case "png", "jpg", "jpeg", "gif", "webp", "heic", "svg": Color(red: 0.62, green: 0.38, blue: 0.82)
