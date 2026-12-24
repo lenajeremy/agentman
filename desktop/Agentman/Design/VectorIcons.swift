@@ -57,6 +57,16 @@ enum VectorGlyph: String, CaseIterable, Sendable {
     case plus
     case close
 
+    // Commands
+    case play
+    case stop
+    case flask
+    case hammer
+    case database
+    case package
+    case rocket
+    case broom
+
     // Messaging, files & tools
     case sideChat
     case newChat
