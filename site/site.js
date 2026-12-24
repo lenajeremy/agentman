@@ -67,8 +67,10 @@ if (window.HTMLDialogElement && document.querySelector(".shot")) {
     shot.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      image.src = shot.href;
-      image.alt = shot.querySelector("img").alt;
+      // A narrow page can show a different picture: enlarge the one on the page.
+      const shown = shot.querySelector("img");
+      image.src = shown.currentSrc || shot.href;
+      image.alt = shown.alt;
       dialog.showModal();
       changeZoom(false);
     });

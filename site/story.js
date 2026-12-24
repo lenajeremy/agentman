@@ -194,6 +194,25 @@ for (const stack of document.querySelectorAll(".sheets")) {
     },
     draw() {},
   });
+  // Tabbing backwards can land on something a later sheet still covers, and the
+  // browser sees no need to scroll. Go back to where it was in full view.
+  stack.addEventListener("focusin", ({ target }) => {
+    if (!target.matches(":focus-visible")) return;
+    requestAnimationFrame(() => {
+      const index = sheets.findIndex((sheet) => sheet.contains(target));
+      const cover = sheets[index + 1]?.getBoundingClientRect().top ?? Infinity;
+      const box = target.getBoundingClientRect();
+      if (still.matches || cover >= Math.min(box.bottom, innerHeight)) return;
+      const sheet = sheets[index];
+      const inside = box.top - sheet.getBoundingClientRect().top;
+      const before = sheets
+        .slice(0, index)
+        .reduce((sum, item) => sum + item.offsetHeight + parseFloat(getComputedStyle(item).marginBottom), 0);
+      const start = scrollY + stack.getBoundingClientRect().top + before;
+      const rest = start + sheet.offsetHeight - innerHeight;
+      scrollTo({ top: Math.min(rest, start + inside - innerHeight * 0.12), behavior: "instant" });
+    });
+  });
 }
 
 // Search: the name is typed as the sheet arrives, and the list narrows.

@@ -192,10 +192,8 @@
 .steps{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:0 clamp(24px,3.4vw,48px);position:relative;border-top:2px solid var(--paper);z-index:3;background:var(--ink)}
 .steps::before{content:"";position:absolute;inset:-2px 0 auto;height:6px;background:var(--orange);transform:scaleX(var(--fill-to,0));transform-origin:left}
 .step{padding-top:clamp(16px,2.8svh,26px)}
-.step h3,.step button{font:620 clamp(19px,1.6vw,23px)/1.2 Rubik,sans-serif;letter-spacing:-.036em}
-.step button{display:flex;gap:.55em;text-align:left}
-.number{color:var(--orange)}
-.tour:not(.live) .number{margin-right:.5em}
+.step h3{font:620 clamp(19px,1.6vw,23px)/1.2 Rubik,sans-serif;letter-spacing:-.036em}
+.number{color:var(--orange);margin-right:.5em}
 .step p{margin-top:8px;color:#e5dccd;font-size:clamp(15.500px,1.18vw,17px);line-height:1.5}
 .step p code{background:#fff2;color:var(--paper);white-space:nowrap}
 .step p b{font-weight:620;color:var(--paper)}
@@ -216,7 +214,7 @@
  .live .line{flex:none;width:24em}
  .live .steps{display:block;border-top-width:2px;min-height:132px}
  .live .step{position:absolute;inset:0 0 auto;transition:opacity .25s ease}
- .live .step:not(.current),.live .step:not(.current):hover{opacity:0;visibility:hidden}
+ .live .step:not(.current),.live .step:not(.current):hover{opacity:0;pointer-events:none}
  .tour:not(.live) .steps{grid-template-columns:1fr;gap:14px;margin-top:40px}
  .tour:not(.live) .scene{height:auto}
  .tour:not(.live) .track{flex-direction:column;align-items:center}
