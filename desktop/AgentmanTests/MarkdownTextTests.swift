@@ -212,6 +212,27 @@ final class MarkdownTextTests: XCTestCase {
         XCTAssertEqual(try Self.rgb(XCTUnwrap(again.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)), try colour(of: "let"))
     }
 
+    func testKrakenCodeInAReplyIsColoured() throws {
+        let code = "// Adds up ages.\nfn total(users: &[User]) -> int fails &str {\n    arena { sum += users[0].age }\n    fail \"nobody\"\n}"
+        for language in ["kraken", "kr", "Kraken title=main.kr"] {
+            let text = MarkdownCodeText.coloured(code, language: language)
+            let plain = text.string as NSString
+            func colour(of word: String) throws -> [CGFloat] {
+                try Self.rgb(XCTUnwrap(text.attribute(.foregroundColor, at: plain.range(of: word).location, effectiveRange: nil) as? NSColor))
+            }
+            XCTAssertEqual(try colour(of: "// Adds"), Self.rgb(CodeHighlighter.color(.comment)), language)
+            for keyword in ["fn", "fails", "arena", "fail \""] {
+                XCTAssertEqual(try colour(of: keyword), Self.rgb(CodeHighlighter.color(.keyword)), "\(language): \(keyword)")
+            }
+            XCTAssertEqual(try colour(of: "total"), Self.rgb(CodeHighlighter.color(.function)), language)
+            for type in ["User", "int", "str"] {
+                XCTAssertEqual(try colour(of: type), Self.rgb(CodeHighlighter.color(.type)), "\(language): \(type)")
+            }
+            XCTAssertEqual(try colour(of: "age }"), Self.rgb(CodeHighlighter.color(.property)), language)
+            XCTAssertEqual(try colour(of: "\"nobody\""), Self.rgb(CodeHighlighter.color(.string)), language)
+        }
+    }
+
     func testCodeInALanguageNotKnownIsPlain() throws {
         for language in [nil, "", "brainfuck"] {
             let text = MarkdownCodeText.coloured("let x = 1", language: language)

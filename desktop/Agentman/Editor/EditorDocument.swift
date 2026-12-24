@@ -306,6 +306,7 @@ final class EditorDocument: Identifiable {
         case "jsx": return "JavaScript React"
         case "py": return "Python"
         case "rs": return "Rust"
+        case "kr": return "Kraken"
         case "rb": return "Ruby"
         case "java": return "Java"
         case "kt", "kts": return "Kotlin"

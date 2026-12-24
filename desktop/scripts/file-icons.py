@@ -7,7 +7,8 @@ copies a chosen set of its SVGs into the asset catalogue, one image set each,
 with the theme's light variant where it has one, and writes the theme's own
 rules for those icons (file names, extensions, folder names) to
 FileIconMap.swift. Anything the set doesn't cover gets the theme's plain file
-or folder, so the tree is one family.
+or folder, so the tree is one family. A language the theme doesn't know has its
+own logo in file-icons/, on the theme's grid and with its light variant.
 
     npm pack material-icon-theme@5.39.0 && tar -xzf material-icon-theme-5.39.0.tgz
     python3 desktop/scripts/file-icons.py package
@@ -51,6 +52,10 @@ EXTRA_NAMES = {
     ".env.production": "tune", ".env.test": "tune", "package.swift": "swift",
 }
 
+# Icons of our own, for languages the theme doesn't have, by extension.
+OWN = Path(__file__).resolve().parent / "file-icons"
+OWN_EXTENSIONS = {"kr": "kraken"}
+
 
 def main(package: Path) -> None:
     icons = package / "icons"
@@ -58,13 +63,14 @@ def main(package: Path) -> None:
     light = manifest["light"]
     chosen = set(FILES) | set(FOLDERS) | {f"{name}-open" for name in FOLDERS if name != "folder"}
     chosen.add("folder-open")
-    missing = sorted(name for name in chosen if not (icons / f"{name}.svg").exists())
+    source = {name: icons for name in chosen} | {name: OWN for name in OWN_EXTENSIONS.values()}
+    missing = sorted(name for name, folder in source.items() if not (folder / f"{name}.svg").exists())
     if missing:
-        sys.exit(f"not in the theme: {', '.join(missing)}")
+        sys.exit(f"no icon for: {', '.join(missing)}")
 
     for old in ASSETS.glob("FileIcon-*.imageset"):
         shutil.rmtree(old)
-    for name in sorted(chosen):
+    for name, icons in sorted(source.items()):
         folder = ASSETS / f"FileIcon-{name}.imageset"
         folder.mkdir(parents=True)
         shutil.copy(icons / f"{name}.svg", folder / f"{name}.svg")
@@ -94,9 +100,11 @@ def main(package: Path) -> None:
 
     names = rules("fileNames")
     names.update(EXTRA_NAMES)
+    extensions = rules("fileExtensions")
+    extensions.update(OWN_EXTENSIONS)
     tables = {
         "fileNames": names,
-        "extensions": rules("fileExtensions"),
+        "extensions": extensions,
         "folderNames": rules("folderNames"),
         "openFolderNames": rules("folderNamesExpanded"),
     }
@@ -116,7 +124,7 @@ def main(package: Path) -> None:
         lines.append("    ]")
     lines.append("}")
     SWIFT.write_text("\n".join(lines) + "\n")
-    print(f"{len(chosen)} icons, " + ", ".join(f"{len(v)} {k}" for k, v in tables.items()))
+    print(f"{len(source)} icons, " + ", ".join(f"{len(v)} {k}" for k, v in tables.items()))
 
 
 if __name__ == "__main__":

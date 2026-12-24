@@ -1414,6 +1414,7 @@ enum FileIconMap {
         "kdbx": "database",
         "kdc": "image",
         "key": "key",
+        "kr": "kraken",
         "kra": "image",
         "ksh": "console",
         "kt": "kotlin",

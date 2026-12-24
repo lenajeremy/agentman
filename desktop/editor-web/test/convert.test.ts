@@ -28,6 +28,7 @@ test('files get the language id their server expects', () => {
   assert.equal(lspLanguage('/a/main.go'), 'go')
   assert.equal(lspLanguage('/a/View.swift'), 'swift')
   assert.equal(lspLanguage('/a/x.h'), 'c')
+  assert.equal(lspLanguage('/a/main.kr'), 'kraken')
   assert.equal(lspLanguage('/a/Makefile'), null)
   assert.equal(lspLanguage('/a/notes.txt'), null)
 })

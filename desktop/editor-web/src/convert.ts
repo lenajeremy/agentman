@@ -83,6 +83,8 @@ export function lspLanguage(path: string): string | null {
       return 'rust'
     case 'swift':
       return 'swift'
+    case 'kr':
+      return 'kraken'
     case 'c':
     case 'h':
       return 'c'

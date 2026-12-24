@@ -233,6 +233,7 @@ project, and stops when no window has used it for ten minutes.
 | Rust | rust-analyzer | The Mac's own (rustup), else downloaded from its GitHub release |
 | Swift | SourceKit-LSP | Xcode or its command line tools only |
 | C, C++, Objective-C | clangd | Xcode or its command line tools only |
+| Kraken | `kraken lsp` | The Mac's own compiler (PATH, or Cargo's bin folder) only |
 
 Downloads go to `~/.agentman/lsp`, at versions pinned in each am release, and
 are checked against pinned checksums; npm runs no install scripts.

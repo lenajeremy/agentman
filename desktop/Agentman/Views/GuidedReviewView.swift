@@ -21,6 +21,7 @@ enum ReviewFileDot {
         case "js", "jsx", "mjs", "cjs": return Color(light: 0xD9A71C, dark: 0xF0C240)
         case "py": return Color(light: 0x3572A5, dark: 0x5E9ED4)
         case "rs": return Color(light: 0xDEA584, dark: 0xEAB99C)
+        case "kr": return Color(light: 0xFF5B3A, dark: 0xFF7558)
         case "rb": return Color(light: 0xCC342D, dark: 0xE85852)
         case "kt", "kts": return Color(light: 0x7F52FF, dark: 0xA07DFF)
         case "css", "scss": return Color(light: 0x563D7C, dark: 0x8F72BA)

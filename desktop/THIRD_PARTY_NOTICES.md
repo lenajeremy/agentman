@@ -4,7 +4,7 @@ Agentman for Mac includes the following.
 
 ## Material Icon Theme
 
-The file and folder icons in the editor and the files panel (`Agentman/Resources/Assets.xcassets/FileIcon-*`, from material-icon-theme 5.39.0, https://github.com/material-extensions/vscode-material-icon-theme), and the rules for which file gets which (`Agentman/Design/FileIconMap.swift`), made by `scripts/file-icons.py`.
+The file and folder icons in the editor and the files panel (`Agentman/Resources/Assets.xcassets/FileIcon-*`, from material-icon-theme 5.39.0, https://github.com/material-extensions/vscode-material-icon-theme), and the rules for which file gets which (`Agentman/Design/FileIconMap.swift`), made by `scripts/file-icons.py`. The Kraken icon (`FileIcon-kraken`) is not part of the theme: it is the logo of the Kraken language.
 
 ```
 The MIT License (MIT)

@@ -134,6 +134,14 @@ var catalog = []*Server{
 			return t.Look("clangd")
 		},
 	},
+	{
+		// Each .kr file stands alone, so the root is the folder that's open.
+		ID: "kraken", Name: "Kraken", Language: "Kraken",
+		Languages: []string{"kraken"},
+		Args:      []string{"lsp"},
+		Missing:   "Kraken support needs the kraken compiler on your PATH",
+		find:      func(t *Tools) string { return t.Look("kraken") },
+	},
 }
 
 // gopls sends semantic tokens and inlay hints only when asked.

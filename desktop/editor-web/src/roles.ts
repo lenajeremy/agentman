@@ -208,7 +208,7 @@ export const GRAMMARS: Record<string, Grammars> = {
   scss: () => import('@shikijs/langs/scss'),
   less: () => import('@shikijs/langs/less'),
   html: () => import('@shikijs/langs/html'),
-  markdown: () => import('@shikijs/langs/markdown'),
+  'agentman-markdown': () => import('./grammars/markdown'),
   mdx: () => import('@shikijs/langs/mdx'),
   yaml: () => import('@shikijs/langs/yaml'),
   toml: () => import('@shikijs/langs/toml'),
@@ -249,4 +249,6 @@ export const GRAMMARS: Record<string, Grammars> = {
   astro: () => import('@shikijs/langs/astro'),
   powershell: () => import('@shikijs/langs/powershell'),
   solidity: () => import('@shikijs/langs/solidity'),
+  // Shiki has no Kraken: this is the grammar from Kraken's own repository.
+  kraken: () => import('./grammars/kraken'),
 }
