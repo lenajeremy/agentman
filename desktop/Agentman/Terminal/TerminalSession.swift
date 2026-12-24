@@ -232,6 +232,7 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         optionAsMetaKey = false
         applyTheme()
         Self.watchScrolling
+        Self.watchKeys
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -265,6 +266,45 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         }
         return super.performKeyEquivalent(with: event)
     }
+
+    /// What the Mac's keys for a line send: ⌘← and Home for its start, ⌘→
+    /// and End for its end, ⌘⌫ to clear it. Nil for every other key.
+    ///
+    /// SwiftTerm drops ⌘⌫ and takes ⌘← for a word back. Home and End it sends
+    /// as xterm does, which a shell often has no binding for: zsh leaves them
+    /// unbound, or bound only to the codes of a mode it doesn't turn on. At a
+    /// prompt they go as ⌃A and ⌃E, which every line editor knows. A program
+    /// that has the whole screen, or asked for its own key codes, gets the
+    /// real keys: in vim, ⌃A would change a number.
+    func lineKey(_ event: NSEvent) -> [UInt8]? {
+        let terminal = getTerminal()
+        let atPrompt = !terminal.isCurrentBufferAlternate && !terminal.applicationCursor && terminal.keyboardEnhancementFlags.isEmpty
+        let application = terminal.applicationCursor
+        let start: [UInt8] = atPrompt ? [0x01] : application ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal
+        let end: [UInt8] = atPrompt ? [0x05] : application ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal
+        let home: UInt16 = 115, endKey: UInt16 = 119, left: UInt16 = 123, right: UInt16 = 124, delete: UInt16 = 51
+        switch (event.keyCode, event.modifierFlags.intersection([.command, .option, .control, .shift])) {
+        case (left, .command): return start
+        case (right, .command): return end
+        case (delete, .command): return [0x15]
+        case (home, []) where atPrompt: return start
+        case (endKey, []) where atPrompt: return end
+        default: return nil
+        }
+    }
+
+    /// Sends those keys as `lineKey` has them. SwiftTerm's own keyDown can't
+    /// be overridden, so the app's keys pass through here first. Once, for
+    /// every terminal. Text still being composed keeps its keys.
+    @MainActor static let watchKeys: Void = {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let terminal = event.window?.firstResponder as? AgentmanTerminalView,
+                  !terminal.hasMarkedText(), let bytes = terminal.lineKey(event) else { return event }
+            terminal.selectNone()
+            terminal.send(bytes)
+            return nil
+        }
+    }()
 
     /// The wheel and the trackpad. A program that takes the mouse, as tmux
     /// does in an agent's terminal, gets the wheel and scrolls its own
