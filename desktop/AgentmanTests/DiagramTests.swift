@@ -122,6 +122,8 @@ final class DiagramTests: XCTestCase {
         XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n\t```"), [true])
         XCTAssertEqual(unfinished("- ```mermaid\n  flowchart LR\n      ```"), [true])
         XCTAssertEqual(unfinished("> ```mermaid\n> flowchart LR\n>     ```"), [true])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n\n\n"), [true])
+        XCTAssertEqual(unfinished("```mermaid\r\nflowchart LR\r\n~~~\r\n"), [true])
         // And ones that do.
         XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n`````"), [false])
         XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n   ```"), [false])
@@ -129,6 +131,9 @@ final class DiagramTests: XCTestCase {
         XCTAssertEqual(unfinished("  ```mermaid\n  flowchart LR\n```"), [false])
         XCTAssertEqual(unfinished("- ```mermaid\n  flowchart LR\n  ```"), [false])
         XCTAssertEqual(unfinished(">```mermaid\n>flowchart LR\n>```"), [false])
+        XCTAssertEqual(unfinished(">```mermaid\n>flowchart LR\n>    ```"), [false])
+        XCTAssertEqual(unfinished("```mermaid\n```"), [false])
+        XCTAssertEqual(unfinished("```mermaid\nflowchart LR\n\n\n```"), [false])
         XCTAssertEqual(unfinished("> 1. ```mermaid\n>    flowchart LR\n>    ```\n\nDone."), [false])
     }
 
