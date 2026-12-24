@@ -1910,7 +1910,7 @@ func validateRequest(req protocol.Request) error {
 		} else if req.Kind != "" && !isLaunchableKind(req.Kind) {
 			return fmt.Errorf("daemon: invalid agent kind")
 		}
-		return nil
+		return validateMentionRefs(req.References)
 	case protocol.ReqOpenServer, protocol.ReqCloseServer, protocol.ReqStopServer:
 		if req.Port < 1 || req.Port > 65535 {
 			return fmt.Errorf("daemon: invalid server port")

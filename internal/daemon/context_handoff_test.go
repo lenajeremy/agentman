@@ -143,7 +143,8 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 		t.Fatalf("side prompt unexpected:\n%s", sidePrompt)
 	}
 	sideLink := d.links.apply(protocol.Session{ID: "cursor-cli:acp:side-1", Kind: protocol.KindCursorCLI})
-	if sideLink.ParentSessionID != "claude:parent-1" || sideLink.Relation != protocol.RelationSide {
+	// Another agent has the thread by now, so its side chats are with that one.
+	if sideLink.ParentSessionID != "cursor-cli:acp:child-1" || sideLink.Relation != protocol.RelationSide {
 		t.Fatalf("side link = %+v", sideLink)
 	}
 
@@ -224,7 +225,7 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 	d.mu.Lock()
 	patched := d.sessions["cursor-cli:acp:raced-side"]
 	d.mu.Unlock()
-	if patched.ParentSessionID != "claude:parent-1" || patched.Relation != protocol.RelationSide || patched.Name != "Check race patch" {
+	if patched.ParentSessionID != "cursor-cli:acp:child-1" || patched.Relation != protocol.RelationSide || patched.Name != "Check race patch" {
 		t.Fatalf("expected patched live session, got %+v", patched)
 	}
 
@@ -633,5 +634,38 @@ func TestSideChatBringsPhoneUploads(t *testing.T) {
 	}
 	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/side/shot.png") {
 		t.Fatalf("the picture's path should reach the side chat: %+v", cursorSrc.launched)
+	}
+}
+
+// What a side chat's question names with # goes with it, as in any message.
+func TestSideChatBringsWhatItsQuestionNames(t *testing.T) {
+	dir := t.TempDir()
+	src := &handoffTestSource{
+		kind: protocol.KindCursorCLI,
+		sessions: []protocol.Session{
+			{ID: "cursor-cli:acp:parent-1", Kind: protocol.KindCursorCLI, Name: "Checkout", Cwd: dir},
+			{ID: "cursor-cli:acp:prior", Kind: protocol.KindCursorCLI, Name: "Prior Thread", Cwd: dir},
+		},
+		messages: map[string][]protocol.Message{
+			"cursor-cli:acp:prior": {{ID: "p1", Role: protocol.RoleAssistant, Text: "Root cause was the missing clock."}},
+		},
+		nextID: "cursor-cli:acp:side-1",
+	}
+	reg := source.NewRegistry()
+	reg.Add(src)
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqStartSideChat, SessionID: "cursor-cli:acp:parent-1", ClientID: "side-1",
+		Text:       `Does Thread "Prior Thread" explain it?`,
+		References: []protocol.MentionRef{{Kind: protocol.MentionThread, ID: "cursor-cli:acp:prior", Name: "Prior Thread"}},
+	})
+	if reply.Type != protocol.EvtSessionStarted || len(src.launched) != 1 {
+		t.Fatalf("side chat reply = %+v", reply)
+	}
+	if !strings.Contains(src.launched[0].prompt, "Root cause was the missing clock.") {
+		t.Fatalf("the thread it names should go with it:\n%s", src.launched[0].prompt)
 	}
 }

@@ -95,6 +95,7 @@ import {
   Session,
   WorkspaceResult,
 } from "./protocol";
+import { splitSentContext } from "./sent-context";
 import {
   reconcileQuestionAlerts,
   sessionNeedsAnswer,
@@ -268,7 +269,7 @@ export interface Store {
   /** Ask something beside a thread without adding to it: a new agent with
    *  the thread's context takes the question. Resolves with the side chat's
    *  id. */
-  startSideChat(sessionId: string, question: string, uploadIds?: string[]): Promise<string>;
+  startSideChat(sessionId: string, question: string, uploadIds?: string[], references?: MentionRef[]): Promise<string>;
   /** Copy a thread into a new one to try another way, the original left as
    *  it is. Resolves with the copy's id. */
   forkSession(sessionId: string): Promise<string>;
@@ -1543,7 +1544,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         );
         const knownUserMessageIds = retainUntilTranscript
           ? (messagesRef.current[sessionId] ?? [])
-              .filter((message) => message.role === "user" && message.text === text)
+              .filter((message) => message.role === "user" && splitSentContext(message.text ?? "").text === text)
               .map((message) => message.id)
           : undefined;
         setPending((current) => [
@@ -1945,10 +1946,11 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
 
-      startSideChat(sessionId, question, uploadIds) {
+      startSideChat(sessionId, question, uploadIds, references) {
         return relatedSession({
           type: "start_side_chat", sessionId, text: question,
           ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
         });
       },
 

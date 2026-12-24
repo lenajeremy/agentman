@@ -666,7 +666,7 @@ function SessionScreen() {
       setHandingOver(true);
       setHandoverError("");
       store
-        .startSideChat(sessionId, message, uploadIds)
+        .startSideChat(sessionId, message, uploadIds, references)
         .then((id) => {
           setDraft("");
           draftRef.current = "";

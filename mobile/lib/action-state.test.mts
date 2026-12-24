@@ -66,6 +66,21 @@ test("Cursor send stays visible until its new transcript row arrives", () => {
   ]).length, 0);
 });
 
+test("a Cursor send that named a pull request is matched without what the Mac added", () => {
+  const sessionId = "cursor-cli:pane:x";
+  const text = 'Look at PR #12 ("Faster search")';
+  const pending = [{
+    clientId: "send-1", sessionId, text, status: "delivered" as const,
+    retainUntilTranscript: true, knownUserMessageIds: [],
+  }];
+  const row = {
+    id: "new", sessionId, role: "user" as const, ts: 2,
+    text: `${text}\n\n<referenced_context>\nAttached context from Agentman mentions:\n<pull_request number="12" title="Faster search">\nbranch: search\n</pull_request>\n</referenced_context>`,
+  };
+  assert.equal(reconcileCursorSendEchoes(pending, sessionId, [row]).length, 0);
+  assert.equal(reconcileCursorSendEchoes(pending, sessionId, [{ ...row, text: "Something else" }]).length, 1);
+});
+
 test("repeated Cursor sends each need a distinct transcript row", () => {
   const sessionId = "cursor-cli:pane:x";
   const pending = ["a", "b"].map((clientId) => ({

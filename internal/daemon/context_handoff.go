@@ -571,7 +571,8 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 
 	opening, recent, omitted := d.collectHandoffTranscript(ctx, parent.ID)
 	gitInfo := gitContextSummary(ctx, parent.Cwd)
-	prompt := buildRelatedPrompt(relation, parent, targetKind, opening, recent, omitted, gitInfo, req.Text, attachmentPaths)
+	userText := d.appendMentionContext(ctx, parent.Cwd, req.Text, req.References)
+	prompt := buildRelatedPrompt(relation, parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 
 	id, err := d.launchInDirectory(ctx, targetKind, parent.Cwd, prompt)
 	if err != nil {
@@ -585,6 +586,10 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 	d.mu.Unlock()
 
 	_ = links.set(id, parent.ID, relation)
+	parentID := parent.ID
+	if linked := links.apply(protocol.Session{ID: id, Kind: targetKind}); linked.ParentSessionID != "" {
+		parentID = linked.ParentSessionID
+	}
 	var appliedName string
 	if names != nil {
 		base := strings.TrimSpace(parent.Name)
@@ -613,7 +618,7 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 	// record immediately so side chats never flash in the top-level list.
 	d.mu.Lock()
 	if existing, ok := d.sessions[id]; ok {
-		existing.ParentSessionID = parent.ID
+		existing.ParentSessionID = parentID
 		existing.Relation = relation
 		if appliedName != "" {
 			existing.Name = appliedName

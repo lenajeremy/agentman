@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
@@ -106,13 +107,22 @@ func (d *Daemon) learnSeen(ctx context.Context, sessionID string) {
 }
 
 // keptFor reports whether path is an image the daemon filed for this
-// session's messages, which the apps show in place of its path.
+// session's messages, which the apps show in place of its path. A picture sent
+// while starting a side chat, or switching agent, was filed for the session it
+// was sent from: the new one had no ID yet.
 func (d *Daemon) keptFor(sessionID, path string) bool {
 	d.mu.Lock()
 	store := d.attachments
+	links := d.links
+	nativeKey := conversationKey(d.sessions[sessionID])
 	d.mu.Unlock()
 	kept, ok := store.(interface {
 		Holds(sessionID, path string) bool
 	})
-	return ok && kept.Holds(sessionID, path)
+	if !ok {
+		return false
+	}
+	return kept.Holds(sessionID, path) || slices.ContainsFunc(links.before(sessionID, nativeKey), func(id string) bool {
+		return kept.Holds(id, path)
+	})
 }
