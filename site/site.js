@@ -1,117 +1,103 @@
-// The site's script. Copy buttons on every page; then the motion: smooth
-// scrolling (Lenis), headlines that rise line by line, blocks that come in
-// as they scroll into view, and a few things tied to the scroll itself.
-// With reduced motion asked for, none of the motion runs and the page is
-// simply there.
-(() => {
-  // The install command names the address this page was served from, so it
-  // stays right whichever domain the site is on.
-  if (location.protocol === "https:") {
-    for (const block of document.querySelectorAll("[data-origin-cmd]")) {
-      const swap = (text) => text.replace(/https:\/\/[^/\s]+\/install/, `${location.origin}/install`);
-      const code = block.querySelector("code");
-      const button = block.querySelector("[data-copy]");
-      code.lastChild.textContent = swap(code.lastChild.textContent);
-      button.dataset.copy = swap(button.dataset.copy);
-    }
+const menu = document.querySelector(".menu");
+const pages = document.getElementById("pages");
+const narrow = matchMedia("(max-width: 930px)");
+function setMenu(open) {
+  pages.hidden = narrow.matches && !open;
+  menu.hidden = !narrow.matches;
+  menu.setAttribute("aria-expanded", String(open));
+}
+setMenu(false);
+narrow.addEventListener("change", () => setMenu(false));
+menu.addEventListener("click", () => setMenu(pages.hidden));
+document.addEventListener("click", (event) => {
+  if (!menu.contains(event.target)) setMenu(false);
+});
+document.addEventListener("focusin", (event) => {
+  if (!event.target.closest(".top")) setMenu(false);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+    setMenu(false);
+    menu.focus();
   }
+});
 
-  for (const button of document.querySelectorAll("[data-copy]")) {
-    const label = button.querySelector("span");
-    button.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(button.dataset.copy);
-        label.textContent = "Copied";
-      } catch {
-        const range = document.createRange();
-        range.selectNodeContents(button.previousElementSibling);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        label.textContent = "Selected";
-      }
-      button.classList.add("done");
-      setTimeout(() => {
-        label.textContent = "Copy";
-        button.classList.remove("done");
-      }, 1600);
+for (const block of document.querySelectorAll(".command")) {
+  const code = block.querySelector("code");
+  if (block.hasAttribute("data-origin-cmd") && location.protocol === "https:") {
+    code.textContent = code.textContent.replace(/https:\/\/[^/]+\/install/, location.origin + "/install");
+  }
+  const button = block.querySelector("button");
+  const label = button.querySelector("span");
+  button.hidden = false;
+  let reset;
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent.trim());
+      label.textContent = "Copied";
+    } catch {
+      const selection = window.getSelection();
+      selection.selectAllChildren(code);
+      label.textContent = "Selected";
+    }
+    clearTimeout(reset);
+    reset = setTimeout(() => {
+      label.textContent = "Copy";
+    }, 1800);
+  });
+}
+
+// Link straight to the original image as a fallback for older browsers.
+if (window.HTMLDialogElement && document.querySelector(".shot")) {
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("aria-label", "Screenshot viewer");
+  dialog.innerHTML =
+    '<div class="tools"><button class="zoom">Zoom in</button><button class="dismiss" autofocus>Close</button></div><div class="viewer" tabindex="0"><img alt=""></div>';
+  document.body.append(dialog);
+  const viewer = dialog.querySelector(".viewer");
+  const image = viewer.querySelector("img");
+  const zoom = dialog.querySelector(".zoom");
+  function changeZoom(large) {
+    viewer.classList.toggle("large", large);
+    zoom.textContent = large ? "Fit to screen" : "Zoom in";
+    viewer.scrollLeft = (viewer.scrollWidth - viewer.clientWidth) / 2;
+    viewer.scrollTop = 0;
+  }
+  for (const shot of document.querySelectorAll(".shot")) {
+    shot.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      image.src = shot.href;
+      image.alt = shot.querySelector("img").alt;
+      dialog.showModal();
+      changeZoom(false);
     });
   }
+  zoom.addEventListener("click", () => changeZoom(!viewer.classList.contains("large")));
+  image.addEventListener("click", () => zoom.click());
+  dialog.querySelector(".dismiss").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", (event) => {
+    if (event.target === viewer || event.target === dialog) dialog.close();
+  });
+}
 
-  const root = document.documentElement;
-
-  // A section marked data-zone colours the whole page while it holds the
-  // middle of the view.
-  const zones = new Map();
-  const zoneWatch = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) zones.set(entry.target, entry.isIntersecting);
-      const on = [...zones].find(([, inView]) => inView);
-      if (on) root.dataset.zone = on[0].dataset.zone;
-      else delete root.dataset.zone;
-    },
-    { rootMargin: "-35% 0px -35% 0px" },
-  );
-  for (const zone of document.querySelectorAll("[data-zone]")) zoneWatch.observe(zone);
-
-  if (!root.classList.contains("motion")) return;
-
-  // Headlines: each line in a mask of its own, rising in turn.
-  for (const heading of document.querySelectorAll("[data-split]")) {
-    const lines = heading.innerHTML.split(/<br\s*\/?>/i);
-    heading.innerHTML = lines
-      .map((line, i) => `<span class="line"><span style="--i:${i}">${line.trim()}</span></span>`)
-      .join("");
-    heading.setAttribute("data-reveal", "lines");
+const contents = [...document.querySelectorAll(".sections a")];
+if (contents.length) {
+  const sections = contents.map((link) => document.querySelector(link.hash));
+  function markSection() {
+    const last = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    const index = last
+      ? sections.length - 1
+      : Math.max(
+          0,
+          sections.findLastIndex((section) => section.getBoundingClientRect().top <= 100),
+        );
+    contents.forEach((link, i) => {
+      if (i === index) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    });
   }
-
-  // Everything marked comes in once, the first time it is mostly in view.
-  const seen = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        entry.target.classList.add("in");
-        seen.unobserve(entry.target);
-      }
-    },
-    { rootMargin: "0px 0px -12% 0px", threshold: 0.12 },
-  );
-  for (const el of document.querySelectorAll("[data-reveal]")) seen.observe(el);
-
-  // What moves with the scroll: the hero shot lies back and comes flat, the
-  // phone rises in its tile, the badge turns.
-  const tilt = document.querySelector("[data-tilt]");
-  const parallax = [...document.querySelectorAll("[data-parallax]")];
-  const ring = document.querySelector(".badge-ring");
-  const drift = [...document.querySelectorAll("[data-drift]")];
-  const clamp = (v) => Math.min(1, Math.max(0, v));
-  const update = (y) => {
-    const vh = window.innerHeight;
-    if (tilt) {
-      const box = tilt.getBoundingClientRect();
-      tilt.style.setProperty("--p", clamp((vh - box.top) / (vh * 0.9)).toFixed(3));
-    }
-    for (const el of parallax) {
-      const box = el.getBoundingClientRect();
-      el.style.setProperty("--p", clamp((vh - box.top) / (vh + box.height)).toFixed(3));
-    }
-    if (ring) ring.style.setProperty("--turn", `${(y * 0.12).toFixed(1)}deg`);
-    // outlined lines slide across as they pass through the view
-    for (const el of drift) {
-      const box = el.parentElement.getBoundingClientRect();
-      const p = clamp((vh - box.top) / (vh + box.height));
-      const dir = Number(el.dataset.driftDir || 1);
-      el.style.setProperty("--x", `${((0.5 - p) * 30 * dir - (dir > 0 ? 12 : 0)).toFixed(2)}%`);
-    }
-  };
-
-  let lenis = null;
-  if (window.Lenis) {
-    lenis = new window.Lenis({ autoRaf: true, anchors: { offset: -16 }, lerp: 0.11 });
-    lenis.on("scroll", ({ scroll }) => update(scroll));
-  } else {
-    window.addEventListener("scroll", () => update(window.scrollY), { passive: true });
-  }
-  window.addEventListener("resize", () => update(window.scrollY));
-  update(window.scrollY);
-})();
+  window.addEventListener("scroll", markSection, { passive: true });
+  window.addEventListener("resize", markSection);
+  markSection();
+}

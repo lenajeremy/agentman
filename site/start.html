@@ -3,311 +3,258 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Set up Agentman — Mac, Linux, and iPhone</title>
+    <title>Set up Agentman on Mac, Linux and iPhone</title>
     <meta
       name="description"
-      content="Connect Agentman to your existing coding harness, install the Mac app, and pair your phone to access every agent."
+      content="Install Agentman on your Mac or Linux computer, connect your coding agents and pair your iPhone with a QR code."
     />
-    <meta name="theme-color" content="#ff5f1f" />
+    <meta name="theme-color" content="#fcfbf8" />
     <meta property="og:type" content="website" />
-    <meta
-      property="og:title"
-      content="Set up Agentman — Mac, Linux, and iPhone"
-    />
+    <meta property="og:title" content="Set up Agentman on Mac, Linux and iPhone" />
     <meta
       property="og:description"
-      content="Connect Agentman to your existing coding harness, install the Mac app, and pair your phone to access every agent."
+      content="Install Agentman on your Mac or Linux computer, connect your coding agents and pair your iPhone with a QR code."
     />
     <meta property="og:url" content="https://agentman-nu.vercel.app/start" />
     <meta property="og:image" content="https://agentman-nu.vercel.app/og/setup.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Set up Agentman on your computer." />
+    <meta property="og:image:alt" content="Set up Agentman on Mac, Linux and iPhone" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://agentman-nu.vercel.app/og/setup.jpg" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.png" sizes="48x48" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="preload" href="/fonts/rubik-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/inter-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
-    <script>
-      document.documentElement.classList.add("js");
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("motion");
-    </script>
-    <link rel="stylesheet" href="/third-party/lenis-1.3.26.css" />
-    <link rel="stylesheet" href="/site.css?v=20261109" />
-    <script src="/third-party/lenis-1.3.26.min.js" defer></script>
-    <script src="/site.js?v=20261105" defer></script>
-    <script src="/mascot.js" defer></script>
+    <link rel="preload" href="/fonts/rubik-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/site.css?v=20261220-2" />
+    <script src="/site.js?v=20261220-2" defer></script>
   </head>
   <body>
-    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-      <symbol id="i-github" viewBox="0 0 24 24">
-        <path
-          fill="currentColor"
-          d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.2-3.1-.1-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.1 0 4.7-2.8 5.7-5.5 6 .4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"
-        />
-      </symbol>
-      <!-- Apple's mark from Simple Icons (CC0), only to say which platform a download is for. -->
-      <symbol id="l-apple" viewBox="0 0 24 24">
-        <path
-          fill="currentColor"
-          d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"
-        />
-      </symbol>
-      <symbol id="i-arrow" viewBox="0 0 16 16">
-        <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-      </symbol>
-      <symbol id="i-copy" viewBox="0 0 24 24">
-        <rect x="8" y="8" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2" />
-        <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" />
-      </symbol>
-    </svg>
-
-    <a class="skip-link" href="#main">Skip to content</a>
-
-    <header class="top flood edge-bottom">
-      <nav class="nav wrap" aria-label="Main">
-        <a class="wordmark" href="/" aria-label="Agentman home"
-          ><img src="/apple-touch-icon.png" alt="" width="28" height="28" /><span>Agentman</span></a
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <nav class="wrap top" aria-label="Main">
+        <a class="brand" href="/" aria-label="Agentman home"
+          ><img src="/icon.svg" width="32" height="32" alt="" />Agentman</a
         >
-        <div class="nav-links"><a href="/board">Board</a><a href="/mac">Mac</a><a href="/ios">iPhone</a><a href="/start" aria-current="page">Setup</a><a href="https://github.com/lenajeremy/agentman">GitHub</a></div>
-        <a class="pill pill-white pill-small" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"
-          ><svg aria-hidden="true"><use href="#l-apple" /></svg>Download for Mac</a
-        >
+        <button class="menu" aria-expanded="false" aria-controls="pages" hidden>
+          Menu<span aria-hidden="true"></span>
+        </button>
+        <div class="pages" id="pages">
+          <a href="/#how-it-works">How it works</a><a href="/board">Today</a><a href="/mac">Mac</a
+          ><a href="/ios">iPhone</a><a href="/start" aria-current="page">Setup</a
+          ><a class="source" href="https://github.com/lenajeremy/agentman"
+            ><svg aria-hidden="true" class="icon"><use href="/icons.svg#i-github" /></svg>GitHub<svg
+              class="external"
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+            >
+              <path d="M3 13 13 3M4 3h9v9" stroke="currentColor" stroke-width="1.6" fill="none" /></svg
+          ></a>
+        </div>
       </nav>
-      <div class="hero hero-page wrap" id="main">
-        <p class="eyebrow" data-reveal>Get started</p>
-        <h1 data-split>Set up <span class="squiggle">Agentman</span></h1>
-        <p class="hero-sub" data-reveal style="--d: 250ms">
-          Keep your existing agent tools. Install Agentman on your computer, then pair your phone.
-        </p>
-        <ol class="jump" aria-label="Steps" data-reveal style="--d: 350ms"><li><a href="#mac">On a Mac</a></li><li><a href="#install">Install</a></li><li><a href="#hooks">Connect your agents</a></li><li><a href="#serve">Start Agentman</a></li><li><a href="#pair">Pair your phone</a></li><li><a href="#agents">Start an agent</a></li></ol>
-        <canvas class="hero-sticker" data-sticker="toggle" data-offset="0" width="260" height="260" aria-hidden="true"></canvas>
-      </div>
     </header>
-
-    <main class="guide">
-      <section class="wrap route" id="mac" aria-labelledby="mac-heading">
-        <div class="route-card" data-reveal>
-          <canvas class="route-mascot" data-mascot data-enter="0.3" width="320" height="320" aria-hidden="true"></canvas>
-          <div>
-            <p class="eyebrow">The easy way · On a Mac</p>
-            <h2 id="mac-heading">Download the app.<br />It does the rest.</h2>
-            <p>
-              Open Agentman for Mac and it sets itself up on first launch: the <code>am</code> command, the hooks that
-              tell it when an agent finishes or needs you, and Agentman running in the background. After that it keeps
-              itself up to date.
-            </p>
-            <p>
-              To use your phone, click <b>Pair a Phone…</b> when setup is done, or later in <b>Settings › Devices</b>, and
-              scan the code with the iPhone app.
-            </p>
-            <div class="hero-actions">
-              <a class="pill pill-flood" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"><svg aria-hidden="true"><use href="#l-apple" /></svg>Download for Mac</a
-              ><a class="pill pill-ink" href="https://testflight.apple.com/join/UcJvsjED">Get the iPhone app</a>
-            </div>
-          </div>
+    <main id="main">
+      <div class="wrap docs">
+        <div class="doc-heading">
+          <h1>Set up Agentman<span class="stop">.</span></h1>
+          <p>
+            Start on the computer where you run your coding agents. Choose the Mac app or the terminal. Pairing a
+            phone is optional.
+          </p>
         </div>
-      </section>
-
-      <section class="wrap cli" id="cli" aria-labelledby="cli-heading">
-        <p class="label wavy-rule"><span>Or from a terminal</span></p>
-        <h2 id="cli-heading" data-split>On Linux, a server,<br />or without the app.</h2>
-        <ol class="setup">
-        <li class="setup-step" data-reveal id="install">
-          <div class="setup-num" aria-hidden="true">1</div>
-          <div class="setup-body">
-            <h2>Install the command-line tool</h2>
+        <nav class="sections" aria-label="On this page">
+          <a href="#mac">Mac app</a><a href="#cli">Terminal setup</a><a href="#agents">Start an agent</a
+          ><a href="#pair">Pair your phone</a><a href="#help">Troubleshooting</a>
+        </nav>
+        <div class="article">
+          <section id="mac">
+            <h2>On a Mac</h2>
             <p>
-              On your Mac or Linux machine, in a terminal. This puts
-              <code>am</code> on your path.
+              Download Agentman for macOS 15 or later. Drag the app into Applications and open it. If prompted,
+              click <strong>Set Up Agentman</strong>.
             </p>
-            <span class="cmd-label">Install script · macOS and Linux</span>
-            <div class="command light" data-origin-cmd>
-              <code
-                ><span class="pr">$</span>curl -fsSL
-                https://agentman-nu.vercel.app/install | sh</code
-              ><button
-                class="copy"
-                data-copy="curl -fsSL https://agentman-nu.vercel.app/install | sh"
-              >
-                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
-                ><span>Copy</span>
-              </button>
+            <div class="actions">
+              <a class="button" href="https://github.com/lenajeremy/agentman/releases/download/v0.54.0/Agentman.dmg"
+                ><svg aria-hidden="true" class="icon"><use href="/icons.svg#l-apple" /></svg>Download for Mac</a
+              ><a class="link" href="#pair"
+                >Skip to pairing<svg aria-hidden="true" class="icon"><use href="/icons.svg#i-arrow" /></svg
+              ></a>
             </div>
-            <span class="cmd-label">Or with Homebrew · macOS and Linux</span>
-            <div class="command light">
-              <code
-                ><span class="pr">$</span>brew install
-                lenajeremy/agentman/agentman-cli</code
-              ><button
-                class="copy"
-                data-copy="brew install lenajeremy/agentman/agentman-cli"
-              >
-                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
-                ><span>Copy</span>
-              </button>
-            </div>
-            <p class="setup-note">
-              Agentman uses <code>tmux</code> to type into your agents. Homebrew
-              brings it along; the install script tells you how to get it if you
-              don't have it.
+            <p id="why-setup">
+              The app runs <code>am setup</code> for you. This installs the <code>am</code> command, connects your
+              agents and starts the background service at login. You can skip the terminal instructions.
             </p>
-          </div>
-        </li>
-
-        <li class="setup-step" data-reveal id="hooks">
-          <div class="setup-num" aria-hidden="true">2</div>
-          <div class="setup-body">
-            <h2>Connect your agents</h2>
             <p>
-              Adds a small hook to Claude Code, Codex, Cursor and Antigravity,
-              so each one tells Agentman the moment it finishes or stops to ask
-              you something. Run it once.
+              Already signed in to a coding agent? Click <strong>New task</strong>, choose your project and agent,
+              then describe what you want done.
             </p>
-            <div class="command light">
-              <code><span class="pr">$</span>am install-hooks</code
-              ><button class="copy" data-copy="am install-hooks">
-                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
-                ><span>Copy</span>
-              </button>
-            </div>
-            <p class="setup-note">
-              To see the changes before they are made, run
-              <code>am install-hooks -dry-run</code>. A Codex
-              <code>notify</code> command you already have is left alone. Kiro's
-              hooks are opt-in: <code>am install-hooks -kiro</code>.
-            </p>
-          </div>
-        </li>
-
-        <li class="setup-step" data-reveal id="serve">
-          <div class="setup-num" aria-hidden="true">3</div>
-          <div class="setup-body">
-            <h2>Start Agentman</h2>
+          </section>
+          <section id="cli">
+            <h2>From the terminal</h2>
             <p>
-              Finds the agents running on your machine and connects to the relay
-              your phone talks to. Leave it running in a terminal tab of its
-              own.
+              Use these steps on Linux, on a server or on a Mac without the desktop app. Install and sign in to your
+              preferred coding agent first.
             </p>
-            <div class="command light">
-              <code><span class="pr">$</span>am serve</code
-              ><button class="copy" data-copy="am serve">
-                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
-                ><span>Copy</span>
-              </button>
-            </div>
-            <div class="term-out" aria-hidden="true">
-              <span class="c">hooks listening on 127.0.0.1:8787</span
-              ><span class="ok">relay connected</span
-              ><span class="c">found 3 agent sessions</span>
-            </div>
-          </div>
-        </li>
-
-        <li class="setup-step" data-reveal id="pair">
-          <div class="setup-num" aria-hidden="true">4</div>
-          <div class="setup-body">
-            <h2>Pair your phone</h2>
-                <p class="setup-note">
-                  Using Agentman for Mac? Click <b>Pair a Phone…</b> in the app, or go to
-                  <b>Settings › Devices</b>, and scan the code it shows.
+            <ol class="instructions">
+              <li id="install">
+                <h3>Install the command-line tool</h3>
+                <p>Run the install script on macOS or Linux.</p>
+                <div class="command" data-origin-cmd>
+                  <code>curl -fsSL https://agentman-nu.vercel.app/install | sh</code
+                  ><button type="button" hidden>
+                    <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                    ><span aria-live="polite">Copy</span>
+                  </button>
+                </div>
+                <p>Or install with Homebrew.</p>
+                <div class="command">
+                  <code>brew install lenajeremy/agentman/agentman-cli</code
+                  ><button type="button" hidden>
+                    <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                    ><span aria-live="polite">Copy</span>
+                  </button>
+                </div>
+                <p>
+                  Agentman uses <code>tmux</code> to send replies to terminal sessions. Homebrew includes it. If you
+                  need to install it separately, the script explains how.
                 </p>
+              </li>
+              <li id="hooks">
+                <h3>Connect your agents</h3>
+                <p>
+                  Run this once to add Agentman’s tools and hooks. Hooks let supported agents report when they
+                  finish or need input.
+                </p>
+                <div class="command">
+                  <code>am install-hooks</code
+                  ><button type="button" hidden>
+                    <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                    ><span aria-live="polite">Copy</span>
+                  </button>
+                </div>
+                <p>
+                  Preview the changes with <code>am install-hooks -dry-run</code>. To enable hooks for Kiro, also
+                  run <code>am install-hooks -kiro</code>.
+                </p>
+              </li>
+              <li id="serve">
+                <h3>Start the background service</h3>
+                <p>
+                  Keep this command running in its own terminal. It reads local session logs and connects to the
+                  relay so your phone can reach your computer.
+                </p>
+                <div class="command">
+                  <code>am serve</code
+                  ><button type="button" hidden>
+                    <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                    ><span aria-live="polite">Copy</span>
+                  </button>
+                </div>
+                <p>
+                  For local use only, run <code>am serve -relay none</code> instead. To run your own relay, see the
+                  <a href="https://github.com/lenajeremy/agentman#self-hosting-the-relay">self-hosting guide</a>.
+                </p>
+              </li>
+            </ol>
+          </section>
+          <section id="agents">
+            <h2>Start an agent</h2>
             <p>
-              Get the app first. Then, with <code>am serve</code> still running,
-              open a second terminal:
+              From a second terminal, open your project folder. Use <code>am</code> to start an agent so you can
+              reply and answer prompts from Agentman.
             </p>
-            <div class="setup-actions">
-              <a
-                class="btn small"
-                href="https://testflight.apple.com/join/UcJvsjED"
-                >Get the iPhone app
-                <svg class="icon" aria-hidden="true">
-                  <use href="#i-arrow" /></svg></a
-              ><a
-                class="text-link"
-                href="https://github.com/lenajeremy/agentman#mobile-development"
-                >Android: build it with Expo</a
-              >
-            </div>
-            <div class="command light">
-              <code><span class="pr">$</span>am pair</code
-              ><button class="copy" data-copy="am pair">
-                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
-                ><span>Copy</span>
+            <div class="command">
+              <code>am claude</code
+              ><button type="button" hidden>
+                <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                ><span aria-live="polite">Copy</span>
               </button>
             </div>
-
             <p>
-              In the app, tap <b>Scan QR code</b> and point it at your terminal,
-              or tap <b>Enter the code instead</b> and type the ten digits. The
-              code works once and expires after 60 seconds; run
-              <code>am pair</code> again for a fresh one.
+              You can also run <code>am codex</code>, <code>am cursor</code>, <code>am kiro</code>,
+              <code>am agy</code>, <code>am opencode</code> or <code>am muse</code>.
             </p>
-          </div>
-        </li>
-
-        <li class="setup-step" data-reveal id="agents">
-          <div class="setup-num" aria-hidden="true">5</div>
-          <div class="setup-body">
-            <h2>Use your usual agent, through <code>am</code></h2>
             <p>
-              Agents you start the usual way still show up on your phone, so you
-              can follow them. Start them through <code>am</code> and you can
-              also message them and answer their prompts.
+              Agentman can follow sessions you start outside the app, but some will be read-only. You can pass
+              arguments through to the agent, for example <code>am claude --resume</code>.
             </p>
-            <div class="command light">
-              <code><span class="pr">$</span>am claude</code
-              ><button class="copy" data-copy="am claude">
-                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
-                ><span>Copy</span>
+          </section>
+          <section id="pair">
+            <h2>Pair your iPhone</h2>
+            <p>
+              Install
+              <a href="https://testflight.apple.com/join/UcJvsjED">Agentman for iPhone through TestFlight</a>. Keep
+              your computer awake and connected while you use the phone app.
+            </p>
+            <h3>Get a pairing code</h3>
+            <p>
+              <strong>In the Mac app</strong>, open <strong>Settings → Your phone → Show code</strong>. You can also
+              choose <strong>Pair a Phone…</strong> during setup.
+            </p>
+            <p>
+              <strong>In the terminal</strong>, leave <code>am serve</code> running with the relay enabled and use
+              another tab to run this command.
+            </p>
+            <div class="command">
+              <code>am pair</code
+              ><button type="button" hidden>
+                <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                ><span aria-live="polite">Copy</span>
               </button>
             </div>
-            <div class="agent-cmds">
-              <code>am codex</code><code>am cursor</code><code>am kiro</code
-              ><code>am agy</code><code>am opencode</code><code>am muse</code>
-            </div>
-            <p class="setup-note">
-              The agent's own command-line tool has to be installed and signed
-              in already. Anything after the agent's name is passed to it, so
-              <code>am claude --resume</code> works.
+            <h3>Scan the code</h3>
+            <p>
+              Open Agentman on your iPhone, tap <strong>Scan the code</strong> and point the camera at the QR code.
+              If you see ten digits, you can tap <strong>Enter the code instead</strong> and type them in.
             </p>
-          </div>
-        </li>
-      </ol>
-        <section class="setup-done card" data-reveal>
-        <h2>That's it.</h2>
-        <p>
-          When an agent finishes, or stops to ask you something, your phone
-          tells you.
-        </p>
-        <p class="setup-note">
-          Something not showing up? <code>am doctor</code> checks that
-          everything is wired up, and says what to fix.
-        </p>
-        <div class="hero-actions">
-          <a class="pill pill-ink" href="/mac">Get the Mac app</a
-          ><a
-            class="text-link"
-            href="https://github.com/lenajeremy/agentman#cli-reference"
-            >Every command</a
-          >
+            <p>The code works once and expires in 60 seconds. If it expires, request another one.</p>
+            <div class="note">
+              <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-lock" /></svg>
+              <p>
+                Messages, files and images are end-to-end encrypted between your devices. You can check the
+                connection in <strong>Settings → Your phone</strong> on Mac.
+              </p>
+            </div>
+          </section>
+          <section id="help">
+            <h2>Troubleshooting</h2>
+            <p>
+              If an agent is missing, run the diagnostic check on your computer. It checks the service, hooks and
+              session logs.
+            </p>
+            <div class="command">
+              <code>am doctor</code
+              ><button type="button" hidden>
+                <svg aria-hidden="true" class="icon"><use href="/icons.svg#i-copy" /></svg
+                ><span aria-live="polite">Copy</span>
+              </button>
+            </div>
+            <p>
+              Prefer a browser? Run <code>am web</code> to open the local workspace. For Android, follow the
+              <a href="https://github.com/lenajeremy/agentman#mobile-development">mobile build instructions</a>.
+            </p>
+            <div class="actions">
+              <a class="link" href="/#how-it-works"
+                >How Agentman works<svg aria-hidden="true" class="icon"><use href="/icons.svg#i-arrow" /></svg></a
+              ><a class="link" href="https://github.com/lenajeremy/agentman#cli-reference"
+                >Command reference<svg aria-hidden="true" class="icon"><use href="/icons.svg#i-arrow" /></svg
+              ></a>
+            </div>
+          </section>
         </div>
-      </section>
-      </section>
+      </div>
     </main>
-
-    <footer class="footer">
-      <div class="wrap footer-row">
-        <a class="wordmark" href="/"
-          ><img src="/apple-touch-icon.png" alt="" width="24" height="24" /><span>Agentman</span
-          ><small>MIT licensed</small></a
+    <footer>
+      <div class="wrap foot">
+        <a class="brand" href="/" aria-label="Agentman home"
+          ><img src="/icon.svg" width="32" height="32" alt="" />Agentman</a
         >
         <nav aria-label="Footer">
-          <a href="https://github.com/lenajeremy/agentman">GitHub</a><a href="/board">Board</a><a href="/mac">Mac</a><a href="/ios">iPhone</a
-          ><a href="/start">Setup</a><a href="https://github.com/lenajeremy/agentman#readme">Docs</a
-          ><a href="/privacy">Privacy</a>
+          <a href="/#how-it-works">How it works</a><a href="/board">Today</a><a href="/mac">Mac</a
+          ><a href="/ios">iPhone</a><a href="/start" aria-current="page">Setup</a
+          ><a href="https://github.com/lenajeremy/agentman">GitHub</a
+          ><a href="https://github.com/lenajeremy/agentman#readme">Docs</a><a href="/privacy">Privacy</a>
         </nav>
       </div>
     </footer>
