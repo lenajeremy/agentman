@@ -41,6 +41,12 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         self.init(folder: folder.isEmpty ? project : project.appendingPathComponent(folder), command: nil, run: run, title: run.command.title)
     }
 
+    /// Puts the keyboard in the shell, in the window being used.
+    func takeKeyboard() {
+        let places = hosts.compactMap(\.container).filter { $0.window != nil && !$0.isHidden }
+        (places.last { $0.window?.isKeyWindow == true } ?? places.last(where: \.owns))?.bringHere()
+    }
+
     private init(folder: URL, command: [String]?, run: CommandRun?, title: String) {
         self.folder = folder
         self.command = command

@@ -51,13 +51,13 @@ final class CommandBoxTests: XCTestCase {
         settle(1)
     }
 
-    /// From the window's right edge, where the box is.
-    private func click(_ fromRight: CGFloat, _ button: NSEvent.EventType = .leftMouseDown) {
+    /// From the window's right edge, where the box is, and from its top.
+    private func click(_ fromRight: CGFloat, _ button: NSEvent.EventType = .leftMouseDown, down: CGFloat = 19) {
         // A menu opens clear of the user's own pointer, which lights the row
         // it is on even in a window nobody sees.
         let pointer = NSEvent.mouseLocation.x
         window.setFrameOrigin(NSPoint(x: (500...1300).contains(pointer) ? -700 : 0, y: 0))
-        let point = NSPoint(x: window.contentView!.bounds.width - fromRight, y: window.contentView!.bounds.height - 19)
+        let point = NSPoint(x: window.contentView!.bounds.width - fromRight, y: window.contentView!.bounds.height - down)
         let up: NSEvent.EventType = button == .leftMouseDown ? .leftMouseUp : .rightMouseUp
         for type in [button, up] {
             let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -105,7 +105,18 @@ final class CommandBoxTests: XCTestCase {
         // Its tab, clicked, is there to be typed in.
         editor.showTab(of: try XCTUnwrap(editor.tab(of: "Makefile:dev")))
         settle(0.6)
-        XCTAssertTrue(window.firstResponder === editor.tab(of: "Makefile:dev")?.view)
+        let shell = try XCTUnwrap(editor.tab(of: "Makefile:dev")?.view)
+        XCTAssertTrue(window.firstResponder === shell)
+        // Back in the code, a click on the same tab takes the keyboard again.
+        window.makeFirstResponder(code)
+        settle(0.3)
+        XCTAssertFalse(window.firstResponder === shell)
+        let frame = shell.convert(shell.bounds, to: nil)
+        let size = window.contentView!.bounds.size
+        click(size.width - frame.minX - 40, down: size.height - frame.maxY - 18)
+        settle(0.4)
+        XCTAssertEqual(editor.activeTerminal?.run?.command.id, "Makefile:dev")
+        XCTAssertTrue(window.firstResponder === shell, "Not \(String(describing: window.firstResponder))")
     }
 
     func testTheMenuFindsByTypingAndRunsWithReturn() throws {

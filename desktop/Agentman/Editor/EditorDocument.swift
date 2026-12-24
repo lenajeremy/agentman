@@ -241,6 +241,14 @@ final class EditorDocument: Identifiable {
         modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
+    /// Asked to run, but what is on disk is not what is here.
+    func sayNotRun() {
+        guard problem == nil else { return }
+        problem = deletedOnDisk
+            ? "\(name) wasn't run. It was deleted on disk: save it to put it back, then run it."
+            : "\(name) wasn't run. It changed on disk while you were editing it: choose which version to keep, then run it."
+    }
+
     /// Looks at the file on disk: one without unsaved edits follows it,
     /// one with them says it changed.
     func checkDisk() {

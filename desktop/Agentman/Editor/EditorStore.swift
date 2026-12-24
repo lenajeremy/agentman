@@ -1010,6 +1010,13 @@ final class EditorStore {
     func run(_ command: ProjectCommand) {
         guard !startingAgain.contains(command.id) else { return }
         saveForRunning()
+        if command.isFile, let document = documents.first(where: { FileRun.id($0.path) == command.id && !$0.readOnly }),
+           document.isDirty || document.deletedOnDisk {
+            // What is on disk is not what is on screen: running it would
+            // answer for other code. A failed save has said why itself.
+            document.sayNotRun()
+            return
+        }
         guard let old = tab(of: command.id), let run = old.run, run.isRunning || run.group != nil else {
             return start(command, in: tab(of: command.id))
         }
@@ -1017,14 +1024,18 @@ final class EditorStore {
         startingAgain.insert(command.id)
         Task {
             await run.stopped()
-            startingAgain.remove(command.id)
-            // Closed meanwhile: not wanted after all.
-            if tab(of: command.id)?.id == old.id { start(command, in: old) }
+            // Stopped or closed meanwhile: not wanted after all.
+            guard startingAgain.remove(command.id) != nil, tab(of: command.id)?.id == old.id else { return }
+            start(command, in: old)
         }
     }
 
-    func stop(_ command: ProjectCommand) {
-        tab(of: command.id)?.run?.stop()
+    func stop(_ command: ProjectCommand) { stop(command.id) }
+
+    /// Stops a run, and the one waiting to take its place.
+    private func stop(_ id: String) {
+        startingAgain.remove(id)
+        tab(of: id)?.run?.stop()
     }
 
     /// Starts a command in a new tab, or in place of its last run.
@@ -1056,7 +1067,10 @@ final class EditorStore {
         } else {
             terminals.append(session)
         }
-        if underCode { showOutput(of: run) } else { show(session, replacing: old) }
+        guard underCode else { return show(session, replacing: old) }
+        // In front in the terminal panel, it stays in front there.
+        if let old, activeTerminalID == old.id { select(session, replacing: old) }
+        showOutput(of: run)
     }
 
     // MARK: - Running a file
@@ -1086,7 +1100,7 @@ final class EditorStore {
         return true
     }
 
-    func stopFile(_ document: EditorDocument) { run(of: document)?.stop() }
+    func stopFile(_ document: EditorDocument) { stop(FileRun.id(document.path)) }
 
     /// Takes a run's output away from under the code.
     func clearOutput(of document: EditorDocument) {
@@ -1152,10 +1166,14 @@ final class EditorStore {
     /// Brings a command's tab to the front, leaving the keyboard where it is
     /// unless that is in a terminal.
     private func show(_ session: TerminalSession, replacing old: TerminalSession? = nil) {
+        select(session, replacing: old)
+        if !showTerminal { showTerminal = true }
+    }
+
+    private func select(_ session: TerminalSession, replacing old: TerminalSession?) {
         let hadKeyboard = (terminals + [old].compactMap { $0 }).contains { $0.view.window?.firstResponder === $0.view }
         session.staysOutOfTheWay = !hadKeyboard
         activeTerminalID = splits.first { $0.value == session.id }?.key ?? session.id
-        if !showTerminal { showTerminal = true }
     }
 
     /// Saves what a command is about to read. A file that also changed on

@@ -209,6 +209,8 @@ private struct TerminalTab: View {
         Button {
             session.staysOutOfTheWay = false
             store.activeTerminalID = session.id
+            // In front already, showing it changes nothing.
+            if active { session.takeKeyboard() }
         } label: {
             HStack(spacing: 6) {
                 if let run = session.run, !split {

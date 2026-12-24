@@ -94,6 +94,77 @@ final class FileRunTests: XCTestCase {
         XCTAssertEqual(store.fileRuns.count, 1)
     }
 
+    func testCodeThatIsNotOnDiskIsNotRun() async throws {
+        let file = try await open("a.sh", "echo old\n")
+        file.text = "echo mine\n"
+        try await Task.sleep(for: .milliseconds(20))
+        try Data("echo theirs\n".utf8).write(to: root.appendingPathComponent("a.sh"))
+        file.checkDisk()
+        XCTAssertTrue(file.changedOnDisk)
+        await store.runFile(file)
+        XCTAssertNil(store.run(of: file))
+        XCTAssertEqual(file.problem?.hasPrefix("a.sh wasn't run. It changed on disk"), true)
+        // Settled, it runs.
+        file.problem = nil
+        file.keepMine()
+        await store.runFile(file)
+        let run = try XCTUnwrap(store.run(of: file))
+        await wait("its output") { run.printed().text == "mine" }
+
+        try FileManager.default.removeItem(at: root.appendingPathComponent("a.sh"))
+        file.checkDisk()
+        await store.runFile(file)
+        XCTAssertTrue(store.run(of: file) === run)
+        XCTAssertEqual(file.problem?.contains("deleted"), true)
+        file.save()
+        await store.runFile(file)
+        await wait("another run") { self.store.run(of: file) !== run }
+
+        // One that can't be saved says why.
+        file.text = "echo newer\n"
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        let last = store.run(of: file)
+        await store.runFile(file)
+        XCTAssertEqual(file.problem?.hasPrefix("Couldn't save a.sh"), true)
+        XCTAssertTrue(store.run(of: file) === last)
+    }
+
+    func testStopAlsoStopsTheOneWaitingToStart() async throws {
+        let file = try await open("slow.sh", "trap 'sleep 0.4; exit 0' INT\necho up\nwhile true; do sleep 0.05; done\n")
+        await store.runFile(file)
+        let run = try XCTUnwrap(store.run(of: file))
+        await wait("it starts") { run.printed().text == "up" }
+        await store.runFile(file)
+        XCTAssertFalse(store.startingAgain.isEmpty)
+        store.stopFile(file)
+        XCTAssertTrue(store.startingAgain.isEmpty)
+        await wait("it stops") { !run.isRunning && run.group == nil }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(store.run(of: file) === run, "Nothing took its place")
+    }
+
+    func testRunAgainInTheTerminalStaysInFront() async throws {
+        let file = try await open("a.sh", "echo hi\n")
+        await store.runFile(file)
+        let first = try XCTUnwrap(store.run(of: file))
+        await wait("the end") { first.state == .passed }
+        store.showRunInTerminal(file)
+        XCTAssertEqual(store.activeTerminal?.run === first, true)
+        await store.runFile(file)
+        await wait("another run") { self.store.run(of: file) !== first }
+        XCTAssertNotNil(store.activeTerminal)
+        XCTAssertTrue(store.activeTerminal?.run === store.run(of: file))
+        XCTAssertEqual(store.activeTerminal?.staysOutOfTheWay, true, "The keyboard stays in the code")
+        // Another tab in front keeps its place.
+        store.run(ProjectCommand(id: "c", name: "c", command: "true", icon: .run))
+        let other = store.activeTerminalID
+        let second = store.run(of: file)
+        await store.runFile(file)
+        await wait("a third") { self.store.run(of: file) !== second }
+        XCTAssertEqual(store.activeTerminalID, other)
+    }
+
     func testMovesToTheTerminalToBeAnswered() async throws {
         let file = try await open("ask.sh", "printf 'Name? '\nread name\necho \"hi $name\"\n")
         await store.runFile(file)
