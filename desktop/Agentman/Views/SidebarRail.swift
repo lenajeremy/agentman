@@ -473,7 +473,10 @@ private struct ProjectPopover: View {
         }
         .padding(10)
         .frame(width: 270)
-        .onChange(of: menuOpen) { _, open in hover.menu(open: open) }
+        .onChange(of: menuOpen) { _, open in
+            // Closed by a right-click, another menu has already taken its place.
+            if open || !MenuPanelPresenter.shared.isOpen { hover.menu(open: open) }
+        }
     }
 
     @ViewBuilder private func row(_ session: Session) -> some View {

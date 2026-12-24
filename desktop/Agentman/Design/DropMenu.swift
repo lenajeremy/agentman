@@ -218,6 +218,7 @@ final class MenuPanelPresenter {
 
     var isOpen: Bool { root != nil }
 
+    /// The menu's identity, for `close(_:)`; nil when it couldn't be shown.
     func showDropdown<Header: View, Content: View>(
         from anchorView: NSView,
         edge: HorizontalEdge = .leading,
@@ -227,14 +228,14 @@ final class MenuPanelPresenter {
         onClose: @escaping () -> Void,
         @ViewBuilder header: @escaping () -> Header,
         @ViewBuilder content: @escaping () -> Content
-    ) {
+    ) -> UUID? {
         guard let window = anchorView.window else {
             onClose()
-            return
+            return nil
         }
         let rectInWindow = anchorView.convert(anchorView.bounds, to: nil)
         let anchorScreen = window.convertToScreen(rectInWindow)
-        presentRoot(
+        return presentRoot(
             anchorScreen: anchorScreen,
             in: window,
             edge: edge,
@@ -271,6 +272,7 @@ final class MenuPanelPresenter {
         )
     }
 
+    @discardableResult
     private func presentRoot<Header: View, Content: View>(
         anchorScreen: CGRect,
         in window: NSWindow,
@@ -282,7 +284,7 @@ final class MenuPanelPresenter {
         onClose: @escaping () -> Void,
         @ViewBuilder header: @escaping () -> Header,
         @ViewBuilder content: @escaping () -> Content
-    ) {
+    ) -> UUID {
         dismiss(notify: true)
 
         let id = UUID()
@@ -356,6 +358,7 @@ final class MenuPanelPresenter {
         rootAnchorRect = isContextMenu ? .zero : anchorScreen
         onRootClose = onClose
         installMonitors(for: window)
+        return id
     }
 
     func scheduleOpenSubmenu<Content: View>(
@@ -491,6 +494,13 @@ final class MenuPanelPresenter {
         sub.panel.orderOut(nil)
         submenu = nil
         root?.nav.openSubmenuID = nil
+    }
+
+    /// Closes one menu, if it is still the one showing: another may have
+    /// taken its place before its button heard that it closed.
+    func close(_ id: UUID?) {
+        guard let id, root?.id == id else { return }
+        dismiss(notify: false)
     }
 
     func dismiss(notify: Bool = true) {
@@ -919,6 +929,8 @@ struct DropMenu<Label: View, Header: View, Content: View>: View {
     @State private var anchorView: NSView?
     @State private var buttonHeight: CGFloat = 28
     @State private var inlineNav = MenuNavigationModel()
+    /// The menu this button opened.
+    @State private var shown: UUID?
 
     private var usesInlineOverlay: Bool {
         #if DEBUG
@@ -962,7 +974,7 @@ struct DropMenu<Label: View, Header: View, Content: View>: View {
         .onChange(of: open) { _, isNowOpen in
             if isNowOpen {
                 guard !usesInlineOverlay, let anchorView else { return }
-                MenuPanelPresenter.shared.showDropdown(
+                shown = MenuPanelPresenter.shared.showDropdown(
                     from: anchorView,
                     edge: edge,
                     preferredVerticalEdge: preferredVerticalEdge,
@@ -973,14 +985,13 @@ struct DropMenu<Label: View, Header: View, Content: View>: View {
                     content: content
                 )
             } else {
-                if !usesInlineOverlay {
-                    MenuPanelPresenter.shared.dismiss(notify: false)
-                }
+                MenuPanelPresenter.shared.close(shown)
+                shown = nil
             }
         }
         .onDisappear {
             if open && !usesInlineOverlay {
-                MenuPanelPresenter.shared.dismiss(notify: false)
+                MenuPanelPresenter.shared.close(shown)
                 open = false
             }
         }
