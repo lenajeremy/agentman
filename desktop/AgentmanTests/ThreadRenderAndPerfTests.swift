@@ -404,6 +404,13 @@ final class ThreadRenderAndPerfTests: XCTestCase {
     /// surface layers on passive scroll steps) and keep commit/frame times well
     /// within the 60-120Hz budget.
     func testScrollingHeavyProseThreadStaysFastAndZeroLayerInvalidation() throws {
+        // The panel's own list isn't what is measured.
+        let savedPanelOpen = UserDefaults.standard.object(forKey: RightPanel.openKey)
+        UserDefaults.standard.set(false, forKey: RightPanel.openKey)
+        defer {
+            if let savedPanelOpen { UserDefaults.standard.set(savedPanelOpen, forKey: RightPanel.openKey) }
+            else { UserDefaults.standard.removeObject(forKey: RightPanel.openKey) }
+        }
         let folder = try makeFolder()
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let session = Session(id: "scroll-bench", kind: "claude", name: "scroll-bench", cwd: folder, state: .idle, inject: "tmux", lastActivityAt: now)
@@ -459,6 +466,8 @@ final class ThreadRenderAndPerfTests: XCTestCase {
             }
         }
 
+        XCTAssertGreaterThan(commits.count, 50, "The conversation didn't open at its end, so there was nothing to scroll")
+        guard !commits.isEmpty else { return }
         let sc = commits.sorted(), st = totals.sorted()
         let p50c = sc[sc.count / 2], p90c = sc[Int(Double(sc.count) * 0.9)], maxc = sc.last ?? 0
         let p50t = st[st.count / 2], p90t = st[Int(Double(st.count) * 0.9)], maxt = st.last ?? 0
