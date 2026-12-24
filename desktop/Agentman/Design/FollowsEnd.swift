@@ -39,7 +39,7 @@ struct FollowsEnd: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(ScrollViewportGuard(first: first, canFollow: { !leftEnd && !prepending }))
+            .background(ScrollViewportGuard(first: first, canFollow: { !leftEnd && !prepending && following.atEnd }, leave: leave))
             .environment(\.firstMessage, first)
             .coordinateSpace(.named(Self.space))
             .scrollPosition($position)
@@ -63,12 +63,19 @@ struct FollowsEnd: ViewModifier {
                     first.lastCommittedFollows = following.atEnd
                 }
 
+                // More messages than fit have just arrived in a conversation
+                // that had room: it is opening, and finds its end first.
+                if first.follows, !leftEnd, !prepending, old.height <= new.viewport, new.height > new.viewport {
+                    first.startOpening()
+                }
+
                 // Only the reader leaves the end: growth that lands before
-                // the view catches up mustn't stop it following.
+                // the view catches up mustn't stop it following. Nor does
+                // the list's own jump to its top and back while it opens.
                 var follows = first.follows
                 if new.atEnd {
                     follows = true
-                } else if new.height == old.height, old.height > 0 {
+                } else if new.height == old.height, old.height > 0, !first.opening {
                     follows = false
                 }
                 first.follows = follows
@@ -121,6 +128,15 @@ struct FollowsEnd: ViewModifier {
             }
     }
 
+    /// The reader went elsewhere while the conversation was opening.
+    private func leave() {
+        first.commitGeneration += 1
+        first.follows = false
+        first.lastCommittedFollows = false
+        following.atEnd = false
+        leftEnd = true
+    }
+
     private func loadEarlier() {
         guard let earlier, !prepending else { return }
         prepending = true
@@ -153,33 +169,63 @@ struct FollowsEnd: ViewModifier {
 private struct ScrollViewportGuard: NSViewRepresentable {
     let first: FirstMessage
     let canFollow: () -> Bool
+    let leave: () -> Void
 
     func makeNSView(context: Context) -> ScrollViewportGuardView {
         let view = ScrollViewportGuardView()
         view.first = first
         view.canFollow = canFollow
+        view.leave = leave
         return view
     }
 
     func updateNSView(_ view: ScrollViewportGuardView, context: Context) {
         view.first = first
         view.canFollow = canFollow
+        view.leave = leave
     }
 }
 
 private final class ScrollViewportGuardView: NSView {
     weak var first: FirstMessage? {
-        didSet { first?.checkViewport = { [weak self] in self?.scheduleCheck() } }
+        didSet { connect() }
     }
     var canFollow: () -> Bool = { false }
+    var leave: () -> Void = {}
     private var pending = false
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        connect()
+        NotificationCenter.default.removeObserver(self, name: NSScrollView.didLiveScrollNotification, object: nil)
+        guard window != nil else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(readerScrolled),
+                                               name: NSScrollView.didLiveScrollNotification, object: nil)
+        scheduleCheck()
+    }
+
+    private func connect() {
         first?.checkViewport = { [weak self] in self?.scheduleCheck() }
-        if window != nil { scheduleCheck() }
+        first?.whereabouts = { [weak self] in self?.whereabouts() }
+    }
+
+    /// Posted only for the reader's own scrolling, by wheel, trackpad or
+    /// scroll bar. It ends an opening: where they go is where they stay.
+    @objc private func readerScrolled(_ note: Notification) {
+        guard let first, first.opening, let scroll = note.object as? NSScrollView, scroll === findScrollView() else { return }
+        first.stopOpening()
+        if let now = whereabouts(), now.gap > FollowsEnd.slack { leave() }
+    }
+
+    /// Where the view is and how far it is from the end, while it may be
+    /// taken there.
+    private func whereabouts() -> (y: CGFloat, gap: CGFloat)? {
+        guard window != nil, canFollow(), let scroll = findScrollView(), let doc = scroll.documentView else { return nil }
+        let clip = scroll.contentView
+        let y = clip.bounds.origin.y
+        return (y, max(-scroll.contentInsets.top, doc.frame.height - clip.bounds.height + scroll.contentInsets.bottom) - y)
     }
 
     private func scheduleCheck() {
@@ -252,11 +298,13 @@ private final class ScrollViewportGuardView: NSView {
         // Case 2: Initial open with following still active, but LazyVStack
         // stayed stuck near the top or left a large blank gap at the bottom.
         guard let first, first.follows, canFollow() else { return }
-        if docH > clipH + 2, originY < maxY - FollowsEnd.slack {
+        // Opening, it goes all the way; later a line or two is left alone.
+        let slack = first.opening ? FirstMessage.arrived : FollowsEnd.slack
+        if docH > clipH + 2, originY < maxY - slack {
             scroll.needsLayout = true
             scroll.layoutSubtreeIfNeeded()
             let updatedMaxY = max(minY, doc.frame.height - clip.bounds.height + insets.bottom)
-            if updatedMaxY > minY, clip.bounds.origin.y < updatedMaxY - FollowsEnd.slack {
+            if updatedMaxY > minY, clip.bounds.origin.y < updatedMaxY - slack {
                 clip.scroll(to: NSPoint(x: clip.bounds.minX, y: updatedMaxY))
                 scroll.reflectScrolledClipView(clip)
             }
@@ -305,8 +353,43 @@ final class FirstMessage {
     var commitGeneration = 0
     var lastHeight = 0
     var checkViewport: (() -> Void)?
+    var whereabouts: (() -> (y: CGFloat, gap: CGFloat)?)?
     /// Scrolls to it, by its id.
     var scroll: ((inout ScrollPosition, UnitPoint) -> Void)?
+
+    /// Set from when a conversation fills until it rests at its end.
+    private(set) var opening = false
+    private var arriving: Task<Void, Never>?
+    /// How close to the end is on it.
+    static let arrived: CGFloat = 2
+
+    /// Takes a conversation that has just filled to its end. Its rows are
+    /// measured as they are first drawn, so the end moves while the view is
+    /// on its way there, and one scroll to it can stop short.
+    func startOpening() {
+        opening = true
+        arriving?.cancel()
+        arriving = Task { [weak self] in
+            var last: CGFloat?
+            // Three seconds at most, should it never come to rest.
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self, let now = self.whereabouts?() else { break }
+                // Still moving: it is left to get where it is going.
+                if last == now.y {
+                    if abs(now.gap) <= Self.arrived { break }
+                    self.checkViewport?()
+                }
+                last = now.y
+            }
+            if !Task.isCancelled { self?.opening = false }
+        }
+    }
+
+    func stopOpening() {
+        arriving?.cancel()
+        opening = false
+    }
 }
 
 extension EnvironmentValues {
