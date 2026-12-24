@@ -106,6 +106,8 @@ struct MarkdownBlock: Identifiable {
     let kind: Kind
     /// Inside HTML that centres, as a README's `<div align="center">` does.
     var centered = false
+    /// Code whose closing fence hasn't come: a reply still being written.
+    var unfinished = false
 }
 
 /// A picture in markdown, as `![alt](source)` or an HTML `<img>`.
@@ -156,7 +158,7 @@ enum MarkdownCache {
         if let kept = older.removeValue(forKey: source) {
             entry = kept
         } else {
-            var builder = BlockBuilder()
+            var builder = BlockBuilder(source: source)
             let blocks = builder.blocks(of: Document(parsing: source))
             let id = nextId
             nextId &+= 1
@@ -179,10 +181,24 @@ enum MarkdownCache {
 }
 
 private struct BlockBuilder {
+    private let source: String
     private var next = 0
     /// Inside a `<div align="center">` that an HTML block opened and a later
     /// one closes, with markdown between them.
     private var centering = false
+
+    init(source: String) { self.source = source }
+
+    /// Whether a code block runs to the end of the text with nothing closing
+    /// it. Its last line is a fence of its own when it is closed.
+    private func unfinished(_ code: CodeBlock) -> Bool {
+        guard let range = code.range else { return false }
+        // A Windows line ending is one character to Swift, and not a "\n".
+        let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+        guard lines.indices.contains(range.upperBound.line - 1), range.upperBound.line > range.lowerBound.line else { return true }
+        let last = lines[range.upperBound.line - 1].drop { $0 == " " || $0 == "\t" || $0 == ">" }.trimmingCharacters(in: .whitespaces)
+        return last.count < 3 || !(last.allSatisfy { $0 == "`" } || last.allSatisfy { $0 == "~" })
+    }
 
     mutating func blocks(of parent: Markup) -> [MarkdownBlock] {
         parent.children.flatMap { blocks(from: $0) }
@@ -213,7 +229,9 @@ private struct BlockBuilder {
             return make(.heading(level: heading.level, text: Inline.text(of: heading)))
         case let code as CodeBlock:
             let text = code.code.hasSuffix("\n") ? String(code.code.dropLast()) : code.code
-            return make(.code(language: code.language, code: text))
+            var block = make(.code(language: code.language, code: text))
+            if MarkdownCodeText.label(code.language) == "mermaid" { block.unfinished = unfinished(code) }
+            return block
         case let quote as BlockQuote:
             return make(.quote(blocks(of: quote)))
         case let list as OrderedList:
@@ -506,48 +524,13 @@ private struct BlockView: View {
         case .rule:
             MarkdownProse(blocks: [block], key: "\(block.id)-rule")
         case .code(let language, let code):
-            let label = MarkdownCodeText.label(language)
-            VStack(alignment: .leading, spacing: 0) {
-                // Which language, above the code, where the Copy button
-                // shows too rather than over the first line. In New, on a
-                // strip of the site's ink.
-                if Look.site {
-                    SwiftUI.Text((label ?? "code").uppercased())
-                        .font(Fonts.eyebrow)
-                        .tracking(1.2)
-                        .foregroundStyle(Palette.onInk)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                        .background(Palette.ink)
-                        .accessibilityLabel("\(label ?? "") code")
-                } else if let label {
-                    SwiftUI.Text(label)
-                        .font(TextStyle.label)
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                        .accessibilityLabel("\(label) code")
-                }
-                // A scroll bar shows that a long line goes on past the edge.
-                ScrollView(.horizontal, showsIndicators: true) {
-                    MarkdownCode(text: MarkdownCodeText.coloured(code, language: language), key: "\(code.hashValue)-\(language ?? "")")
-                        .padding(.horizontal, 14)
-                        .padding(.top, Look.site ? 11 : label == nil ? 12 : 8)
-                        .padding(.bottom, 12)
-                }
-                // A scroll view and a quote's bar both stretch to any height, so
-                // without this a code block above a quote shared its height with
-                // the quote: the code was cut off and the bar ran on below it.
-                .fixedSize(horizontal: false, vertical: true)
+            // A Mermaid block is a diagram, drawn once all of it is here:
+            // while a reply is still being written it is code like any other.
+            if MarkdownCodeText.label(language) == "mermaid", !block.unfinished {
+                DiagramBlock(code: code)
+            } else {
+                MarkdownCodeBlock(language: language, code: code)
             }
-            .look {
-                $0.background(Palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
-            } classic: {
-                $0.background(Palette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .modifier(CopyOnHover(text: code))
         case .quote(let blocks):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 1.5)
@@ -585,12 +568,97 @@ private struct BlockView: View {
     }
 }
 
+/// A block of code: which language, the code, and a Copy button over it.
+struct MarkdownCodeBlock: View {
+    let language: String?
+    let code: String
+    /// Said under the code, about it.
+    var note: String?
+    /// Buttons beside Copy.
+    var actions: [HoverButtons.Action] = []
+
+    var body: some View {
+        let label = MarkdownCodeText.label(language)
+        BlockCard(label: label ?? (Look.site ? "code" : nil), spoken: "\(label ?? "") code") {
+            // A scroll bar shows that a long line goes on past the edge.
+            ScrollView(.horizontal, showsIndicators: true) {
+                MarkdownCode(text: MarkdownCodeText.coloured(code, language: language), key: "\(code.hashValue)-\(language ?? "")")
+                    .padding(.horizontal, 14)
+                    .padding(.top, Look.site ? 11 : label == nil ? 12 : 8)
+                    .padding(.bottom, 12)
+            }
+            // A scroll view and a quote's bar both stretch to any height, so
+            // without this a code block above a quote shared its height with
+            // the quote: the code was cut off and the bar ran on below it.
+            .fixedSize(horizontal: false, vertical: true)
+            if let note { BlockNote(text: note) }
+        }
+        .modifier(HoverButtons(text: code, actions: actions))
+    }
+}
+
+/// The card a block of code or a diagram sits on, with what it is above it,
+/// where its buttons show too rather than over its first line. In New, the
+/// name is on a strip of the site's ink.
+struct BlockCard<Content: View>: View {
+    let label: String?
+    let spoken: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if Look.site {
+                SwiftUI.Text((label ?? "").uppercased())
+                    .font(Fonts.eyebrow)
+                    .tracking(1.2)
+                    .foregroundStyle(Palette.onInk)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                    .background(Palette.ink)
+                    .accessibilityLabel(spoken)
+            } else if let label {
+                SwiftUI.Text(label)
+                    .font(TextStyle.label)
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                    .accessibilityLabel(spoken)
+            }
+            content
+        }
+        .look {
+            $0.background(Palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
+        } classic: {
+            $0.background(Palette.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+}
+
+/// A line under a block, set off from it: why its diagram isn't drawn.
+struct BlockNote: View {
+    let text: String
+
+    var body: some View {
+        SwiftUI.Text(text)
+            .font(TextStyle.caption)
+            .foregroundStyle(Palette.textSecondary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .top) { Rectangle().fill(Look.site ? Palette.edge.opacity(0.35) : Palette.fillStrong).frame(height: 1) }
+    }
+}
+
 /// A code block's text: coloured as the editor colours its language, in
 /// replies and documents alike.
 @MainActor
 enum MarkdownCodeText {
     /// The language a block names, as its fence wrote it.
-    static func label(_ language: String?) -> String? {
+    nonisolated static func label(_ language: String?) -> String? {
         let name = (language ?? "").split(whereSeparator: \.isWhitespace).first.map { $0.lowercased() } ?? ""
         return name.isEmpty ? nil : name
     }
@@ -738,9 +806,17 @@ enum MarkdownImages {
     }
 }
 
-/// A Copy button at a code block's corner, while the pointer is over it.
-private struct CopyOnHover: ViewModifier {
+/// Buttons at a block's corner while the pointer is over it: Copy, and what
+/// else it can do.
+struct HoverButtons: ViewModifier {
+    struct Action {
+        let title: String
+        let symbol: String
+        let run: () -> Void
+    }
+
     let text: String
+    var actions: [Action] = []
     @State private var hovering = false
     @State private var copied = false
 
@@ -748,30 +824,43 @@ private struct CopyOnHover: ViewModifier {
         content
             .overlay(alignment: .topTrailing) {
                 if hovering || copied {
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
-                        copied = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(1.4))
-                            copied = false
+                    HStack(spacing: 6) {
+                        ForEach(actions, id: \.title) { action in
+                            button(action.title, action.symbol, action.run)
                         }
-                    } label: {
-                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(TextStyle.label)
-                            .foregroundStyle(Palette.textSecondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 22)
-                            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line))
+                        button(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc", copy)
                     }
-                    .buttonStyle(.plain)
+                    .fixedSize()
                     .padding(6)
                     .transition(.opacity)
                 }
             }
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            copied = false
+        }
+    }
+
+    private func button(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Label(title, systemImage: symbol)
+                .font(TextStyle.label)
+                .foregroundStyle(Palette.textSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

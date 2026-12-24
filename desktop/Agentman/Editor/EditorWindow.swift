@@ -979,6 +979,8 @@ private struct MarkdownPreview: View {
         ScrollView {
             MarkdownView(document.text)
                 .environment(\.markdownFolder, document.url.deletingLastPathComponent())
+                // A diagram opened larger covers this window.
+                .environment(\.lightboxPlace, store.root.path)
                 // Links to the folder's files open them here.
                 .environment(\.openURL, OpenURLAction { store.followLink($0, from: document) })
                 .frame(maxWidth: 760, alignment: .leading)
