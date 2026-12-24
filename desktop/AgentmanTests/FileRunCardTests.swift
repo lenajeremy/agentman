@@ -211,7 +211,8 @@ final class FileRunCardTests: XCTestCase {
     /// Run again, the last output stays until there is something new, and a
     /// quick one never shows a Stop.
     func testAQuickRunDoesNotFlicker() throws {
-        let file = try show("a.sh", "echo one\necho two\necho three\n")
+        // All three at once: a busy Mac could show the first by itself.
+        let file = try show("a.sh", "printf 'one\\ntwo\\nthree\\n'\n")
         page("window.seen = []; const look = () => { const c = document.querySelector('.run-card'); if (c) window.seen.push([c.querySelector('.run-text').innerText.length > 9, getComputedStyle(c.querySelector('.run-side')).visibility === 'visible' && !c.querySelector('.run-stop-button').hidden, document.querySelectorAll('.run-stop').length > 0].join()); requestAnimationFrame(look) }; look()")
         for _ in 0..<2 {
             let last = editor.run(of: file)
