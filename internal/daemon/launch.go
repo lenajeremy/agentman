@@ -140,7 +140,7 @@ func (d *Daemon) startLocalSession(ctx context.Context, req protocol.Request) (s
 		return "", err
 	}
 	prompt := d.appendMentionContext(ctx, dir, req.Text, req.References)
-	id, err := d.launchInDirectory(ctx, req.Kind, dir, prompt)
+	id, err := d.launchInDirectory(ctx, req.Kind, dir, prompt, nil)
 	if err != nil {
 		return "", err
 	}
@@ -152,14 +152,17 @@ func (d *Daemon) startLocalSession(ctx context.Context, req protocol.Request) (s
 }
 
 // launchInDirectory starts an agent of kind inside an already-verified folder.
-func (d *Daemon) launchInDirectory(ctx context.Context, kind protocol.Kind, dir, prompt string) (string, error) {
+// The prompt names the pictures sent with it by their paths, which is how an
+// agent in a terminal takes them; Cursor and Codex, started through their own
+// servers, only read a path as words and are given the pictures too.
+func (d *Daemon) launchInDirectory(ctx context.Context, kind protocol.Kind, dir, prompt string, images []string) (string, error) {
 	switch kind {
 	case protocol.KindCursorCLI:
-		return d.registry.LaunchCursor(ctx, dir, prompt)
+		return d.registry.LaunchCursor(ctx, dir, prompt, images)
 	case protocol.KindOpenCode:
 		return startOpenCodeSession(ctx, dir, prompt)
 	case protocol.KindCodex:
-		return d.startCodexSession(ctx, dir, prompt)
+		return d.startCodexSession(ctx, dir, prompt, images)
 	case protocol.KindKiro:
 		return d.startKiroSession(ctx, dir, prompt)
 	case protocol.KindMuse:
@@ -175,8 +178,8 @@ func (d *Daemon) launchInDirectory(ctx context.Context, kind protocol.Kind, dir,
 // and several can share a folder. See source.CodexSource.StartThread.
 // Without the daemon, Codex is opened in a pane with its first message, as
 // before.
-func (d *Daemon) startCodexSession(ctx context.Context, dir, prompt string) (string, error) {
-	thread, err := startCodexThread(ctx, d.registry, dir, prompt)
+func (d *Daemon) startCodexSession(ctx context.Context, dir, prompt string, images []string) (string, error) {
+	thread, err := startCodexThread(ctx, d.registry, dir, prompt, images)
 	if errors.Is(err, source.ErrNoCodexDaemon) {
 		return startTerminalSession(ctx, protocol.KindCodex, dir, prompt)
 	}
@@ -208,8 +211,8 @@ var startKiroACP = func(ctx context.Context, registry *source.Registry, dir, pro
 }
 
 // startCodexThread is a variable so a test can launch without Codex.
-var startCodexThread = func(ctx context.Context, registry *source.Registry, dir, prompt string) (string, error) {
-	return registry.StartCodexThread(ctx, dir, prompt)
+var startCodexThread = func(ctx context.Context, registry *source.Registry, dir, prompt string, images []string) (string, error) {
+	return registry.StartCodexThread(ctx, dir, prompt, images)
 }
 
 // agentCommand maps a kind to the program that runs it and the word its tmux

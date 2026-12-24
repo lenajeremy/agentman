@@ -54,7 +54,7 @@ func (s *mentionTestSource) Inject(_ context.Context, id, text string) (protocol
 	s.injected = append(s.injected, struct{ id, text string }{id: id, text: text})
 	return protocol.InjectAPI, nil
 }
-func (s *mentionTestSource) Launch(_ context.Context, cwd, prompt string) (string, error) {
+func (s *mentionTestSource) Launch(_ context.Context, cwd, prompt string, _ []string) (string, error) {
 	s.launched = append(s.launched, struct{ cwd, prompt string }{cwd: cwd, prompt: prompt})
 	return s.nextID, nil
 }

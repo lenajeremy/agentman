@@ -30,7 +30,7 @@ func (*cursorLaunchStub) Follow(ctx context.Context, _ string, _ chan<- []protoc
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (s *cursorLaunchStub) Launch(_ context.Context, cwd, prompt string) (string, error) {
+func (s *cursorLaunchStub) Launch(_ context.Context, cwd, prompt string, _ []string) (string, error) {
 	s.cwd, s.prompt = cwd, prompt
 	s.calls++
 	return "cursor-cli:acp:test-session", nil

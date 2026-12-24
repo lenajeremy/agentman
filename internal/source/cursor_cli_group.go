@@ -307,8 +307,8 @@ func (s *CursorCLIGroup) Directories(ctx context.Context) ([]protocol.Folder, er
 	return folders, errors.Join(terminalErr, managedErr)
 }
 
-func (s *CursorCLIGroup) Launch(ctx context.Context, cwd, prompt string) (string, error) {
-	return s.acp.Launch(ctx, cwd, prompt)
+func (s *CursorCLIGroup) Launch(ctx context.Context, cwd, prompt string, images []string) (string, error) {
+	return s.acp.Launch(ctx, cwd, prompt, images)
 }
 
 // SetPending forwards the hook-delivery queue to terminal chats. ACP chats

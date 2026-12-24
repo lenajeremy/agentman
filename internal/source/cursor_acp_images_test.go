@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
@@ -74,6 +75,53 @@ func TestCursorACPQueuesAMessageWithItsImages(t *testing.T) {
 
 	if _, err := s.InjectWithAttachments(context.Background(), id, "not a picture", []string{"/etc/hosts"}); err == nil {
 		t.Fatal("a file that is not an image was accepted")
+	}
+}
+
+// A new chat's first message carries its pictures as image blocks too, and
+// one that can't be sent stops the launch before Cursor is started.
+func TestCursorACPLaunchesWithItsImages(t *testing.T) {
+	prompts := make(chan []map[string]string, 1)
+	agent := &fakeACPAgent{}
+	agent.reply = func(method string, params json.RawMessage, _ func(string)) (any, string) {
+		switch method {
+		case "session/new":
+			return map[string]any{"sessionId": "12345678-1234-1234-1234-1234567890ab"}, ""
+		case "session/prompt":
+			var p struct {
+				Prompt []map[string]string `json:"prompt"`
+			}
+			_ = json.Unmarshal(params, &p)
+			prompts <- p.Prompt
+			return map[string]any{"stopReason": "end_turn"}, ""
+		}
+		return nil, "unexpected " + method
+	}
+	s, err := NewCursorACPSource(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.dial = agent.dial
+	if _, err := s.Launch(context.Background(), t.TempDir(), "look", []string{"/etc/hosts"}); err == nil || len(agent.called()) != 0 {
+		t.Fatalf("a file that is not an image was accepted: %v, asked %v", err, agent.called())
+	}
+	id, err := s.Launch(context.Background(), t.TempDir(), "why is this grey?", []string{writeImage(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := <-prompts
+	if len(blocks) != 2 || blocks[0]["type"] != "image" || blocks[0]["mimeType"] != "image/png" || blocks[1]["text"] != "why is this grey?" {
+		t.Fatalf("first message = %+v", blocks)
+	}
+	// Its turn ends and is written down before the folder goes.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		sessions, _ := s.Discover(context.Background())
+		if len(sessions) == 1 && sessions[0].ID == id && sessions[0].State != protocol.StateBusy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still busy: %+v", sessions)
+		}
 	}
 }
 
