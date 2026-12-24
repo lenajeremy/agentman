@@ -10,19 +10,16 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
-/** Whether this phone shows Agentman's notifications: "undetermined" until
- *  iOS has asked, after which only Settings changes it. */
-export type NotifyPermission = "granted" | "denied" | "undetermined";
+import { notifyState, type NotifyPermission } from "./notify-state";
+
+export type { NotifyPermission };
 
 const OFFERED = "agentman.notifications.offered";
 
 export async function notifyPermission(): Promise<NotifyPermission> {
   if (Platform.OS === "web") return "denied";
   const permission = await Notifications.getPermissionsAsync();
-  if (permission.granted) return "granted";
-  // Provisional (quiet) delivery counts as on.
-  if (permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL) return "granted";
-  return permission.status === "undetermined" ? "undetermined" : "denied";
+  return notifyState(permission, permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL);
 }
 
 /** iOS's own question, now: only after the user has said they want them. */
