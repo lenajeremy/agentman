@@ -992,6 +992,84 @@ final class EditorStore {
         if !showTerminal { showTerminal = true }
     }
 
+    // MARK: - Commands
+
+    /// The commands whose last run is on its way out, to start again after.
+    private(set) var startingAgain: Set<String> = []
+
+    /// A command's tab, there from its first run until it is closed.
+    func tab(of command: String) -> TerminalSession? { terminals.first { $0.run?.command.id == command } }
+
+    /// Runs one of the project's commands in its own tab, with every open
+    /// file saved first. One that is running is stopped, and starts again
+    /// once all of it is gone: a server's port is free by then.
+    func run(_ command: ProjectCommand) {
+        guard !startingAgain.contains(command.id) else { return }
+        saveForRunning()
+        guard let old = tab(of: command.id), let run = old.run, run.isRunning || run.group != nil else {
+            return start(command, in: tab(of: command.id))
+        }
+        show(old)
+        startingAgain.insert(command.id)
+        Task {
+            await run.stopped()
+            startingAgain.remove(command.id)
+            // Closed meanwhile: not wanted after all.
+            if terminals.contains(where: { $0.id == old.id }) { start(command, in: old) }
+        }
+    }
+
+    func stop(_ command: ProjectCommand) {
+        tab(of: command.id)?.run?.stop()
+    }
+
+    /// Starts a command in a new tab, or in place of its last run.
+    private func start(_ command: ProjectCommand, in old: TerminalSession?) {
+        let run = CommandRun(command)
+        if command.opensPage {
+            run.onPage = { [weak run] page in
+                Task {
+                    guard await LocalPage.answers(page, while: { run?.isRunning == true }), let page = run?.page else { return }
+                    LocalPage.open(page)
+                }
+            }
+        }
+        let session = TerminalSession(project: root, run: run)
+        if let old, let index = terminals.firstIndex(where: { $0.id == old.id }) {
+            terminals[index] = session
+            // A shell beside it stays there.
+            if let right = splits.removeValue(forKey: old.id) { splits[session.id] = right }
+            if let left = splits.first(where: { $0.value == old.id })?.key { splits[left] = session.id }
+            old.terminate()
+        } else {
+            terminals.append(session)
+        }
+        show(session, replacing: old)
+    }
+
+    /// Brings a command's tab to the front, leaving the keyboard where it is
+    /// unless that is in a terminal.
+    private func show(_ session: TerminalSession, replacing old: TerminalSession? = nil) {
+        let hadKeyboard = (terminals + [old].compactMap { $0 }).contains { $0.view.window?.firstResponder === $0.view }
+        session.staysOutOfTheWay = !hadKeyboard
+        activeTerminalID = splits.first { $0.value == session.id }?.key ?? session.id
+        if !showTerminal { showTerminal = true }
+    }
+
+    /// Saves what a command is about to read. A file that also changed on
+    /// disk is left for the user to settle: saving would lose the other's.
+    private func saveForRunning() {
+        for document in documents where document.isDirty && !document.readOnly && !document.changedOnDisk && !document.deletedOnDisk {
+            document.save()
+        }
+    }
+
+    /// The code is not as it was when these ended, so their ticks and
+    /// crosses go.
+    func codeChanged() {
+        for session in terminals { session.run?.codeChanged() }
+    }
+
     func closeTerminal(_ session: TerminalSession) {
         session.onExit = nil
         session.terminate()
@@ -1112,13 +1190,18 @@ final class EditorStore {
             // A changed file changed again (an agent editing it): stat off the
             // main thread so periodic polling never hitches scrolling.
             let markKeys = Array(marks.keys)
+            let ended = terminals.compactMap(\.run).filter { !$0.isRunning }
             let stamps = await Task.detached(priority: .utility) {
                 Dictionary(uniqueKeysWithValues: markKeys.map { ($0, EditorStore.fileStamp($0, in: root)) })
             }.value
             if stamps != changeStamps {
+                // A commit takes files off the list, and changes none.
+                let edited = stamps.contains { changeStamps[$0.key] != $0.value }
                 changeStamps = stamps
                 changeRevision += 1
+                if edited { ended.filter(\.settled).forEach { $0.codeChanged() } }
             }
+            ended.forEach { $0.settled = true }
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }

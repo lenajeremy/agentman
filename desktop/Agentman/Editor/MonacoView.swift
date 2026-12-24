@@ -404,6 +404,7 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             if changes.count != raw.count || !document.apply(changes, expecting: length) {
                 refetch(document, revision: gen)
             }
+            store?.codeChanged()
         case "pane":
             // A split clicked into: its file is the one in front.
             guard let index = body["index"] as? Int else { return }

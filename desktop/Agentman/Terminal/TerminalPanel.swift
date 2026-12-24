@@ -156,7 +156,10 @@ private struct TerminalTab: View {
     @State private var hovering = false
 
     var body: some View {
-        Button { store.activeTerminalID = session.id } label: {
+        Button {
+            session.staysOutOfTheWay = false
+            store.activeTerminalID = session.id
+        } label: {
             HStack(spacing: 6) {
                 VectorIcon(glyph: split ? .columns : .terminal, size: 12)
                     .foregroundStyle(active ? Palette.muted : Palette.faint)
@@ -240,6 +243,7 @@ private struct TerminalHost: NSViewRepresentable {
             // started by the same click that shows the terminal isn't in one
             // yet a moment later, and the keyboard used to stay where it was
             // until the terminal was hidden and shown again.
+            if session.staysOutOfTheWay { return }
             host.wantsKeyboard = true
             DispatchQueue.main.async { host.takeKeyboardIfWanted() }
         }
