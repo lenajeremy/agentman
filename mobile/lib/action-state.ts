@@ -1,4 +1,5 @@
 import type { Message, Question, SendStatus, Session } from "./protocol";
+import { splitSentContext } from "./sent-context.ts";
 
 export type AgentActionKind = "answer" | "interrupt" | "send_queued";
 
@@ -104,7 +105,8 @@ export function reconcileCursorSendEchoes<T extends PendingSendLike>(
     // the terminal, so nothing is claimed.
     if (!item.text && item.status !== "delivered") return true;
     const row = userRows.find((message) =>
-      (!item.text || message.text === item.text) &&
+      // Recorded with what a # in it refers to, which the Mac adds.
+      (!item.text || splitSentContext(message.text ?? "").text === item.text) &&
       !item.knownUserMessageIds?.includes(message.id) &&
       !claimed.has(message.id),
     );

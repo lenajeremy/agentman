@@ -24,10 +24,13 @@ func TestACodexLaunchOpensATerminalOnTheDaemonsConversation(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	const thread = "01a19300-0000-7000-8000-0000000000aa"
-	var started struct{ dir, prompt string }
+	var started struct {
+		dir, prompt string
+		images      []string
+	}
 	previousStart := startCodexThread
-	startCodexThread = func(_ context.Context, _ *source.Registry, dir, prompt string) (string, error) {
-		started.dir, started.prompt = dir, prompt
+	startCodexThread = func(_ context.Context, _ *source.Registry, dir, prompt string, images []string) (string, error) {
+		started.dir, started.prompt, started.images = dir, prompt, images
 		return thread, nil
 	}
 	t.Cleanup(func() { startCodexThread = previousStart })
@@ -45,11 +48,11 @@ func TestACodexLaunchOpensATerminalOnTheDaemonsConversation(t *testing.T) {
 	}
 	d, _ := agentWithSource(t, codex)
 	dir := t.TempDir()
-	id, err := d.startCodexSession(context.Background(), dir, "add a health check")
+	id, err := d.startCodexSession(context.Background(), dir, "add a health check", []string{"/pics/shot.png"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.dir != dir || started.prompt != "add a health check" {
+	if started.dir != dir || started.prompt != "add a health check" || len(started.images) != 1 {
 		t.Fatalf("started %+v", started)
 	}
 	if got := strings.Join(opened.argv[1:], " "); got != "resume "+thread || opened.dir != dir {

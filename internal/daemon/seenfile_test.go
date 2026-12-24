@@ -285,3 +285,30 @@ func TestASentImageCanBeReadBackByItsSession(t *testing.T) {
 		t.Fatalf("another session read it: %+v", event)
 	}
 }
+
+// A picture sent while starting a side chat or switching agent is filed for
+// the session it was sent from. The new one shows it; others still can't.
+func TestAPictureSentIntoANewThreadCanBeReadThere(t *testing.T) {
+	agent, _ := agentWithSource(t, &injectingSource{})
+	agent.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	store := attachments.New(t.TempDir(), "", "")
+	agent.SetAttachments(store)
+	png, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+	path, err := store.SaveData("claude:s1", png)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.links.set("claude:side", "claude:s1", protocol.RelationSide)
+	agent.links.recordHandoff(protocol.Session{ID: "claude:s1", Kind: protocol.KindClaude}, "m1", "codex:s2", protocol.KindCodex, "", "full", "")
+	read := func(session string) protocol.Event {
+		return agent.Handle(context.Background(), protocol.Request{Type: protocol.ReqReadSeenFile, SessionID: session, Path: path})
+	}
+	for _, session := range []string{"claude:s1", "claude:side", "codex:s2"} {
+		if event := read(session); event.Type == protocol.EvtError {
+			t.Errorf("%s: %+v", session, event)
+		}
+	}
+	if event := read("claude:other"); event.Type != protocol.EvtError {
+		t.Errorf("another session read it: %+v", event)
+	}
+}

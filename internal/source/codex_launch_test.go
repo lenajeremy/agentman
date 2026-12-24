@@ -18,12 +18,12 @@ type launchResult struct {
 	err    error
 }
 
-func startThreadAsync(src *CodexSource, dir, prompt string) <-chan launchResult {
+func startThreadAsync(src *CodexSource, dir, prompt string, images ...string) <-chan launchResult {
 	result := make(chan launchResult, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		thread, err := src.StartThread(ctx, dir, prompt)
+		thread, err := src.StartThread(ctx, dir, prompt, images)
 		result <- launchResult{thread, err}
 	}()
 	return result
@@ -77,6 +77,24 @@ func TestCodexStartsALaunchOnTheDaemonAndLetsItGo(t *testing.T) {
 	conn.expect(t, "thread/unsubscribe")
 }
 
+// A picture sent with the first message goes as one, ahead of the words, as
+// it does in any later message: Codex's daemon reads a path only as words.
+func TestCodexStartsALaunchWithItsPictures(t *testing.T) {
+	shortLaunchHold(t)
+	home := t.TempDir()
+	src, conn := connectedDaemonSource(t, home, nil)
+	result := startThreadAsync(src, "/work/api", "Side chat.\n\n/pics/shot.png why is this grey?", "/pics/shot.png")
+	turn := playLaunch(t, conn, filepath.Join(home, "rollout-t9.jsonl"))
+	if len(turn.Input) != 2 || turn.Input[0]["type"] != "localImage" || turn.Input[0]["path"] != "/pics/shot.png" ||
+		turn.Input[1]["text"] != "Side chat.\n\n/pics/shot.png why is this grey?" {
+		t.Fatalf("first message = %+v", turn.Input)
+	}
+	if launched := <-result; launched.err != nil {
+		t.Fatal(launched.err)
+	}
+	conn.expect(t, "thread/unsubscribe")
+}
+
 // Watched from the phone by then, it stays joined until the phone leaves.
 func TestCodexKeepsALaunchJoinedWhileItIsWatched(t *testing.T) {
 	shortLaunchHold(t)
@@ -104,12 +122,12 @@ func TestCodexLaunchesTheOldWayWhenTheDaemonCannot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := alone.StartThread(context.Background(), "/work/api", "hi"); !errors.Is(err, ErrNoCodexDaemon) {
+	if _, err := alone.StartThread(context.Background(), "/work/api", "hi", nil); !errors.Is(err, ErrNoCodexDaemon) {
 		t.Fatalf("not connected: %v", err)
 	}
 	src, conn := connectedDaemonSource(t, home, nil)
 	for _, prompt := range []string{"", "  ", "/init", "!ls"} {
-		if _, err := src.StartThread(context.Background(), "/work/api", prompt); !errors.Is(err, ErrNoCodexDaemon) {
+		if _, err := src.StartThread(context.Background(), "/work/api", prompt, nil); !errors.Is(err, ErrNoCodexDaemon) {
 			t.Errorf("prompt %q: %v, want the old launch", prompt, err)
 		}
 	}

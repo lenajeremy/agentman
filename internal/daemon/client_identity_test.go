@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +20,7 @@ import (
 func TestAResetWhileDialingDoesntConnectAsTheOldIdentity(t *testing.T) {
 	gate := make(chan struct{})
 	var mu sync.Mutex
-	var accepted []string
+	open := map[string]int{} // connections the relay holds, by identity
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if token == "old-identity" {
@@ -30,8 +31,15 @@ func TestAResetWhileDialingDoesntConnectAsTheOldIdentity(t *testing.T) {
 			return
 		}
 		mu.Lock()
-		accepted = append(accepted, token)
+		open[token]++
 		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			defer mu.Unlock()
+			if open[token]--; open[token] == 0 {
+				delete(open, token)
+			}
+		}()
 		for {
 			if _, _, err := conn.Read(context.Background()); err != nil {
 				return
@@ -61,9 +69,17 @@ func TestAResetWhileDialingDoesntConnectAsTheOldIdentity(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("never connected")
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if last := accepted[len(accepted)-1]; last != "new-identity" {
-		t.Fatalf("connected as %q after the reset (accepted %v)", last, accepted)
+	// The Mac hears it is connected before the relay has written it down, and
+	// the old dial, let go, is closed in its own time. A Mac connected as its
+	// old identity would stay so.
+	var held map[string]int
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		mu.Lock()
+		held = maps.Clone(open)
+		mu.Unlock()
+		if len(held) == 1 && held["new-identity"] == 1 {
+			return
+		}
 	}
+	t.Fatalf("connected as %v after the reset", held)
 }

@@ -521,7 +521,14 @@ func (st *cursorACPState) signalLocked() {
 	}
 }
 
-func (s *CursorACPSource) Launch(ctx context.Context, cwd, prompt string) (string, error) {
+// Launch starts a chat in cwd with its first message and the pictures sent
+// with it, which go as pictures as they do in any later message.
+func (s *CursorACPSource) Launch(ctx context.Context, cwd, prompt string, images []string) (string, error) {
+	for _, path := range images {
+		if _, _, err := readCursorACPImage(path); err != nil {
+			return "", err
+		}
+	}
 	st := &cursorACPState{record: cursorACPRecord{Cwd: cwd, StartedAt: time.Now().UnixMilli(), LastActivityAt: time.Now().UnixMilli()}}
 	client, err := s.connect(cwd, func(event cursorACPEnvelope) { s.handle(st, event) })
 	if err != nil {
@@ -563,7 +570,7 @@ func (s *CursorACPSource) Launch(ctx context.Context, cwd, prompt string) (strin
 		_ = os.Remove(filepath.Join(s.dir, created.SessionID+".json"))
 		return "", err
 	}
-	if _, err := s.begin(st, client, lock, cursorACPTurn{Text: prompt}); err != nil {
+	if _, err := s.begin(st, client, lock, cursorACPTurn{Text: prompt, Images: append([]string(nil), images...)}); err != nil {
 		s.mu.Lock()
 		delete(s.sessions, id)
 		s.mu.Unlock()

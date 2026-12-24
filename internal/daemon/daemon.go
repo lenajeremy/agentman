@@ -1273,9 +1273,12 @@ func (d *Daemon) HandleFrom(
 	// locked: that can take up to 30 seconds each, and Stop must not wait for
 	// it.
 	var attachmentPaths []string
-	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession) && len(req.UploadIDs) > 0 {
+	// A phone's switch to another agent, or question in a side chat, brings
+	// its pictures the same way.
+	if (req.Type == protocol.ReqSendMessage || req.Type == protocol.ReqResumeSession ||
+		req.Type == protocol.ReqSwitchAgent || req.Type == protocol.ReqStartSideChat) && len(req.UploadIDs) > 0 {
 		saved, saveErr := d.saveAttachments(ctx, req.SessionID, req.UploadIDs, req.UploadKeys)
-		if saveErr != nil && req.Type == protocol.ReqResumeSession {
+		if saveErr != nil && req.Type != protocol.ReqSendMessage {
 			return protocol.Event{
 				Type: protocol.EvtError, SessionID: req.SessionID,
 				ClientID: req.ClientID, Error: saveErr.Error(),
@@ -1721,13 +1724,13 @@ func (d *Daemon) HandleFrom(
 		return d.attachFile(req)
 
 	case protocol.ReqStartSideChat:
-		return d.startRelatedSession(ctx, req, protocol.RelationSide)
+		return withUploads(d.startRelatedSession(ctx, req, protocol.RelationSide, attachmentPaths), attachmentPaths)
 
 	case protocol.ReqForkSession:
-		return d.startRelatedSession(ctx, req, protocol.RelationFork)
+		return d.startRelatedSession(ctx, req, protocol.RelationFork, nil)
 
 	case protocol.ReqSwitchAgent:
-		return d.switchAgentInPlace(ctx, req, attachmentPaths)
+		return withUploads(d.switchAgentInPlace(ctx, req, attachmentPaths), attachmentPaths)
 
 	default:
 		return protocol.Event{Type: protocol.EvtError, Error: "unsupported request: " + string(req.Type)}
@@ -1890,6 +1893,9 @@ func validateRequest(req protocol.Request) error {
 		if req.ClientID == "" || len(req.Text) > maxMessageBytes || containsTerminalControl(req.Text) {
 			return fmt.Errorf("daemon: invalid session launch")
 		}
+		if len(req.UploadIDs) > maxUploadIDs || len(req.UploadKeys) > maxUploadIDs {
+			return fmt.Errorf("daemon: too many images on one message")
+		}
 		if req.Type == protocol.ReqSwitchAgent {
 			if !isLaunchableKind(req.Kind) {
 				return fmt.Errorf("daemon: choose an agent to switch to")
@@ -1904,7 +1910,7 @@ func validateRequest(req protocol.Request) error {
 		} else if req.Kind != "" && !isLaunchableKind(req.Kind) {
 			return fmt.Errorf("daemon: invalid agent kind")
 		}
-		return nil
+		return validateMentionRefs(req.References)
 	case protocol.ReqOpenServer, protocol.ReqCloseServer, protocol.ReqStopServer:
 		if req.Port < 1 || req.Port > 65535 {
 			return fmt.Errorf("daemon: invalid server port")

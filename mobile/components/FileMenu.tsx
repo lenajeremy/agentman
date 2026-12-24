@@ -3,6 +3,8 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-nat
 
 import { useStyles, useTheme } from "../lib/appearance";
 import { splitPath } from "../lib/mentions";
+import { prStateLabel } from "../lib/pr-mentions";
+import type { PullRequest } from "../lib/protocol";
 import { font, Palette, radius, size, space, scaled } from "../lib/theme";
 import { MotionPressable } from "./MotionPressable";
 import { edged } from "./Brand";
@@ -73,6 +75,54 @@ export function FileMenu({
   );
 }
 
+/**
+ * The repository's pull requests for a `#` being typed, over the message
+ * box, as the file menu shows files: the number, the title and where it
+ * stands. Shown only once there are some, so a `#` in ordinary writing
+ * opens nothing on a Mac that can't list them.
+ */
+export function PRMenu({
+  prs,
+  typed,
+  onPick,
+}: {
+  prs: readonly PullRequest[];
+  /** Whether anything follows the `#` yet: with nothing, the latest. */
+  typed: boolean;
+  onPick: (pr: PullRequest) => void;
+}) {
+  const styles = useStyles(makeStyles);
+  const { color } = useTheme();
+  if (prs.length === 0) return null;
+  return (
+    <View style={styles.card}>
+      <Text style={styles.label}>{typed ? "Pull requests" : "Recent pull requests"}</Text>
+      <ScrollView keyboardShouldPersistTaps="always" nestedScrollEnabled>
+        {prs.map((pr) => {
+          const state = prStateLabel(pr);
+          return (
+            <MotionPressable
+              key={pr.number}
+              onPress={() => onPick(pr)}
+              style={styles.row}
+              pressedScale={0.99}
+              accessibilityRole="button"
+              accessibilityLabel={`Mention pull request ${pr.number}, ${pr.title}, ${state}`}
+            >
+              <Feather name={state === "Merged" ? "git-merge" : "git-pull-request"} size={14} color={color.muted} />
+              <Text style={styles.number}>#{pr.number}</Text>
+              <Text style={styles.title} numberOfLines={1}>
+                {pr.title || "Untitled"}
+              </Text>
+              <Text style={styles.state}>{state}</Text>
+            </MotionPressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 const makeSiteStyles = (c: Palette) =>
   StyleSheet.create({
     card: {
@@ -101,6 +151,9 @@ const makeSiteStyles = (c: Palette) =>
     folder: { flex: 1, ...font.sans, fontSize: scaled(12), color: c.faint },
     loading: { flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md },
     note: { ...font.sans, fontSize: size.caption, color: c.muted, padding: space.md },
+    number: { ...font.sansMedium, fontSize: size.caption, color: c.muted, fontVariant: ["tabular-nums"] },
+    title: { flex: 1, ...font.sansMedium, fontSize: size.caption, color: c.text },
+    state: { ...font.sans, fontSize: scaled(12), color: c.faint },
   });
 
 const makeClassicStyles = (c: Palette) =>
@@ -132,6 +185,9 @@ const makeClassicStyles = (c: Palette) =>
     folder: { flex: 1, ...font.sans, fontSize: scaled(12), color: c.faint },
     loading: { flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md },
     note: { ...font.sans, fontSize: size.caption, color: c.muted, padding: space.md },
+    number: { ...font.sansMedium, fontSize: size.caption, color: c.muted, fontVariant: ["tabular-nums"] },
+    title: { flex: 1, ...font.sansMedium, fontSize: size.caption, color: c.text },
+    state: { ...font.sans, fontSize: scaled(12), color: c.faint },
   });
 
 // Today's styles for the Classic theme, the website's look's above them

@@ -504,6 +504,10 @@ type Event struct {
 	// Send results.
 	ClientID string     `json:"clientId,omitempty"`
 	Status   SendStatus `json:"status,omitempty"`
+	// Uploads is set on EvtSessionStarted: how many pictures from the phone
+	// went with the request. A Mac from before they did leaves it out, and the
+	// phone says the pictures stayed behind.
+	Uploads int `json:"uploads,omitempty"`
 
 	// Port and Link are set on EvtServerOpened.
 	Port      int              `json:"port,omitempty"`

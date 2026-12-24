@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { keepPullRequest } from "../../lib/git-actions";
 import type { GitState } from "../../lib/protocol";
 import type { Store } from "../../lib/store";
 
@@ -15,7 +16,8 @@ export function useGitState(store: Store, sessionId: string, again?: unknown) {
     if (!sessionId || !store.daemonOnline) return;
     try {
       const reply = await store.ask({ type: "git_status", sessionId }, 15_000);
-      if (reply.type === "git" && reply.git) setGit(reply.git);
+      const now = reply.git;
+      if (reply.type === "git" && now) setGit((before) => keepPullRequest(before, now));
     } catch {
       // A folder git doesn't keep has no branch to show.
     }

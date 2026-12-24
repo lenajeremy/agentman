@@ -267,17 +267,17 @@ func (r *Registry) SendQueued(ctx context.Context, sessionID string) error {
 
 // LaunchCursor starts a new managed Cursor conversation through the adapter's
 // structured streaming channel. Terminal-launched chats stay on tmux.
-func (r *Registry) LaunchCursor(ctx context.Context, cwd, prompt string) (string, error) {
+func (r *Registry) LaunchCursor(ctx context.Context, cwd, prompt string, images []string) (string, error) {
 	r.mu.RLock()
 	s := r.sources[protocol.KindCursorCLI]
 	r.mu.RUnlock()
 	launcher, ok := s.(interface {
-		Launch(context.Context, string, string) (string, error)
+		Launch(context.Context, string, string, []string) (string, error)
 	})
 	if !ok {
 		return "", fmt.Errorf("source: managed Cursor launch is unavailable")
 	}
-	return launcher.Launch(ctx, cwd, prompt)
+	return launcher.Launch(ctx, cwd, prompt, images)
 }
 
 // ResumeQueued starts durable managed-agent follow-ups after daemon startup.
@@ -362,9 +362,6 @@ func (r *Registry) ConnectMuse() {
 	}
 }
 
-// StartCodexThread starts a Codex conversation on Codex's shared daemon, for
-// the daemon to open a terminal on; ErrNoCodexDaemon when it cannot, and the
-// launch opens Codex in a pane as before. See CodexSource.StartThread.
 // StartKiroACP starts a Kiro session through Kiro's ACP server; ErrNoKiroACP
 // when it cannot, and Kiro starts in a pane as before. See kiro_acp.go.
 func (r *Registry) StartKiroACP(ctx context.Context, dir, prompt string) (string, error) {
@@ -419,17 +416,20 @@ func (r *Registry) kiro() (*KiroSource, bool) {
 	return kiro, ok
 }
 
-func (r *Registry) StartCodexThread(ctx context.Context, dir, prompt string) (string, error) {
+// StartCodexThread starts a Codex conversation on Codex's shared daemon, for
+// the daemon to open a terminal on; ErrNoCodexDaemon when it cannot, and the
+// launch opens Codex in a pane as before. See CodexSource.StartThread.
+func (r *Registry) StartCodexThread(ctx context.Context, dir, prompt string, images []string) (string, error) {
 	r.mu.RLock()
 	s := r.sources[protocol.KindCodex]
 	r.mu.RUnlock()
 	starter, ok := s.(interface {
-		StartThread(context.Context, string, string) (string, error)
+		StartThread(context.Context, string, string, []string) (string, error)
 	})
 	if !ok {
 		return "", ErrNoCodexDaemon
 	}
-	return starter.StartThread(ctx, dir, prompt)
+	return starter.StartThread(ctx, dir, prompt, images)
 }
 
 // EnableAsyncCursor makes daemon sends acknowledge once ACP accepts the turn.

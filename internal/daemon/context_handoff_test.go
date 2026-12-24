@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,11 +12,16 @@ import (
 	"github.com/lenajeremy/agentman/internal/source"
 )
 
+type handoffLaunch struct {
+	cwd, prompt string
+	images      []string
+}
+
 type handoffTestSource struct {
 	kind     protocol.Kind
 	sessions []protocol.Session
 	messages map[string][]protocol.Message
-	launched []struct{ cwd, prompt string }
+	launched []handoffLaunch
 	nextID   string
 }
 
@@ -30,8 +36,8 @@ func (s *handoffTestSource) Follow(ctx context.Context, _ string, _ chan<- []pro
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (s *handoffTestSource) Launch(_ context.Context, cwd, prompt string) (string, error) {
-	s.launched = append(s.launched, struct{ cwd, prompt string }{cwd: cwd, prompt: prompt})
+func (s *handoffTestSource) Launch(_ context.Context, cwd, prompt string, images []string) (string, error) {
+	s.launched = append(s.launched, handoffLaunch{cwd: cwd, prompt: prompt, images: images})
 	return s.nextID, nil
 }
 
@@ -142,7 +148,8 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 		t.Fatalf("side prompt unexpected:\n%s", sidePrompt)
 	}
 	sideLink := d.links.apply(protocol.Session{ID: "cursor-cli:acp:side-1", Kind: protocol.KindCursorCLI})
-	if sideLink.ParentSessionID != "claude:parent-1" || sideLink.Relation != protocol.RelationSide {
+	// Another agent has the thread by now, so its side chats are with that one.
+	if sideLink.ParentSessionID != "cursor-cli:acp:child-1" || sideLink.Relation != protocol.RelationSide {
 		t.Fatalf("side link = %+v", sideLink)
 	}
 
@@ -223,7 +230,7 @@ func TestRelatedSessionsSideForkAndSwitchAgent(t *testing.T) {
 	d.mu.Lock()
 	patched := d.sessions["cursor-cli:acp:raced-side"]
 	d.mu.Unlock()
-	if patched.ParentSessionID != "claude:parent-1" || patched.Relation != protocol.RelationSide || patched.Name != "Check race patch" {
+	if patched.ParentSessionID != "cursor-cli:acp:child-1" || patched.Relation != protocol.RelationSide || patched.Name != "Check race patch" {
 		t.Fatalf("expected patched live session, got %+v", patched)
 	}
 
@@ -544,5 +551,131 @@ func TestClampLiveHandoffMessagesAndSessionNormalization(t *testing.T) {
 		if norm[0].Queued[i] != wantQueued[i] {
 			t.Fatalf("queued[%d] = %q, want %q", i, norm[0].Queued[i], wantQueued[i])
 		}
+	}
+}
+
+// A phone's switch to another agent brings the pictures it sent with the
+// message, collected from the relay as a phone's message's are; one that
+// can't be collected stops the switch rather than going without it.
+func TestSwitchAgentBringsPhoneUploads(t *testing.T) {
+	dir := t.TempDir()
+	claudeSrc := &handoffTestSource{
+		kind: protocol.KindClaude,
+		sessions: []protocol.Session{{
+			ID: "claude:parent-1", Kind: protocol.KindClaude, Name: "Checkout", Cwd: dir,
+		}},
+		messages: map[string][]protocol.Message{
+			"claude:parent-1": {{ID: "m1", Role: protocol.RoleUser, Text: "Fix the checkout layout"}},
+		},
+	}
+	// Cursor launches through its source, which this test stands in for;
+	// another kind would start a real agent in tmux.
+	cursorSrc := &handoffTestSource{kind: protocol.KindCursorCLI, nextID: "cursor-cli:acp:child-1"}
+	reg := source.NewRegistry()
+	reg.Add(claudeSrc)
+	reg.Add(cursorSrc)
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+
+	d.SetAttachments(&fakeStore{err: errors.New("that image expired before it could be collected")})
+	failed := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqSwitchAgent, SessionID: "claude:parent-1", Kind: protocol.KindCursorCLI,
+		Text: "Like this one", UploadIDs: []string{"TICKET1"}, ClientID: "switch-0",
+	})
+	if failed.Type != protocol.EvtError || !strings.Contains(failed.Error, "expired") || len(cursorSrc.launched) != 0 {
+		t.Fatalf("a lost picture should stop the switch: %+v, launched %d", failed, len(cursorSrc.launched))
+	}
+
+	d.SetAttachments(&fakeStore{paths: map[string]string{"TICKET1": "/Users/mac/.agentman/images/claude-parent-1/shot.png"}})
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqSwitchAgent, SessionID: "claude:parent-1", Kind: protocol.KindCursorCLI,
+		Text: "Like this one", UploadIDs: []string{"TICKET1"}, ClientID: "switch-1",
+	})
+	if reply.Type != protocol.EvtSessionStarted || reply.SessionID != "cursor-cli:acp:child-1" {
+		t.Fatalf("switch reply = %+v", reply)
+	}
+	if reply.Uploads != 1 {
+		t.Fatalf("the phone is told its picture went too: %d", reply.Uploads)
+	}
+	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/claude-parent-1/shot.png") ||
+		len(cursorSrc.launched[0].images) != 1 {
+		t.Fatalf("the picture and its path should reach Cursor: %+v", cursorSrc.launched)
+	}
+
+	tooMany := validateRequest(protocol.Request{
+		Type: protocol.ReqSwitchAgent, SessionID: "claude:parent-1", Kind: protocol.KindCursorCLI, ClientID: "c",
+		UploadIDs: []string{"A", "B", "C", "D", "E"},
+	})
+	if tooMany == nil {
+		t.Fatal("more pictures than a message takes should be refused")
+	}
+}
+
+// A phone's question in a side chat brings its pictures too.
+func TestSideChatBringsPhoneUploads(t *testing.T) {
+	dir := t.TempDir()
+	cursorSrc := &handoffTestSource{
+		kind: protocol.KindCursorCLI,
+		sessions: []protocol.Session{{
+			ID: "cursor-cli:acp:parent-1", Kind: protocol.KindCursorCLI, Name: "Checkout", Cwd: dir,
+		}},
+		messages: map[string][]protocol.Message{
+			"cursor-cli:acp:parent-1": {{ID: "m1", Role: protocol.RoleUser, Text: "Fix the checkout layout"}},
+		},
+		nextID: "cursor-cli:acp:side-1",
+	}
+	reg := source.NewRegistry()
+	reg.Add(cursorSrc)
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+	d.SetAttachments(&fakeStore{paths: map[string]string{"TICKET1": "/Users/mac/.agentman/images/side/shot.png"}})
+
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqStartSideChat, SessionID: "cursor-cli:acp:parent-1",
+		Text: "Why is this button grey?", UploadIDs: []string{"TICKET1"}, ClientID: "side-1",
+	})
+	if reply.Type != protocol.EvtSessionStarted || reply.SessionID != "cursor-cli:acp:side-1" {
+		t.Fatalf("side chat reply = %+v", reply)
+	}
+	if len(cursorSrc.launched) != 1 || !strings.Contains(cursorSrc.launched[0].prompt, "/Users/mac/.agentman/images/side/shot.png") ||
+		len(cursorSrc.launched[0].images) != 1 {
+		t.Fatalf("the picture and its path should reach the side chat: %+v", cursorSrc.launched)
+	}
+}
+
+// What a side chat's question names with # goes with it, as in any message.
+func TestSideChatBringsWhatItsQuestionNames(t *testing.T) {
+	dir := t.TempDir()
+	src := &handoffTestSource{
+		kind: protocol.KindCursorCLI,
+		sessions: []protocol.Session{
+			{ID: "cursor-cli:acp:parent-1", Kind: protocol.KindCursorCLI, Name: "Checkout", Cwd: dir},
+			{ID: "cursor-cli:acp:prior", Kind: protocol.KindCursorCLI, Name: "Prior Thread", Cwd: dir},
+		},
+		messages: map[string][]protocol.Message{
+			"cursor-cli:acp:prior": {{ID: "p1", Role: protocol.RoleAssistant, Text: "Root cause was the missing clock."}},
+		},
+		nextID: "cursor-cli:acp:side-1",
+	}
+	reg := source.NewRegistry()
+	reg.Add(src)
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+	reply := d.Handle(context.Background(), protocol.Request{
+		Type: protocol.ReqStartSideChat, SessionID: "cursor-cli:acp:parent-1", ClientID: "side-1",
+		Text:       `Does Thread "Prior Thread" explain it?`,
+		References: []protocol.MentionRef{{Kind: protocol.MentionThread, ID: "cursor-cli:acp:prior", Name: "Prior Thread"}},
+	})
+	if reply.Type != protocol.EvtSessionStarted || len(src.launched) != 1 {
+		t.Fatalf("side chat reply = %+v", reply)
+	}
+	if !strings.Contains(src.launched[0].prompt, "Root cause was the missing clock.") {
+		t.Fatalf("the thread it names should go with it:\n%s", src.launched[0].prompt)
 	}
 }
