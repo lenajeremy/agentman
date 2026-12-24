@@ -80,7 +80,7 @@ const LANGUAGES: Record<string, Language> = {
   scss: { grammar: 'scss' },
   less: { grammar: 'less' },
   html: { grammar: 'html' },
-  markdown: { grammar: 'markdown' },
+  markdown: { grammar: 'agentman-markdown' },
   mdx: { grammar: 'mdx' },
   yaml: { grammar: 'yaml' },
   shell: { grammar: 'shellscript', files: { extensions: ['.zsh', '.ksh'], filenames: ['.zshrc', '.bashrc', '.zprofile', '.bash_profile', '.profile'] } },

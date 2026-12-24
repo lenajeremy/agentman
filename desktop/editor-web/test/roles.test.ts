@@ -132,3 +132,68 @@ test('Kraken: declarations, types, calls, fields and arenas', async () => {
   assert.equal(found.get('arena'), 'keyword')
   assert.equal(found.get('none'), 'constant')
 })
+
+const MARKDOWN = 'agentman-markdown'
+
+/** The roles of each line's tokens, as `text‹role›`. */
+async function lines(language: string, source: string[]): Promise<string[]> {
+  const core = await highlighter()
+  if (GRAMMARS[language]) await core.loadLanguage((await GRAMMARS[language]()).default)
+  const grammar = core.getLanguage(language)
+  let stack = INITIAL
+  return source.map((line) => {
+    const result = tokenizeLine(grammar, line, stack)
+    stack = result.stack
+    return result.tokens.map((token, i) => `${line.slice(token.start, result.tokens[i + 1]?.start)}‹${token.role}›`).join('')
+  })
+}
+
+const code = 'fn total() -> int { return 1 }'
+
+test('Kraken blocks in Markdown are coloured as Kraken, up to their closing fence', async () => {
+  const [coloured] = await lines('kraken', [code])
+  assert.match(coloured, /fn‹keyword›.*total‹function›/)
+  const same = (a: string, b: string, what: string) => assert.equal(a.replaceAll('‹text›', '‹›'), b.replaceAll('‹text›', '‹›'), what)
+  for (const fence of ['```kraken', '```kr', '~~~kraken', '```Kraken title="x"', '```kraken:main.kr', '````kraken']) {
+    const found = await lines(MARKDOWN, [fence, code, fence.match(/^[`~]+/)![0], '# After'])
+    same(found[1], coloured, fence)
+    assert.match(found[3], /After‹heading›/, fence)
+  }
+  const list = await lines(MARKDOWN, ['- one', '', '  ```kraken', `  ${code}`, '  ```', '', '# After'])
+  assert.match(list[3], /fn‹keyword›/)
+  assert.match(list[6], /After‹heading›/)
+  const quote = await lines(MARKDOWN, ['> ```kraken', `> ${code}`, '> ```', '', '# After'])
+  assert.match(quote[1], /fn‹keyword›/)
+  assert.match(quote[4], /After‹heading›/)
+  for (const open of ['/* never closed', 'let a = "never closed']) {
+    const found = await lines(MARKDOWN, ['```kraken', open, '```', '# After'])
+    assert.match(found[3], /After‹heading›/, open)
+  }
+})
+
+test('the rest of Markdown reads as it does without Kraken', async () => {
+  const source = [
+    '---', 'title: x', '---', '# One', 'Some *soft* and **strong** `code`, a [link](https://a.b).', '', '- a', '  - b', '1. c', '',
+    '> quoted', '', '```', code, '```', '```text', code, '```', '```krakenish', code, '```', '```krill', code, '```',
+    '````text', '```kraken', code, '```', '````', '```markdown', '# In a block', '```', '```html', '<b>x</b>', '```',
+    '| a | b |', '|---|---|', '| 1 | 2 |', '', '<!-- # note -->', '# After',
+  ]
+  const core = await highlighter()
+  await core.loadLanguage((await import('@shikijs/langs/markdown')).default)
+  const found = await lines(MARKDOWN, source)
+  assert.deepEqual(found, await lines('markdown', source))
+  assert.match(found.at(-1)!, /After‹heading›/)
+})
+
+test('Kraken blocks are coloured whichever languages were opened first', async () => {
+  const { createHighlighterCore } = await import('@shikijs/core')
+  const { createJavaScriptRegexEngine } = await import('@shikijs/engine-javascript')
+  for (const order of [[MARKDOWN], ['kraken', MARKDOWN], [MARKDOWN, 'kraken'], [MARKDOWN, 'rust'], ['fsharp', MARKDOWN], ['vue', MARKDOWN], ['svelte', MARKDOWN], ['mdx', MARKDOWN], [MARKDOWN, 'vue', 'fsharp']]) {
+    const core = await createHighlighterCore({ themes: [], langs: [], engine: createJavaScriptRegexEngine({ forgiving: true }) })
+    for (const language of order) await core.loadLanguage((await GRAMMARS[language]()).default)
+    const grammar = core.getLanguage(MARKDOWN)
+    const { tokens } = grammar.tokenizeLine(code, grammar.tokenizeLine('```kraken', INITIAL).ruleStack)
+    assert.ok(tokens[0].scopes.includes('storage.type.function.kraken'), order.join(', then '))
+    core.dispose()
+  }
+})
