@@ -64,7 +64,7 @@ type LSPConfig struct {
 	MaxServers int `json:"maxServers,omitempty"`
 	// Servers give a server a program of the user's own, or turn it off,
 	// by its id: gopls, typescript, pyright, rust-analyzer, sourcekit-lsp,
-	// clangd.
+	// clangd, kraken.
 	Servers map[string]LSPServer `json:"servers,omitempty"`
 }
 

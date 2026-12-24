@@ -249,4 +249,6 @@ export const GRAMMARS: Record<string, Grammars> = {
   astro: () => import('@shikijs/langs/astro'),
   powershell: () => import('@shikijs/langs/powershell'),
   solidity: () => import('@shikijs/langs/solidity'),
+  // Shiki has no Kraken: this is the grammar from Kraken's own repository.
+  kraken: () => import('./grammars/kraken'),
 }

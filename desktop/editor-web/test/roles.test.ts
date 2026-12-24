@@ -112,3 +112,23 @@ test('a very long line is left plain', async () => {
 test('what language servers say maps to roles the grammars use', () => {
   for (const role of Object.values(SEMANTIC)) assert.ok(ROLES.includes(role), role)
 })
+
+test('Kraken: declarations, types, calls, fields and arenas', async () => {
+  const found = await roles('kraken', [
+    '// Adds up ages.',
+    'fn total(users: &[User]) -> int fails &str {',
+    '    let mut sum = 0',
+    '    arena { sum += users[0].age + users.len() }',
+    '    if sum == 0 { fail "nobody" }',
+    '    return none else sum',
+    '}',
+  ].join('\n'))
+  assert.equal(found.get('Adds'), 'comment')
+  assert.equal(found.get('fn'), 'keyword')
+  assert.equal(found.get('total'), 'function')
+  assert.equal(found.get('User'), 'type')
+  assert.equal(found.get('int'), 'type.primitive')
+  assert.equal(found.get('fails'), 'keyword')
+  assert.equal(found.get('arena'), 'keyword')
+  assert.equal(found.get('none'), 'constant')
+})
