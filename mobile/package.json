@@ -14,12 +14,12 @@
     "announce:ios": "node scripts/announce.mjs"
   },
   "dependencies": {
-    "@expo/ui": "~58.2.0",
+    "@expo/ui": "~58.2.1",
     "@expo/vector-icons": "^15.1.1",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "expo": "~58.1.4",
+    "expo": "~58.1.5",
     "expo-asset": "~58.0.20",
     "expo-audio": "~58.0.12",
     "expo-blur": "~58.0.7",
@@ -35,12 +35,12 @@
     "expo-image": "~58.0.19",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
-    "expo-linking": "~58.0.17",
+    "expo-linking": "~58.0.18",
     "expo-local-authentication": "~58.0.3",
     "expo-notifications": "~58.1.12",
-    "expo-router": "~58.1.1",
+    "expo-router": "~58.1.2",
     "expo-secure-store": "~58.0.4",
-    "expo-sharing": "~58.0.24",
+    "expo-sharing": "~58.0.25",
     "expo-status-bar": "~58.0.6",
     "expo-web-browser": "~58.1.0",
     "highlight.js": "11.12.0",
@@ -62,6 +62,7 @@
     "typescript": "~6.0.3"
   },
   "overrides": {
+    "css-select": "7.0.0",
     "decode-uri-component": "0.5.0",
     "postcss": "8.5.24",
     "uuid": "11.1.1",
