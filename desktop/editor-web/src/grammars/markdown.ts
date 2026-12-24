@@ -22,8 +22,9 @@ const krakenBlock = {
     4: { name: 'fenced_code.block.language.markdown' },
     5: { name: 'fenced_code.block.language.attributes.markdown' },
   },
-  // A closing fence may be longer than the one that opened the block.
-  end: '(^|\\G)(\\2|\\s{0,3})(\\3[`~]*)\\s*$',
+  // A closing fence may be longer than the one that opened the block, of
+  // the same character.
+  end: '(^|\\G)(\\2|\\s{0,3})(\\3(?:(?<=`)`*|(?<=~)~*))\\s*$',
   endCaptures: { 3: { name: 'punctuation.definition.markdown' } },
   patterns: [
     {
