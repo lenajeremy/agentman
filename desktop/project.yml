@@ -26,7 +26,7 @@ packages:
   # Xcode's Metal toolchain and then a build plugin every builder must trust.
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
-    exactVersion: 1.11.2
+    exactVersion: 1.16.0
   # The app updates itself (App/AppUpdater.swift): it reads the appcast on
   # the site, and checks what it downloads against the key in SUPublicEDKey.
   # A binary package, so it brings the signing tools scripts/release-mac.sh
