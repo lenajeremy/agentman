@@ -588,7 +588,8 @@ struct MarkdownCodeBlock: View {
     let code: String
     /// Said under the code, about it.
     var note: String?
-    /// Buttons beside Copy.
+    /// Buttons beside Copy. With any, they all stay in sight: they are the
+    /// way back to what the code was shown in place of.
     var actions: [HoverButtons.Action] = []
 
     var body: some View {
@@ -607,7 +608,7 @@ struct MarkdownCodeBlock: View {
             .fixedSize(horizontal: false, vertical: true)
             if let note { BlockNote(text: note) }
         }
-        .modifier(HoverButtons(text: code, actions: actions))
+        .modifier(HoverButtons(text: code, actions: actions, always: !actions.isEmpty))
     }
 }
 
@@ -831,13 +832,15 @@ struct HoverButtons: ViewModifier {
 
     let text: String
     var actions: [Action] = []
+    /// Shown without the pointer over it, for the keyboard and VoiceOver.
+    var always = false
     @State private var hovering = false
     @State private var copied = false
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .topTrailing) {
-                if hovering || copied {
+                if always || hovering || copied {
                     HStack(spacing: 6) {
                         ForEach(actions, id: \.title) { action in
                             button(action.title, action.symbol, action.run)

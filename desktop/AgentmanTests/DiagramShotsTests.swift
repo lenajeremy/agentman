@@ -94,6 +94,13 @@ extension SiteShotsTests {
                 _ = try shoot(ContentView(), size: CGSize(width: 1280, height: 860), dark: dark, store: talk.store, wait: 2.4,
                               to: folder.appendingPathComponent("diagram-chat-\(name).png"))
 
+                // Its code, with the way back in sight and no pointer near.
+                _ = try shoot(MarkdownCodeBlock(language: "mermaid", code: "flowchart LR\n    Cart --> Checkout\n    Checkout --> Paid",
+                                                actions: [.init(title: "Show diagram", symbol: "point.3.connected.trianglepath.dotted") {}])
+                                .padding(20).frame(width: 640).background(Palette.paper),
+                              size: CGSize(width: 640, height: 170), dark: dark, store: talk.store, wait: 0.5,
+                              to: folder.appendingPathComponent("diagram-as-code-\(name).png"))
+
                 let root = talk.folders["storefront"]!
                 try Data(Self.checkout.utf8).write(to: root.appendingPathComponent("CHECKOUT.md"))
                 let editor = EditorRegistry.shared.store(for: root.path)
