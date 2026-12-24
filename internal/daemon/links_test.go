@@ -154,3 +154,22 @@ func TestEndedCopyDoesNotTakeOverHandoff(t *testing.T) {
 		t.Fatalf("claude superseded by %q, want %q", got.SupersededBy, codex.ID)
 	}
 }
+
+// Side chats opened before a thread changed agent stay with the thread: the
+// session they were opened from is hidden once another has taken it over.
+func TestSideChatsFollowTheirThreadToAnotherAgent(t *testing.T) {
+	l := loadSessionLinks("")
+	l.set("claude:side", "claude:s1", protocol.RelationSide)
+	l.set("claude:fork", "claude:s1", protocol.RelationFork)
+	side := protocol.Session{ID: "claude:side", Kind: protocol.KindClaude}
+	if got := l.apply(side).ParentSessionID; got != "claude:s1" {
+		t.Fatalf("before the switch: %q", got)
+	}
+	l.recordHandoff(protocol.Session{ID: "claude:s1", Kind: protocol.KindClaude}, "m1", "codex:s2", protocol.KindCodex, "", "full", "")
+	if got := l.apply(side); got.ParentSessionID != "codex:s2" || got.Relation != protocol.RelationSide {
+		t.Fatalf("after the switch: %q %q", got.ParentSessionID, got.Relation)
+	}
+	if got := l.apply(protocol.Session{ID: "claude:fork", Kind: protocol.KindClaude}).ParentSessionID; got != "claude:s1" {
+		t.Fatalf("a fork keeps where it came from: %q", got)
+	}
+}

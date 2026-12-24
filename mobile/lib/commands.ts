@@ -134,6 +134,33 @@ export function commandSend(text: string, commands: readonly SlashCommand[]): Co
   return { kind: "message" };
 }
 
+/** Agentman's own commands, on every agent but a side chat, as on the Mac:
+ *  a question asked beside the thread instead of in it. */
+export const sideCommands: SlashCommand[] = [
+  {
+    name: "btw",
+    prefix: "/",
+    description: "Ask on the side, without adding to this thread",
+    argumentHint: "<question>",
+    source: "builtin",
+  },
+  {
+    name: "side",
+    prefix: "/",
+    description: "Open a side chat with this thread's context",
+    argumentHint: "<question>",
+    source: "builtin",
+  },
+];
+
+/** The question a message asks on the side ("/btw why is…"), "" for the
+ *  command alone, or null when it asks nothing on the side. */
+export function sideQuestion(text: string): string | null {
+  const call = commandCall(text);
+  if (!call || (call.name !== "btw" && call.name !== "side")) return null;
+  return call.args;
+}
+
 /** A session's "/" menu. */
 export async function listCommands(ask: Ask, sessionId: string): Promise<SlashCommand[]> {
   const reply = await ask({ type: "list_commands", sessionId });

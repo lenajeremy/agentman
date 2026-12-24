@@ -161,6 +161,16 @@ export interface Session {
   /** Set while the agent is out of usage: its last turn ended at its plan's
    *  limit, and the reset it named hasn't come. */
   limit?: AgentLimit;
+  /** The session this one branched from: a side chat's thread, a fork's,
+   *  or the one it took over from another agent. */
+  parentSessionId?: string;
+  /** How it branched from parentSessionId: "side" (a side chat), "fork",
+   *  or "handoff" (the thread moved to another agent). */
+  relation?: "side" | "fork" | "handoff" | (string & {});
+  /** The session that took this conversation over when it moved to another
+   *  agent: the thread is that one now, so lists leave this one out and an
+   *  open thread follows. */
+  supersededBy?: string;
 }
 
 /** An agent's plan running out: its own line for it, and when it said its
@@ -224,8 +234,21 @@ export interface Message {
   images?: string[];
   isSidechain?: boolean;
   /** What a system row is about: "limit" for a turn that ended at the plan's
-   *  usage limit, "error" for one that ended with another error. */
+   *  usage limit, "error" for one that ended with another error, "handoff"
+   *  where the thread moved to another agent. */
   notice?: string;
+  /** For a "handoff" row: the agents it moved between. */
+  handoff?: HandoffNotice;
+}
+
+/** Where a thread moved from one agent to another, mid-conversation. */
+export interface HandoffNotice {
+  fromKind: AgentKind;
+  toKind: AgentKind;
+  toModel?: string;
+  /** "full" for the whole thread carried over, "delta" for only what was
+   *  said since that agent last had it. */
+  mode?: string;
 }
 
 export interface Page {
@@ -253,6 +276,7 @@ export interface Envelope {
 export type RequestType =
   | "git_status"
   | "git_commit"
+  | "git_create_pr"
   | "git_push"
   | "list_sessions"
   | "subscribe"
@@ -289,6 +313,10 @@ export type RequestType =
   | "resume_session"
   | "end_session"
   | "handoff_session"
+  | "start_side_chat"
+  | "manager_viewing"
+  | "fork_session"
+  | "switch_agent"
   | "create_directory"
   | "list_artifacts"
   | "read_artifact"
@@ -333,6 +361,7 @@ export type RequestType =
   | "list_commands"
   | "command_panel"
   | "find_files"
+  | "list_prs"
   | "attach_file"
   | "usage"
   | "limits"
@@ -358,6 +387,9 @@ export interface Request {
   size?: number;
   /** The agents a manager_ship is for. */
   sessionIds?: string[];
+  /** The threads in front of the user, on manager_viewing: Agentman puts
+   *  up no card and pushes nothing for them. */
+  viewing?: string[];
   /** The work for a manager_queue_add; what a manager_queue_remove takes out. */
   queue?: { agent: string; folder: string; task: string };
   queueId?: string;
@@ -394,6 +426,10 @@ export interface Request {
   offset?: number;
   /** Tickets for images already left with the relay, on send_message. */
   uploadIds?: string[];
+  /** What the message names (a pull request picked after `#`), for the Mac
+   *  to add its details to what the agent reads; on send_message and
+   *  switch_agent. */
+  references?: MentionRef[];
   /** The key each upload was sealed with, beside its id; sealed requests
    *  only. */
   uploadKeys?: string[];
@@ -550,6 +586,7 @@ export type EventType =
   | "commands"
   | "command_panel"
   | "files"
+  | "prs"
   | "attached"
   | "usage"
   | "limits"
@@ -955,6 +992,8 @@ export interface DaemonEvent {
   panel?: CommandPanel;
   /** Paths in the session's folder for an `@` mention, best first, on files. */
   files?: string[];
+  /** The repository's pull requests for a `#` mention, best first, on prs. */
+  prs?: PullRequest[];
   /** A file part received, or where the file now is, on attached. */
   attached?: AttachedFile;
   sessions?: Session[];
@@ -1192,6 +1231,31 @@ export interface ManagerStatus {
 
 /** A task's branch: how it stands against its upstream, and after a git
  *  action, what it did. */
+/** A pull request in the session's repository, for a `#` mention. */
+export interface PullRequest {
+  number: number;
+  title: string;
+  /** "OPEN", "MERGED" or "CLOSED". */
+  state: string;
+  branch?: string;
+  author?: string;
+  url?: string;
+  draft?: boolean;
+  updatedAt?: string;
+}
+
+/** Something a message names, for the Mac to add its details: here, only
+ *  a pull request ("pr"); the Mac also names threads and projects. */
+export interface MentionRef {
+  kind: "pr" | "thread" | "project";
+  id?: string;
+  name?: string;
+  path?: string;
+  number?: number;
+  branch?: string;
+  url?: string;
+}
+
 export interface GitState {
   sessionId: string;
   /** Empty while HEAD is detached. */
@@ -1201,6 +1265,10 @@ export interface GitState {
   /** Commits not pushed; behind, the upstream's not here. */
   ahead: number;
   behind: number;
+  /** Commits the default branch doesn't have: what a pull request brings. */
+  aheadOfDefault?: number;
+  /** Where a first push goes: origin, else the first remote. */
+  remote?: string;
   /** Files changed and not committed. */
   changes: number;
   /** "committed", "pushed" or "pr_created". */
@@ -1481,7 +1549,7 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     "manager_brief", "manager_schedules", "manager_settings",
     "manager_verification", "manager_missions", "manager_ship", "manager_queue",
     "manager_permission", "manager_reset", "knowledge", "keys",
-    "transcript", "voice_account", "commands", "command_panel", "files", "attached", "usage",
+    "transcript", "voice_account", "commands", "command_panel", "files", "prs", "attached", "usage",
     "limits", "search", "git", "change_undone", "change_titles", "review_guide", "prefs", "project_picture", "picture",
   ] as const)) return null;
 
@@ -1642,6 +1710,16 @@ export function decodeDaemonEvent(value: unknown): DaemonEvent | null {
     case "attached":
       if (!isRecord(value.attached) || !boundedString(value.attached.id, 64, true) ||
           typeof value.attached.done !== "boolean" || !optionalBoundedString(value.attached.path, 4096)) return null;
+      break;
+    case "prs":
+      value.prs ??= [];
+      if (!Array.isArray(value.prs) || value.prs.length > 100) return null;
+      // One the app can't read is left out, not the list.
+      value.prs = value.prs.filter((pr: unknown) =>
+        isRecord(pr) && Number.isInteger(pr.number) && (pr.number as number) > 0 && (pr.number as number) <= 10_000_000 &&
+        boundedString(pr.title, 512) && boundedString(pr.state, 32) &&
+        optionalBoundedString(pr.branch, 256) && optionalBoundedString(pr.url, 1024) &&
+        optionalBoundedString(pr.author, 256) && (pr.draft === undefined || typeof pr.draft === "boolean"));
       break;
     case "files":
       value.files ??= [];
@@ -1992,7 +2070,23 @@ function isSession(value: unknown): value is Session {
     // Any word, so a newer Mac's move does not hide the session; the menu
     // offers only the moves it knows (handoffItem).
     (value.handoff === undefined || boundedString(value.handoff, 32, true)) &&
-    (value.limit === undefined || isAgentLimit(value.limit));
+    (value.limit === undefined || isAgentLimit(value.limit)) &&
+    (value.parentSessionId === undefined || boundedString(value.parentSessionId, 512, true)) &&
+    // Any word, as with handoff: a newer Mac's relation still lists.
+    (value.relation === undefined || boundedString(value.relation, 32, true)) &&
+    (value.supersededBy === undefined || boundedString(value.supersededBy, 512, true));
+}
+
+/** A side chat: a question asked beside a thread, kept out of the lists and
+ *  opened from its thread. */
+export function isSideChat(session: Pick<Session, "relation">): boolean {
+  return session.relation === "side";
+}
+
+/** Out of every list: a side chat, which its thread lists, and a session
+ *  another agent took over, whose thread is the newer session now. */
+export function isHiddenFromLists(session: Pick<Session, "relation" | "supersededBy">): boolean {
+  return isSideChat(session) || Boolean(session.supersededBy);
 }
 
 function isAgentLimit(value: unknown): value is AgentLimit {
@@ -2183,6 +2277,11 @@ function isSchedule(value: unknown): value is ManagerSchedule {
     (value.every === undefined || finiteNumber(value.every));
 }
 
+function isHandoffNotice(value: unknown): value is HandoffNotice {
+  return isRecord(value) && boundedString(value.fromKind, 64, true) && boundedString(value.toKind, 64, true) &&
+    optionalBoundedString(value.toModel, 128) && optionalBoundedString(value.mode, 32);
+}
+
 function isMessage(value: unknown): value is Message {
   if (!isRecord(value) || !boundedString(value.id, 4096, true) ||
       !boundedString(value.sessionId, 512, true) ||
@@ -2190,6 +2289,8 @@ function isMessage(value: unknown): value is Message {
       !finiteNumber(value.ts) || !optionalBoundedString(value.text, 512 * 1024) ||
       (value.isSidechain !== undefined && typeof value.isSidechain !== "boolean") ||
       !optionalBoundedString(value.notice, 64)) return false;
+  // Which agents a switch was between is a nicety: dropped, not the row.
+  if (value.handoff !== undefined && !isHandoffNotice(value.handoff)) delete value.handoff;
   if (value.tool === undefined) return true;
   // A title the app cannot use is dropped, not the message with it.
   if (isRecord(value.tool) && value.tool.title !== undefined && !optionalBoundedString(value.tool.title, 4096)) {

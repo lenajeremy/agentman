@@ -230,6 +230,13 @@ func (l *sessionLinks) apply(session protocol.Session) protocol.Session {
 	if ok {
 		session.ParentSessionID = link.ParentID
 		session.Relation = link.Relation
+		// A side chat stays with its thread when another agent takes the
+		// thread over: the session it was opened from is hidden by then.
+		if link.Relation == protocol.RelationSide {
+			if thread := l.threadForLocked(link.ParentID, ""); thread != nil && thread.ActiveSessionID != "" {
+				session.ParentSessionID = thread.ActiveSessionID
+			}
+		}
 	}
 
 	if thread := l.threadForLocked(session.ID, nativeKey); thread != nil && len(thread.Segments) > 1 {
@@ -254,6 +261,33 @@ func (l *sessionLinks) apply(session protocol.Session) protocol.Session {
 	}
 	l.mu.Unlock()
 	return session
+}
+
+// before lists the sessions this one was started from: the thread a side chat
+// or fork was opened on, and the agents that had a switched thread earlier.
+func (l *sessionLinks) before(sessionID, nativeKey string) []string {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var ids []string
+	link, ok := l.links[sessionID]
+	if !ok && nativeKey != "" {
+		link, ok = l.links[nativeKey]
+	}
+	if ok {
+		ids = append(ids, link.ParentID)
+	}
+	if thread := l.threadForLocked(sessionID, nativeKey); thread != nil {
+		for _, seg := range thread.Segments {
+			if seg.has(sessionID, nativeKey) {
+				break
+			}
+			ids = append(ids, seg.SessionID)
+		}
+	}
+	return ids
 }
 
 // handoffThreadFor returns a copy of the in-place handoff chain containing

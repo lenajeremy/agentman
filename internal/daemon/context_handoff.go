@@ -422,16 +422,16 @@ func gitContextSummary(ctx context.Context, cwd string) string {
 	return strings.Join(lines, "\n")
 }
 
-func buildRelatedPrompt(relation string, parent protocol.Session, targetKind protocol.Kind, opening string, recent []handoffTurn, omitted int, gitInfo, userText string) string {
+func buildRelatedPrompt(relation string, parent protocol.Session, targetKind protocol.Kind, opening string, recent []handoffTurn, omitted int, gitInfo, userText string, attachmentPaths []string) string {
 	switch relation {
 	case protocol.RelationHandoff:
-		return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
+		return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 	case protocol.RelationSide:
-		return buildInPlaceHandoffPrompt("side", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
+		return buildInPlaceHandoffPrompt("side", parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 	case protocol.RelationFork:
-		return buildInPlaceHandoffPrompt("fork", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
+		return buildInPlaceHandoffPrompt("fork", parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 	}
-	return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, nil)
+	return buildInPlaceHandoffPrompt("full", parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 }
 
 func writeCarriedContext(b *strings.Builder, gitInfo, opening string, recent []handoffTurn, omitted int) {
@@ -545,7 +545,7 @@ func buildInPlaceHandoffPrompt(
 	return preamble + "\n\n" + cleaned
 }
 
-func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, relation string) protocol.Event {
+func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, relation string, attachmentPaths []string) protocol.Event {
 	d.mu.Lock()
 	if id := d.launches[req.ClientID]; id != "" {
 		d.mu.Unlock()
@@ -571,7 +571,8 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 
 	opening, recent, omitted := d.collectHandoffTranscript(ctx, parent.ID)
 	gitInfo := gitContextSummary(ctx, parent.Cwd)
-	prompt := buildRelatedPrompt(relation, parent, targetKind, opening, recent, omitted, gitInfo, req.Text)
+	userText := d.appendMentionContext(ctx, parent.Cwd, req.Text, req.References)
+	prompt := buildRelatedPrompt(relation, parent, targetKind, opening, recent, omitted, gitInfo, userText, attachmentPaths)
 
 	id, err := d.launchInDirectory(ctx, targetKind, parent.Cwd, prompt)
 	if err != nil {
@@ -585,6 +586,10 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 	d.mu.Unlock()
 
 	_ = links.set(id, parent.ID, relation)
+	parentID := parent.ID
+	if linked := links.apply(protocol.Session{ID: id, Kind: targetKind}); linked.ParentSessionID != "" {
+		parentID = linked.ParentSessionID
+	}
 	var appliedName string
 	if names != nil {
 		base := strings.TrimSpace(parent.Name)
@@ -613,7 +618,7 @@ func (d *Daemon) startRelatedSession(ctx context.Context, req protocol.Request, 
 	// record immediately so side chats never flash in the top-level list.
 	d.mu.Lock()
 	if existing, ok := d.sessions[id]; ok {
-		existing.ParentSessionID = parent.ID
+		existing.ParentSessionID = parentID
 		existing.Relation = relation
 		if appliedName != "" {
 			existing.Name = appliedName

@@ -18,6 +18,7 @@ import { hostName, useFleet } from "../lib/fleet";
 import { useSeen } from "../lib/seen";
 import { font, type Palette, scaled } from "../lib/theme";
 import { agentOrder, colourIndex, isArchived, pinnedFirst, projectFolder, projectName, projectTitle, when } from "../lib/today";
+import { isHiddenFromLists } from "../lib/protocol";
 import { spaceOf } from "../lib/spaces";
 
 /**
@@ -70,7 +71,9 @@ export default function Project() {
   const rows = useMemo<FleetRow[]>(() => {
     if (!host || !folder) return [];
     const deviceName = hostName(host, index);
-    const live = host.store.sessions.filter((session) => projectFolder(session) === folder);
+    const live = host.store.sessions.filter(
+      (session) => projectFolder(session) === folder && !isHiddenFromLists(session),
+    );
     const ids = new Set(live.map((session) => session.id));
     // With the folder chosen, the store's list is what ran in it too.
     const before = host.store.folderFilter === folder

@@ -1,5 +1,5 @@
 import Feather from "@expo/vector-icons/Feather";
-import { ComponentProps } from "react";
+import { ComponentProps, type ReactNode } from "react";
 import {
   Modal,
   Pressable,
@@ -26,6 +26,9 @@ export interface PopoverItem {
   label: string;
   /** Absent for a list of choices, where a mark per row would say nothing. */
   icon?: ComponentProps<typeof Feather>["name"];
+  /** Drawn where the icon goes, for a mark that isn't a line icon (an
+   *  agent's logo). */
+  mark?: ReactNode;
   /** The choice in effect now, marked with a check. */
   checked?: boolean;
   /** Machine text — a mode or model id — set in mono, as everywhere else. */
@@ -65,6 +68,9 @@ export function Popover({
   align = "right",
   /** A line above the items saying what choosing one does. */
   title,
+  /** Wider than its widest short label, for rows named by people (a side
+   *  chat's question). */
+  width,
 }: {
   visible: boolean;
   onDismiss: () => void;
@@ -73,6 +79,7 @@ export function Popover({
   bottom?: number;
   align?: "left" | "right";
   title?: string;
+  width?: number;
 }) {
   const { hidden } = useAppLock();
   const styles = useStyles(makeStyles);
@@ -102,6 +109,7 @@ export function Popover({
           styles.card,
           align === "left" ? styles.cardLeft : styles.cardRight,
           { ...position, maxHeight, maxWidth: window.width - space.lg * 2 },
+          width !== undefined && { width },
         ]}
       >
         <ScrollView style={styles.scroll} bounces={false} accessibilityRole="menu">
@@ -124,7 +132,9 @@ export function Popover({
               accessibilityLabel={item.detail ? `${item.label}, ${item.detail}` : item.label}
               accessibilityState={{ disabled: item.disabled, selected: item.checked }}
             >
-              {item.icon ? (
+              {item.mark ? (
+                item.mark
+              ) : item.icon ? (
                 <Feather
                   name={item.icon}
                   size={16}

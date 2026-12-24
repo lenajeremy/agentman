@@ -1,8 +1,9 @@
 import Feather from "@expo/vector-icons/Feather";
 import { useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { useStyles, useTheme } from "../../lib/appearance";
+import { canCreatePR, pullRequestURL } from "../../lib/git-actions";
 import { setLooked, useLooked } from "../../lib/looked";
 import type {
   Brief,
@@ -762,6 +763,7 @@ export function GuidedReviewFooter({
   onOpenCommit,
   onSendNotes,
   onPush,
+  onCreatePR,
 }: {
   session?: Session;
   git: GitState | null;
@@ -773,16 +775,22 @@ export function GuidedReviewFooter({
   onOpenCommit(): void;
   onSendNotes(): void;
   onPush(): void;
+  /** Opens a pull request from the branch, as the Mac's Create PR does. */
+  onCreatePR(): void;
 }) {
   const styles = useStyles(makeStyles);
   const { color } = useTheme();
   const breakdown = computeReviewBreakdown(changes);
   const ahead = git?.ahead ?? 0;
+  // Pushed, with work the default branch lacks: the next step is a PR.
+  const prReady = changes.length === 0 && canCreatePR(git);
+  const prURL = pullRequestURL(git);
 
   if (session?.state === "busy") return null;
-  if (changes.length === 0 && ahead === 0 && notesCount === 0 && !problem && !git?.done) {
+  if (changes.length === 0 && ahead === 0 && notesCount === 0 && !problem && !git?.done && !prReady) {
     return null;
   }
+  const aheadOfDefault = git?.aheadOfDefault ?? 0;
 
   const agentName = session ? agentLabel(session.kind).name : "The agent";
   const hasNotes = notesCount > 0;
@@ -793,9 +801,13 @@ export function GuidedReviewFooter({
       ? `${agentName} gets ${notesCount === 1 ? "this note" : `all ${notesCount} notes`} with exact file & line context`
       : git?.done === "committed" && git.commit
         ? `Committed ${git.commit}${git.message ? ` · ${git.message}` : ""}`
-        : git?.done === "pushed"
-          ? "Pushed"
-          : changes.length > 0
+        : prURL
+          ? "Pull request open on GitHub"
+          : prReady
+            ? `${git?.done === "pushed" ? "Pushed · " : ""}${aheadOfDefault === 1 ? "1 commit" : `${aheadOfDefault} commits`} not on ${git?.defaultBranch || "the default branch"} yet`
+            : git?.done === "pushed"
+              ? "Pushed"
+              : changes.length > 0
             ? `${ahead > 0 ? `${ahead} unpushed` : "Nothing is pushed"} · ${
                 breakdown.code.files > 0
                   ? `${breakdown.code.files} code ${breakdown.code.files === 1 ? "file" : "files"} ready`
@@ -865,6 +877,33 @@ export function GuidedReviewFooter({
                 {busy ? <ActivityIndicator size="small" color={color.onPrimary} /> : null}
                 <Text style={styles.footerBtnPrimaryText} numberOfLines={1}>
                   {busy ?? "Push"}
+                </Text>
+              </MotionPressable>
+            ) : prURL ? (
+              <MotionPressable
+                onPress={() => void Linking.openURL(prURL)}
+                pressedScale={0.96}
+                style={[styles.footerBtn, styles.footerBtnPrimary]}
+                accessibilityRole="link"
+                accessibilityHint="Opens the pull request in your browser"
+              >
+                <Feather name="external-link" size={14} color={color.onPrimary} />
+                <Text style={styles.footerBtnPrimaryText} numberOfLines={1}>
+                  View pull request
+                </Text>
+              </MotionPressable>
+            ) : prReady ? (
+              <MotionPressable
+                onPress={onCreatePR}
+                disabled={Boolean(busy)}
+                pressedScale={0.96}
+                style={[styles.footerBtn, styles.footerBtnPrimary, Boolean(busy) && styles.dim]}
+                accessibilityRole="button"
+                accessibilityHint={`Opens a pull request into ${git?.defaultBranch || "the default branch"} on GitHub`}
+              >
+                {busy ? <ActivityIndicator size="small" color={color.onPrimary} /> : null}
+                <Text style={styles.footerBtnPrimaryText} numberOfLines={1}>
+                  {busy ?? "Create PR"}
                 </Text>
               </MotionPressable>
             ) : null}

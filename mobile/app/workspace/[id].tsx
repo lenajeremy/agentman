@@ -216,6 +216,8 @@ export default function WorkspaceScreen() {
       paths: reviewed.map((change) => change.path),
     });
   const push = () => act("Pushing…", { type: "git_push", sessionId });
+  // Its title and description written on the Mac, from the branch's work.
+  const createPR = () => act("Opening PR…", { type: "git_create_pr", sessionId });
   // Back to the conversation, its message box ready: the task's own screen
   // if it is under this one, else in this one's place.
   const askForChanges = () => {
@@ -966,6 +968,7 @@ export default function WorkspaceScreen() {
             }}
             onSendNotes={sendQueuedNotes}
             onPush={push}
+            onCreatePR={createPR}
           />
         </Animated.View>
       ) : null}

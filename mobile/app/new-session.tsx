@@ -14,22 +14,14 @@ import { ProjectMark } from "../components/home/ProjectTile";
 import { useStyles, useTheme } from "../lib/appearance";
 import { hostName, useFleet } from "../lib/fleet";
 import { findFiles, mentionAt, type MentionAt, mentionSpans, splitPath, withMention } from "../lib/mentions";
+import { launchAgents, type LaunchKind } from "../lib/agents";
 import { takePickedFolder } from "../lib/picked-folder";
 import type { Worktree } from "../lib/protocol";
 import { useStore } from "../lib/store";
 import { font, type Palette, scaled } from "../lib/theme";
 import { colourIndex, projectFolder, projectTitle } from "../lib/today";
 
-type LaunchKind = "claude" | "codex" | "cursor-cli" | "opencode" | "kiro" | "antigravity" | "muse";
-const agents: { kind: LaunchKind; label: string }[] = [
-  { kind: "claude", label: "Claude Code" },
-  { kind: "codex", label: "Codex" },
-  { kind: "cursor-cli", label: "Cursor CLI" },
-  { kind: "opencode", label: "OpenCode" },
-  { kind: "kiro", label: "Kiro CLI" },
-  { kind: "antigravity", label: "Antigravity" },
-  { kind: "muse", label: "Muse" },
-];
+const agents = launchAgents;
 
 /** What New task remembers, as the Mac does: the agent, the folder, and
  *  whether a task works on a copy. */

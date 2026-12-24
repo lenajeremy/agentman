@@ -81,6 +81,7 @@ import {
   Limits,
   SearchResults,
   Message,
+  MentionRef,
   Tool,
   Page,
   Prefs,
@@ -89,10 +90,12 @@ import {
   QuestionAnswer,
   Request as DaemonRequest,
   decodePrefs,
+  isHiddenFromLists,
   SendStatus,
   Session,
   WorkspaceResult,
 } from "./protocol";
+import { splitSentContext } from "./sent-context";
 import {
   reconcileQuestionAlerts,
   sessionNeedsAnswer,
@@ -168,7 +171,7 @@ export interface Store {
   openSession(sessionId: string): void;
   closeSession(sessionId: string): void;
   loadOlder(sessionId: string): void;
-  sendMessage(sessionId: string, text: string, uploadIds?: string[]): string;
+  sendMessage(sessionId: string, text: string, uploadIds?: string[], references?: MentionRef[]): string;
   interruptSession(sessionId: string): void;
   /** Tell the agent to read the messages it is holding now, rather than when
    *  its current step ends (Ctrl-X Ctrl-S in Claude Code). */
@@ -261,6 +264,21 @@ export interface Store {
    *  conversation carries on there; resolves with the id it goes by now.
    *  Rejects with the Mac's reason, mid-turn for one. */
   handoffSession(sessionId: string): Promise<string>;
+  /** Carry a thread on with another agent: the Mac starts it with the
+   *  conversation so far and `text` as the next message, and the thread is
+   *  that agent's session from then on. Resolves with the new session's id;
+   *  rejects with the Mac's reason. */
+  switchAgent(sessionId: string, kind: string, text: string, uploadIds?: string[], references?: MentionRef[]): Promise<string>;
+  /** Ask something beside a thread without adding to it: a new agent with
+   *  the thread's context takes the question. Resolves with the side chat's
+   *  id. */
+  startSideChat(sessionId: string, question: string, uploadIds?: string[], references?: MentionRef[]): Promise<string>;
+  /** Copy a thread into a new one to try another way, the original left as
+   *  it is. Resolves with the copy's id. */
+  forkSession(sessionId: string): Promise<string>;
+  /** The threads on screen, [] for none: Agentman stays quiet about them,
+   *  as it does for what the Mac shows. */
+  setViewing(sessionIds: string[]): void;
   /** Hear from this agent itself, or not, on every device, even while
    *  Agentman speaks for the agents. Returns the problem, if any. */
   setAgentAlerts(sessionId: string, on: boolean): Promise<string | null>;
@@ -480,6 +498,26 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     else request.reject(new Error("Your Mac didn't respond. Check the Today tab before trying again."));
     return true;
   }, []);
+
+  // A side chat, a fork or a switch to another agent: the Mac starts an
+  // agent with the thread's context, which can take a while with a cold
+  // start, and answers with the new session's id.
+  const relatedSession = useCallback((request: DaemonRequest) => {
+    return new Promise<string>((resolve, reject) => {
+      const id = clientRef.current?.send({ ...request, clientId: newFrameId() });
+      if (!id) {
+        reject(new Error("Not connected to your Mac right now."));
+        return;
+      }
+      const timer = setTimeout(() => settleLaunchRequest(id), 60_000);
+      launchRequests.current.set(id, {
+        resolve: (event) => {
+          if (event.sessionId) resolve(event.sessionId);
+          else reject(new Error("The Mac started an agent but returned no session ID."));
+        }, reject, timer,
+      });
+    });
+  }, [settleLaunchRequest]);
 
   // The Mac is asked once per session while a resume is starting, however
   // many screens or taps ask: see resumeOnce.
@@ -1212,10 +1250,39 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     void loadDismissals(scope).then(setDismissals);
   }, [scope]);
 
+  // The thread on screen, told to Agentman as the Mac tells it what it
+  // shows, so it puts up no card and pushes nothing about the agent the
+  // user is looking at. Agentman forgets after two minutes unless told
+  // again, so it is said again every minute while a thread is open, and
+  // nothing is said to be on screen while the app is in the background.
+  const viewerId = useRef(`phone-${newFrameId()}`).current;
+  const viewingRef = useRef<string[]>([]);
+  const viewingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tellViewing = useCallback(() => {
+    const shown = AppState.currentState === "active" ? viewingRef.current : [];
+    clientRef.current?.send({ type: "manager_viewing", clientId: viewerId, viewing: shown });
+  }, [viewerId]);
+  const setViewing = useCallback((sessionIds: string[]) => {
+    const before = viewingRef.current;
+    viewingRef.current = sessionIds;
+    if (viewingTimer.current) clearInterval(viewingTimer.current);
+    viewingTimer.current = sessionIds.length > 0 ? setInterval(tellViewing, 60_000) : null;
+    if (before.join() !== sessionIds.join()) tellViewing();
+  }, [tellViewing]);
+  useEffect(() => () => {
+    if (viewingTimer.current) clearInterval(viewingTimer.current);
+  }, []);
+  // A reconnect is a new Mac, or one that may have forgotten.
+  useEffect(() => {
+    if (daemonOnline && viewingRef.current.length > 0) tellViewing();
+  }, [daemonOnline, tellViewing]);
+
   // A phone spends most of its life asleep. Reconnect the moment it wakes,
   // rather than waiting out a backoff the user is watching.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) => {
+      // Off screen in the background, back on when it returns.
+      if (viewingRef.current.length > 0 && (next === "active" || next === "background")) tellViewing();
       if (next !== "active") return;
       clientRef.current?.poke();
       // Notifications may have just been turned on in Settings.
@@ -1225,7 +1292,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       catchUpOpenThreadsRef.current();
     });
     return () => subscription.remove();
-  }, [fetchPushToken]);
+  }, [fetchPushToken, tellViewing]);
 
   // The folder filter reads from a different place than the status board.
   // Discovery streams what is running; a folder's list is fetched, because a
@@ -1286,7 +1353,12 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
     if (daemonOnline && folderFilterRef.current) loadFolderSessions(folderFilterRef.current);
   }, [daemonOnline, loadFolderSessions]);
 
-  const liveSessions = useMemo(() => sessions.filter(session => !isHidden(session, dismissals)), [sessions, dismissals]);
+  // Side chats are listed by their thread, and a session another agent took
+  // over by the session it became.
+  const liveSessions = useMemo(
+    () => sessions.filter((session) => !isHidden(session, dismissals) && !isHiddenFromLists(session)),
+    [sessions, dismissals],
+  );
   const visibleSessions = useMemo(() => {
     if (!folderFilter) {
       return liveSessions;
@@ -1302,7 +1374,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         merged.push(session);
       }
     }
-    return merged.filter((session) => !isHidden(session, dismissals));
+    return merged.filter((session) => !isHidden(session, dismissals) && !isHiddenFromLists(session));
   }, [sessions, liveSessions, folderSessions, folderFilter, folderRoot, dismissals]);
 
   // Moving through a form, or closing its question: sent for the question on
@@ -1484,7 +1556,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 		}
       },
 
-      sendMessage(sessionId, text, uploadIds) {
+      sendMessage(sessionId, text, uploadIds, references) {
         const clientId = `send-${newFrameId()}`;
         const draftScope = credentials ? draftNamespace(credentials) : undefined;
         // Kept past the Mac's acknowledgement when the agent will not show the
@@ -1499,7 +1571,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         );
         const knownUserMessageIds = retainUntilTranscript
           ? (messagesRef.current[sessionId] ?? [])
-              .filter((message) => message.role === "user" && message.text === text)
+              .filter((message) => message.role === "user" && splitSentContext(message.text ?? "").text === text)
               .map((message) => message.id)
           : undefined;
         setPending((current) => [
@@ -1521,6 +1593,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           text,
           clientId,
           ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
         });
         if (!sent) {
           setPending((current) =>
@@ -1890,6 +1963,28 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
 
+      setViewing,
+
+      switchAgent(sessionId, kind, text, uploadIds, references) {
+        return relatedSession({
+          type: "switch_agent", sessionId, kind, text,
+          ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
+        });
+      },
+
+      startSideChat(sessionId, question, uploadIds, references) {
+        return relatedSession({
+          type: "start_side_chat", sessionId, text: question,
+          ...(uploadIds && uploadIds.length > 0 ? { uploadIds } : {}),
+          ...(references && references.length > 0 ? { references } : {}),
+        });
+      },
+
+      forkSession(sessionId) {
+        return relatedSession({ type: "fork_session", sessionId, text: "" });
+      },
+
       setAgentAlerts(sessionId, on) {
         // The answer is the session as changed, which every app also hears.
         return new Promise<string | null>((resolve) => {
@@ -2102,7 +2197,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
         });
       },
     }),
-    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
+    [signIn, signOut, pushActive, scope, ready, credentials, sealed, connection, daemonOnline, daemonInfo, lastSeenAt, sessions, liveSessions, visibleSessions, messages, pageState, pending, actions, dismissals, folderFilter, folderRoot, folderLoading, setFolderFilter, folderSessions, foundSessions, stateFilter, notifyPrefs, attach, settleServerRequest, settleWorkspaceRequest, settleLaunchRequest, relatedSession, setViewing, resumeSessionOnce, registerPushToken, clearLaunchRequests, clearWorkspaceRequests, settleAskRequest, prefs, prefsOutdated],
   );
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
