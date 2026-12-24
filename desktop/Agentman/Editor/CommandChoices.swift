@@ -100,7 +100,7 @@ struct CommandChoices: Codable, Equatable, Sendable {
     static let key = "projectCommands"
     /// Under tests, not the app's own settings.
     nonisolated(unsafe) static var defaults: UserDefaults = AgentmanApp.underTests
-        ? UserDefaults(suiteName: "agentman-tests-commands")! : .standard
+        ? UserDefaults(suiteName: "agentman-tests-commands-\(getpid())")! : .standard
 
     static func read(_ project: String) -> CommandChoices {
         guard let data = defaults.dictionary(forKey: key)?[project] as? Data else { return CommandChoices() }

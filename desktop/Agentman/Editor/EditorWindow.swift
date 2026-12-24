@@ -405,6 +405,8 @@ struct EditorWindow: View {
             }
             .padding(.leading, -4)
             Spacer(minLength: 8)
+            CommandBox(store: store)
+                .padding(.trailing, 2)
             HStack(spacing: 2) {
                 SideButton(.panelBottom, help: store.showTerminal ? "Hide terminal (⌃`)" : "Show terminal (⌃`)", width: 28) {
                     store.showTerminal.toggle()
@@ -451,6 +453,11 @@ struct EditorWindow: View {
                 return nil
             }
             guard event.window === store.window else { return event }
+            // The user's own keys for a command.
+            if event.type == .keyDown, let keys = CommandShortcut(event), let command = store.commands.command(for: keys) {
+                if !event.isARepeat { store.run(command) }
+                return nil
+            }
             // ⌃Tab and ⌃⇧Tab go through the tabs, as in a browser.
             if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
                 store.showTab(flags.contains(.shift) ? -1 : 1)

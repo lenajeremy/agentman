@@ -1050,6 +1050,13 @@ final class EditorStore {
         show(session, replacing: old)
     }
 
+    /// Brings a command's tab to the front, to be typed in.
+    func showTab(of session: TerminalSession) {
+        session.staysOutOfTheWay = false
+        activeTerminalID = splits.first { $0.value == session.id }?.key ?? session.id
+        if !showTerminal { showTerminal = true }
+    }
+
     /// Brings a command's tab to the front, leaving the keyboard where it is
     /// unless that is in a terminal.
     private func show(_ session: TerminalSession, replacing old: TerminalSession? = nil) {
