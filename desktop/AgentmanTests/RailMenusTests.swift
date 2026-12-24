@@ -15,11 +15,11 @@ final class RailMenusTests: XCTestCase {
         hover.show("api")
         hover.overCard(true)
         // The menu is a window of its own: the pointer leaves the list for it.
-        hover.menu(open: true)
+        hover.menu("options", open: true)
         hover.overCard(false)
         wait(400)
         XCTAssertEqual(hover.shown, "api", "Kept while its menu is open")
-        hover.menu(open: false)
+        hover.menu("options", open: false)
         wait(400)
         XCTAssertNil(hover.shown, "Gone once the menu has closed, the pointer elsewhere")
     }
@@ -27,10 +27,31 @@ final class RailMenusTests: XCTestCase {
     func testAMenuOpenKeepsOtherTilesFromTakingTheList() {
         let hover = RailHover()
         hover.show("api")
-        hover.menu(open: true)
+        hover.menu("options", open: true)
         hover.overTile("docs", true)
         wait(300)
         XCTAssertEqual(hover.shown, "api")
+    }
+
+    func testAMenuOverAnotherHoldsTheListUntilItCloses() {
+        let hover = RailHover()
+        hover.show("api")
+        hover.menu("options", open: true)
+        // A right-click: the second is open before the first says it closed.
+        hover.menu("name", open: true)
+        hover.menu("options", open: false)
+        wait(400)
+        XCTAssertEqual(hover.shown, "api")
+        hover.menu("name", open: false)
+        wait(400)
+        XCTAssertNil(hover.shown)
+
+        // One from elsewhere, which says nothing here, holds nothing.
+        hover.show("api")
+        hover.menu("options", open: true)
+        hover.menu("options", open: false)
+        wait(400)
+        XCTAssertNil(hover.shown)
     }
 
     func testRenamingShowsTheProjectAndHoldsIt() {
@@ -50,7 +71,7 @@ final class RailMenusTests: XCTestCase {
     func testClosingForgetsTheNameAndTheMenu() {
         let hover = RailHover()
         hover.rename(.project("api"), in: "api")
-        hover.menu(open: true)
+        hover.menu("options", open: true)
         hover.close()
         XCTAssertNil(hover.shown)
         XCTAssertNil(hover.renaming)

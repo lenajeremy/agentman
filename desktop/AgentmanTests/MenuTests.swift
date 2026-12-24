@@ -276,6 +276,52 @@ final class MenuTests: XCTestCase {
         try png.write(to: file)
         window.orderOut(nil)
     }
+
+    // MARK: - One menu after another
+
+    private final class Switch: ObservableObject { @Published var open = false }
+
+    private struct Button: View {
+        @ObservedObject var state: Switch
+        var body: some View {
+            DropMenu(open: $state.open) { Text("Options").frame(width: 90, height: 28) } content: { Text("One") }
+                .frame(width: 300, height: 200)
+        }
+    }
+
+    /// A right-click closes the button's menu and opens another at once. The
+    /// button hears of the first only after, and used to close the second.
+    func testAMenuOpenedOverAnotherStaysOpen() throws {
+        let menus = MenuPanelPresenter.shared, state = Switch()
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Button(state: state))
+        window.orderFront(nil)
+        defer { menus.dismiss(); window.close() }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+        settle()
+        state.open = true
+        settle()
+        XCTAssertTrue(menus.isOpen, "The button's own")
+
+        var closed = false
+        menus.dismiss(notify: true)
+        menus.showContextMenu(at: NSPoint(x: 300, y: 300), in: window, onClose: { closed = true }, header: { EmptyView() }, content: { Text("Two") })
+        settle()
+        XCTAssertFalse(state.open)
+        XCTAssertTrue(menus.isOpen, "The second is still there")
+        XCTAssertFalse(closed)
+
+        menus.dismiss(notify: true)
+        XCTAssertTrue(closed)
+        // And the button still closes its own.
+        state.open = true
+        settle()
+        XCTAssertTrue(menus.isOpen)
+        state.open = false
+        settle()
+        XCTAssertFalse(menus.isOpen)
+    }
 }
 
 private struct MenuShowcaseCanvas: View {
@@ -397,51 +443,5 @@ private struct MenuShowcaseCanvas: View {
             }
             .padding(32)
         }
-    }
-
-    // MARK: - One menu after another
-
-    private final class Switch: ObservableObject { @Published var open = false }
-
-    private struct Button: View {
-        @ObservedObject var state: Switch
-        var body: some View {
-            DropMenu(open: $state.open) { Text("Options").frame(width: 90, height: 28) } content: { Text("One") }
-                .frame(width: 300, height: 200)
-        }
-    }
-
-    /// A right-click closes the button's menu and opens another at once. The
-    /// button hears of the first only after, and used to close the second.
-    func testAMenuOpenedOverAnotherStaysOpen() throws {
-        let menus = MenuPanelPresenter.shared, state = Switch()
-        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Button(state: state))
-        window.orderFront(nil)
-        defer { menus.dismiss(); window.close() }
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
-        settle()
-        state.open = true
-        settle()
-        XCTAssertTrue(menus.isOpen, "The button's own")
-
-        var closed = false
-        menus.dismiss(notify: true)
-        menus.showContextMenu(at: NSPoint(x: 300, y: 300), in: window, onClose: { closed = true }, header: { EmptyView() }, content: { Text("Two") })
-        settle()
-        XCTAssertFalse(state.open)
-        XCTAssertTrue(menus.isOpen, "The second is still there")
-        XCTAssertFalse(closed)
-
-        menus.dismiss(notify: true)
-        XCTAssertTrue(closed)
-        // And the button still closes its own.
-        state.open = true
-        settle()
-        XCTAssertTrue(menus.isOpen)
-        state.open = false
-        settle()
-        XCTAssertFalse(menus.isOpen)
     }
 }

@@ -238,7 +238,9 @@ final class RailHover {
     private(set) var renaming: Renaming?
     @ObservationIgnored private var overTile: ProjectGroup.ID?
     @ObservationIgnored private var onCard = false
-    @ObservationIgnored private var menuOpen = false
+    /// The menus open, by what they are of: one opening over another is open
+    /// before the first says it has closed.
+    @ObservationIgnored private var menus: Set<String> = []
     @ObservationIgnored private var change: Task<Void, Never>?
 
     enum Renaming: Equatable {
@@ -247,7 +249,7 @@ final class RailHover {
     }
 
     /// Something in the list has the user's attention.
-    private var held: Bool { menuOpen || renaming != nil }
+    private var held: Bool { !menus.isEmpty || renaming != nil }
 
     func overTile(_ id: ProjectGroup.ID, _ inside: Bool) {
         if inside {
@@ -277,9 +279,12 @@ final class RailHover {
     }
 
     /// A menu from the list, or from a tile, opened or closed.
-    func menu(open: Bool) {
-        menuOpen = open
-        if !open { closeLater() }
+    func menu(_ of: String, open: Bool) {
+        if open {
+            menus.insert(of)
+        } else if menus.remove(of) != nil {
+            closeLater()
+        }
     }
 
     /// A name to type in the list, with the project it is in showing.
@@ -299,7 +304,7 @@ final class RailHover {
         change?.cancel()
         shown = nil
         onCard = false
-        menuOpen = false
+        menus = []
         renaming = nil
     }
 
@@ -351,8 +356,8 @@ struct ProjectRailTile: View {
         // would cover.
         .agentContextMenu(width: ProjectMenu.width, onOpen: {
             hover.close()
-            hover.menu(open: true)
-        }, onClose: { hover.menu(open: false) }) {
+            hover.menu("tile " + group.id, open: true)
+        }, onClose: { hover.menu("tile " + group.id, open: false) }) {
             menu.header
         } content: {
             menu.content
@@ -452,8 +457,8 @@ private struct ProjectPopover: View {
             .padding(.leading, 8)
             .padding(.bottom, 6)
             .contentShape(Rectangle())
-            .agentContextMenu(width: ProjectMenu.width, onOpen: { hover.menu(open: true) },
-                              onClose: { hover.menu(open: false) }) {
+            .agentContextMenu(width: ProjectMenu.width, onOpen: { hover.menu("name", open: true) },
+                              onClose: { hover.menu("name", open: false) }) {
                 menu.header
             } content: {
                 menu.content
@@ -473,10 +478,7 @@ private struct ProjectPopover: View {
         }
         .padding(10)
         .frame(width: 270)
-        .onChange(of: menuOpen) { _, open in
-            // Closed by a right-click, another menu has already taken its place.
-            if open || !MenuPanelPresenter.shared.isOpen { hover.menu(open: open) }
-        }
+        .onChange(of: menuOpen) { _, open in hover.menu("options", open: open) }
     }
 
     @ViewBuilder private func row(_ session: Session) -> some View {
@@ -509,8 +511,8 @@ private struct ProjectPopover: View {
                     TaskMark(session: session)
                 }
             }
-            .agentContextMenu(width: AgentMenu.width, onOpen: { hover.menu(open: true) },
-                              onClose: { hover.menu(open: false) }) {
+            .agentContextMenu(width: AgentMenu.width, onOpen: { hover.menu(session.id, open: true) },
+                              onClose: { hover.menu(session.id, open: false) }) {
                 menu.header
             } content: {
                 menu.content
