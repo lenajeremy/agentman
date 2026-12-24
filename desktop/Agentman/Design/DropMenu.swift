@@ -44,6 +44,12 @@ final class MenuNavigationModel {
     var pressedID: UUID? = nil
     var openSubmenuID: UUID? = nil
     var initialHighlightIndex: Int? = nil
+    /// What was typed with the menu open, for one that finds by typing; nil
+    /// in one that doesn't, and there keys go on to the window.
+    var typed: String? = nil
+    /// Counts moves made with the arrows, for a list that scrolls to follow
+    /// them, and not the pointer.
+    private(set) var keyMoves = 0
     private var appliedInitialHighlight = false
     private var items: [UUID: MenuRegisteredItem] = [:]
 
@@ -92,9 +98,13 @@ final class MenuNavigationModel {
         appliedInitialHighlight = true
     }
 
+    /// The first row lit, once the rows left after typing are in place.
+    func selectFirst() { activeID = orderedEnabledItems.first?.id }
+
     func moveSelection(delta: Int) {
         let ordered = orderedEnabledItems
         guard !ordered.isEmpty else { return }
+        defer { keyMoves += 1 }
         if let activeID, let idx = ordered.firstIndex(where: { $0.id == activeID }) {
             let next = (idx + delta + ordered.count) % ordered.count
             self.activeID = ordered[next].id
@@ -335,7 +345,7 @@ final class MenuPanelPresenter {
             isContextMenu: isContextMenu
         )
 
-        let panel = makePanel(frame: frame, appearance: window.effectiveAppearance, hosting: hosting)
+        let panel = makePanel(over: window, frame: frame, appearance: window.effectiveAppearance, hosting: hosting)
         window.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
 
@@ -465,7 +475,7 @@ final class MenuPanelPresenter {
             visibleScreen: visibleScreen
         )
 
-        let panel = makePanel(frame: frame, appearance: root.panel.appearance ?? window.effectiveAppearance, hosting: hosting)
+        let panel = makePanel(over: window, frame: frame, appearance: root.panel.appearance ?? window.effectiveAppearance, hosting: hosting)
         root.panel.addChildWindow(panel, ordered: .above)
         panel.orderFront(nil)
 
@@ -551,7 +561,8 @@ final class MenuPanelPresenter {
         sub.panel.setFrame(newFrame, display: true)
     }
 
-    private func makePanel(frame: CGRect, appearance: NSAppearance?, hosting: NSHostingView<AnyView>) -> FloatingMenuPanel {
+    /// As opaque as the window it is over: a test's is never seen.
+    private func makePanel(over window: NSWindow, frame: CGRect, appearance: NSAppearance?, hosting: NSHostingView<AnyView>) -> FloatingMenuPanel {
         let panel = FloatingMenuPanel(
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -568,6 +579,7 @@ final class MenuPanelPresenter {
         panel.acceptsMouseMovedEvents = true
         panel.appearance = appearance
         panel.contentView = hosting
+        panel.alphaValue = window.alphaValue
         return panel
     }
 
@@ -635,7 +647,9 @@ final class MenuPanelPresenter {
 
         switch event.keyCode {
         case 53: // Escape
-            if submenu != nil {
+            if submenu == nil, root.nav.typed?.isEmpty == false {
+                root.nav.typed = ""
+            } else if submenu != nil {
                 closeSubmenu()
             } else {
                 dismiss(notify: true)
@@ -667,7 +681,17 @@ final class MenuPanelPresenter {
             }
             return nil
         default:
-            return event
+            guard submenu == nil, let typed = root.nav.typed else { return event }
+            let flags = event.modifierFlags.intersection([.command, .control, .option])
+            if event.keyCode == 51 { // Delete, and with ⌘ or ⌥ all of it
+                root.nav.typed = flags.isEmpty ? String(typed.dropLast()) : ""
+                return nil
+            }
+            guard !flags.contains(.command), !flags.contains(.control), let characters = event.characters,
+                  !characters.isEmpty, characters.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F && !(0xF700...0xF8FF).contains($0.value) })
+            else { return event }
+            root.nav.typed = typed + characters
+            return nil
         }
     }
 

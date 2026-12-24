@@ -9,6 +9,7 @@
 
 import * as monaco from 'monaco-core'
 import * as gitdiff from './gitdiff'
+import * as output from './output'
 import * as lsp from './lsp'
 import * as syntax from './syntax'
 import * as vim from './vim'
@@ -33,6 +34,9 @@ interface Theme {
   dark: boolean
   colors: Record<string, string>
   syntax: syntax.Syntax
+  /** What a run printed, and the terminal's 16 colours (output.ts). */
+  run?: Record<string, string>
+  ansi?: string[]
 }
 
 interface Open {
@@ -154,6 +158,7 @@ function makePane(): Pane {
   })
   created.onContextMenu((e) => contextMenu(pane, e))
   gitdiff.install(created)
+  output.install(created, post)
   title.addEventListener('mousedown', (e) => {
     e.preventDefault()
     if (e.target === close) {
@@ -330,7 +335,7 @@ function isAppKey(e: KeyboardEvent): boolean {
   if (e.ctrlKey && !e.metaKey) return key === '`' || e.code === 'Backquote'
   if (!e.metaKey || e.ctrlKey) return false
   if (e.shiftKey && !e.altKey) return ['e', 'f', 'v'].includes(key)
-  return ['s', 'p', 'k', 'n', 'o', 'w', 'l', 'i', 'b', ',', '=', '+', '-', '0', '\\'].includes(key)
+  return ['s', 'p', 'k', 'n', 'o', 'w', 'l', 'i', 'b', 'r', ',', '=', '+', '-', '0', '\\'].includes(key)
 }
 
 /** Set after Ctrl-W in Vim's normal mode: the next key says where to go. */
@@ -485,6 +490,7 @@ const agentman = {
       document.body.style.setProperty('--text', colors['editor.foreground'] ?? '')
       document.body.style.setProperty('--faint', colors['editorLineNumber.foreground'] ?? '')
       gitdiff.setColors(colors)
+      output.setColors(settings.theme.run ?? {}, settings.theme.ansi ?? [])
     }
     if (settings.fontSize) {
       fontSize = settings.fontSize
@@ -536,6 +542,7 @@ const agentman = {
     }
     lsp.detach(open.model)
     gitdiff.detach(open.model)
+    output.detach(open.model)
     open.model.dispose()
     docs.delete(id)
   },
@@ -577,6 +584,13 @@ const agentman = {
   setBase(id: string, text: string | null) {
     const open = docs.get(id)
     if (open) gitdiff.setBase(open.model, text)
+  },
+
+  /** The line a file's ▶ goes beside, whether it is running, and what its
+   * last run printed. */
+  setRun(id: string, line: number | null, running: boolean, shown: output.Output | null) {
+    const open = docs.get(id)
+    if (open) output.set(open.model, id, line, running, shown)
   },
 
   setOptions(id: string, tabSize: number, insertSpaces: boolean) {

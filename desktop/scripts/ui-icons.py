@@ -66,6 +66,15 @@ ICONS: dict[str, tuple[str, str | None]] = {
     "reload": ("arrow-clockwise", None),
     "plus": ("plus", None),
     "close": ("x", None),
+    # Commands
+    "play": ("play", None),
+    "stop": ("stop", None),
+    "flask": ("flask", None),
+    "hammer": ("hammer", None),
+    "database": ("database", None),
+    "package": ("package", None),
+    "rocket": ("rocket-launch", None),
+    "broom": ("broom", None),
     # Messaging, files & tools
     "sideChat": ("chat-circle-text", None),
     "newChat": ("note-pencil", None),

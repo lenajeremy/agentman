@@ -405,6 +405,8 @@ struct EditorWindow: View {
             }
             .padding(.leading, -4)
             Spacer(minLength: 8)
+            CommandBox(store: store)
+                .padding(.trailing, 2)
             HStack(spacing: 2) {
                 SideButton(.panelBottom, help: store.showTerminal ? "Hide terminal (⌃`)" : "Show terminal (⌃`)", width: 28) {
                     store.showTerminal.toggle()
@@ -451,6 +453,11 @@ struct EditorWindow: View {
                 return nil
             }
             guard event.window === store.window else { return event }
+            // The user's own keys for a command.
+            if event.type == .keyDown, let keys = CommandShortcut(event), let command = store.commands.command(for: keys) {
+                if !event.isARepeat { store.run(command) }
+                return nil
+            }
             // ⌃Tab and ⌃⇧Tab go through the tabs, as in a browser.
             if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
                 store.showTab(flags.contains(.shift) ? -1 : 1)
@@ -587,6 +594,7 @@ private struct TabStrip: View {
         }
         }
             Spacer(minLength: 0)
+            if let file = store.runnableFile { RunFileButton(store: store, document: file) }
             if store.active != nil {
                 SideButton(.columns, help: "Split editor (⌘\\)", width: 28) { store.split() }
                     .disabled(store.panes.count >= EditorStore.maxPanes)
@@ -606,6 +614,55 @@ private struct TabStrip: View {
                 Button("Close Others") { store.closeOthers(than: active) }
             }
         }
+    }
+}
+
+/// ▶ at the end of the tabs: runs the file in front, and stops it while it
+/// runs.
+private struct RunFileButton: View {
+    let store: EditorStore
+    let document: EditorDocument
+    /// Running for long enough to stop: most are over in a blink.
+    @State private var stops: UUID?
+
+    var body: some View {
+        let run = store.run(of: document)
+        let running = run?.isRunning == true ? run?.id : nil
+        Group {
+            if let running, stops == running {
+                Button { store.stopFile(document) } label: { StopSquare(size: 10).opacity(run?.stopping == false ? 1 : 0.45) }
+                    .buttonStyle(SideButtonStyle(width: 28))
+                    .help("Stop \(document.name)")
+                    .accessibilityLabel("Stop \(document.name)")
+            } else {
+                SideButton(.play, help: "Run \(document.name) (⌘R)", width: 28) { Task { await store.runFile(document) } }
+            }
+        }
+        .task(id: running) {
+            guard let running, stops != running else { return }
+            if (run?.elapsed ?? 0) < 0.3 { try? await Task.sleep(for: .milliseconds(300)) }
+            if !Task.isCancelled { stops = running }
+        }
+    }
+}
+
+/// Keeps up with whether each file showing can be run, a moment after the
+/// last edit. Apart from the views, so typing redraws none of them.
+private struct RunnableWatch: View {
+    let store: EditorStore
+    let document: EditorDocument
+
+    private struct Key: Equatable {
+        let path: String
+        let edits: Int
+    }
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .task(id: Key(path: document.path, edits: document.edits)) {
+                if document.runnable != nil || document.edits > 1 { try? await Task.sleep(for: .milliseconds(300)) }
+                if !Task.isCancelled { await store.updateRunnable(document) }
+            }
     }
 }
 
@@ -873,6 +930,11 @@ private struct EditorPanes: View {
                 fontSize: fontSize,
                 vim: vim
             )
+            .background {
+                ForEach(store.documents.filter { document in store.panes.contains { $0 == document.id } }) {
+                    RunnableWatch(store: store, document: $0)
+                }
+            }
         }
     }
 }
@@ -1615,6 +1677,10 @@ struct WindowReader: NSViewRepresentable {
     }
 }
 
+private extension NSEvent {
+    var isRepeat: Bool { type == .keyDown && isARepeat }
+}
+
 /// The editor's menu commands.
 struct EditorCommands: Commands {
     @FocusedValue(\.editorStore) private var editor
@@ -1689,6 +1755,18 @@ struct EditorCommands: Commands {
             .disabled(editor == nil)
         }
         CommandMenu("Editor") {
+            Button("Run This File") {
+                // Held down, it runs once.
+                guard let editor, NSApp.currentEvent?.isRepeat != true else { return }
+                Task {
+                    guard let file = editor.active, editor.reviewPath == nil, editor.workspaceTab == nil, await editor.runFile(file) else {
+                        return NSSound.beep()
+                    }
+                }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(editor == nil)
+            Divider()
             Button("Toggle Markdown Preview") { editor?.togglePreview() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(editor?.active?.isMarkdown != true)

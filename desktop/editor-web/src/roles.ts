@@ -175,9 +175,9 @@ export interface RoleToken {
 export const LONGEST_LINE = 10_000
 
 /** A line's tokens by role, and the grammar's state after it. */
-export function tokenizeLine(grammar: ReturnType<HighlighterCore['getLanguage']>, line: string, stack: StateStack): { tokens: RoleToken[]; stack: StateStack } {
+export function tokenizeLine(grammar: ReturnType<HighlighterCore['getLanguage']>, line: string, stack: StateStack, milliseconds = 200): { tokens: RoleToken[]; stack: StateStack } {
   if (line.length > LONGEST_LINE) return { tokens: [{ start: 0, role: '' }], stack }
-  const result = grammar.tokenizeLine2(line, stack, 200)
+  const result = grammar.tokenizeLine2(line, stack, milliseconds)
   const tokens: RoleToken[] = []
   const data = result.tokens
   for (let i = 0; i < data.length; i += 2) {

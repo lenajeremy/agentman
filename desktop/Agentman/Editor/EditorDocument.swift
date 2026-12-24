@@ -18,8 +18,12 @@ final class EditorDocument: Identifiable {
     private(set) var url: URL
     private(set) var kind: Kind = .text
     /// The text as edited; the text view writes it on every change.
-    var text = ""
+    var text = "" { didSet { edits &+= 1 } }
+    /// Counts changes to the text, however they came.
+    private(set) var edits = 0
     private(set) var saved = ""
+    /// How to run it by itself, when it can be.
+    var runnable: FileRun?
     /// Bumped whenever the text is replaced from outside the text view, by a
     /// reload from disk or a revert, so the view takes the new text.
     private(set) var revision = 0
@@ -235,6 +239,14 @@ final class EditorDocument: Identifiable {
     func keepMine() {
         changedOnDisk = false
         modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    /// Asked to run, but what is on disk is not what is here.
+    func sayNotRun() {
+        guard problem == nil else { return }
+        problem = deletedOnDisk
+            ? "\(name) wasn't run. It was deleted on disk: save it to put it back, then run it."
+            : "\(name) wasn't run. It changed on disk while you were editing it: choose which version to keep, then run it."
     }
 
     /// Looks at the file on disk: one without unsaved edits follows it,

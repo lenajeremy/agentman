@@ -11,7 +11,7 @@ async function roles(language: string, source: string): Promise<Map<string, stri
   const found = new Map<string, string>()
   let stack = INITIAL
   for (const line of source.split('\n')) {
-    const result = tokenizeLine(grammar, line, stack)
+    const result = tokenizeLine(grammar, line, stack, 0)
     stack = result.stack
     result.tokens.forEach((token, i) => {
       const end = result.tokens[i + 1]?.start ?? line.length
@@ -142,7 +142,7 @@ async function lines(language: string, source: string[]): Promise<string[]> {
   const grammar = core.getLanguage(language)
   let stack = INITIAL
   return source.map((line) => {
-    const result = tokenizeLine(grammar, line, stack)
+    const result = tokenizeLine(grammar, line, stack, 0)
     stack = result.stack
     return result.tokens.map((token, i) => `${line.slice(token.start, result.tokens[i + 1]?.start)}‹${token.role}›`).join('')
   })

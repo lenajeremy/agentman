@@ -701,6 +701,7 @@ final class EditorStore {
             closedTabs.removeAll { $0 == document.path }
             closedTabs.append(document.path)
             if closedTabs.count > 30 { closedTabs.removeFirst() }
+            if fileRuns[FileRun.id(document.path)] != nil { endRun(FileRun.id(document.path)) }
         }
         // A split that showed it shows another file, one no split shows,
         // or, with none left to show, closes.
@@ -992,6 +993,203 @@ final class EditorStore {
         if !showTerminal { showTerminal = true }
     }
 
+    // MARK: - Commands
+
+    /// The commands the project has, and the ones the user added.
+    @ObservationIgnored private(set) lazy var commands = ProjectCommands(root: root)
+
+    /// The commands whose last run is on its way out, to start again after.
+    private(set) var startingAgain: Set<String> = []
+
+    /// A command's tab, there from its first run until it is closed.
+    func tab(of command: String) -> TerminalSession? { terminals.first { $0.run?.command.id == command } ?? fileRuns[command] }
+
+    /// Runs one of the project's commands in its own tab, with every open
+    /// file saved first. One that is running is stopped, and starts again
+    /// once all of it is gone: a server's port is free by then.
+    func run(_ command: ProjectCommand) {
+        guard !startingAgain.contains(command.id) else { return }
+        saveForRunning()
+        if command.isFile, let document = documents.first(where: { FileRun.id($0.path) == command.id && !$0.readOnly }),
+           document.isDirty || document.deletedOnDisk {
+            // What is on disk is not what is on screen: running it would
+            // answer for other code. A failed save has said why itself.
+            document.sayNotRun()
+            return
+        }
+        guard let old = tab(of: command.id), let run = old.run, run.isRunning || run.group != nil else {
+            return start(command, in: tab(of: command.id))
+        }
+        if !command.isFile { show(old) }
+        startingAgain.insert(command.id)
+        Task {
+            await run.stopped()
+            // Stopped or closed meanwhile: not wanted after all.
+            guard startingAgain.remove(command.id) != nil, tab(of: command.id)?.id == old.id else { return }
+            start(command, in: old)
+        }
+    }
+
+    func stop(_ command: ProjectCommand) { stop(command.id) }
+
+    /// Stops a run, and the one waiting to take its place.
+    private func stop(_ id: String) {
+        startingAgain.remove(id)
+        tab(of: id)?.run?.stop()
+    }
+
+    /// Starts a command in a new tab, or in place of its last run.
+    private func start(_ command: ProjectCommand, in old: TerminalSession?) {
+        let run = CommandRun(command)
+        if command.opensPage {
+            run.onPage = { [weak run] page in
+                Task {
+                    guard await LocalPage.answers(page, while: { run?.isRunning == true }), let page = run?.page else { return }
+                    LocalPage.open(page)
+                }
+            }
+        }
+        // The text view from before Monaco has nowhere to show it.
+        let underCode = command.isFile && !MonacoView.legacy
+        if underCode { run.onOutput = { [weak self, weak run] in if let run { self?.showOutput(of: run) } } }
+        let session = TerminalSession(project: root, run: run)
+        if underCode, !terminals.contains(where: { $0.id == old?.id }) {
+            fileRuns[command.id] = session
+            old?.terminate()
+            return showOutput(of: run)
+        }
+        if let old, let index = terminals.firstIndex(where: { $0.id == old.id }) {
+            terminals[index] = session
+            // A shell beside it stays there.
+            if let right = splits.removeValue(forKey: old.id) { splits[session.id] = right }
+            if let left = splits.first(where: { $0.value == old.id })?.key { splits[left] = session.id }
+            old.terminate()
+        } else {
+            terminals.append(session)
+        }
+        guard underCode else { return show(session, replacing: old) }
+        // In front in the terminal panel, it stays in front there.
+        if let old, activeTerminalID == old.id { select(session, replacing: old) }
+        showOutput(of: run)
+    }
+
+    // MARK: - Running a file
+
+    /// The runs of files, whose output shows under their code. The terminal
+    /// panel has one only once it is asked for there.
+    private(set) var fileRuns: [String: TerminalSession] = [:]
+
+    /// A file's last run, while its output is still there.
+    func run(of document: EditorDocument) -> CommandRun? { tab(of: FileRun.id(document.path))?.run }
+
+    /// The file ▶ and ⌘R run: the one in front, while its code is.
+    var runnableFile: EditorDocument? {
+        guard reviewPath == nil, workspaceTab == nil, let active, active.kind == .text, active.runnable != nil else { return nil }
+        return active
+    }
+
+    /// Runs a file by itself, saved first, or runs it again. False when there
+    /// is nothing in it to run.
+    @discardableResult
+    func runFile(_ document: EditorDocument) async -> Bool {
+        // As it is now: `main` may have been typed a moment ago.
+        await updateRunnable(document)
+        guard let found = document.runnable, documents.contains(where: { $0.id == document.id }) else { return false }
+        if document.previewing { document.previewing = false }
+        run(found.command)
+        return true
+    }
+
+    func stopFile(_ document: EditorDocument) { stop(FileRun.id(document.path)) }
+
+    /// Takes a run's output away from under the code.
+    func clearOutput(of document: EditorDocument) {
+        endRun(FileRun.id(document.path))
+        monaco?.showRun(of: document)
+    }
+
+    /// Moves a run to the terminal panel, to type in or to read all of.
+    func showRunInTerminal(_ document: EditorDocument) {
+        guard let session = tab(of: FileRun.id(document.path)) else { return }
+        if fileRuns.removeValue(forKey: FileRun.id(document.path)) != nil { terminals.append(session) }
+        showTab(of: session)
+    }
+
+    private func endRun(_ id: String) {
+        if let session = fileRuns.removeValue(forKey: id) {
+            session.run?.onOutput = nil
+            session.terminate()
+        } else {
+            // Its tab in the terminal panel stays, for the user to close.
+            tab(of: id)?.run?.cleared = true
+        }
+    }
+
+    private func showOutput(of run: CommandRun) {
+        guard let document = documents.first(where: { FileRun.id($0.path) == run.command.id && !$0.readOnly }) else { return }
+        monaco?.showRun(of: document)
+    }
+
+    /// Looks again at whether a file can be run, and how.
+    func updateRunnable(_ document: EditorDocument) async {
+        let (path, text, root) = (document.path, document.text, root)
+        let can = document.kind == .text && !document.readOnly
+        let found = can ? await Task.detached(priority: .userInitiated) { FileRunner.find(path, text: text, in: root) }.value : nil
+        guard document.path == path else { return }
+        let changed = document.runnable != found
+        if changed { document.runnable = found }
+        // One whose file was closed or renamed has nowhere to show.
+        for id in fileRuns.keys where !documents.contains(where: { FileRun.id($0.path) == id }) { endRun(id) }
+        if changed { monaco?.showRun(of: document) }
+    }
+
+    /// Opens a place a program named in its output: "main.go:12:3".
+    func open(place path: String, line: Int, column: Int, from document: EditorDocument) {
+        let folder = run(of: document)?.command.folder ?? ""
+        let places = path.hasPrefix("/") ? [URL(fileURLWithPath: path)] : [
+            root.appendingPathComponent(folder), root, document.url.deletingLastPathComponent(),
+        ].map { $0.appendingPathComponent(path).standardizedFileURL }
+        guard let url = places.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return NSSound.beep() }
+        open(fileAt: url)
+        if let active, active.url.standardizedFileURL.path == url.standardizedFileURL.path {
+            monaco?.reveal(active.id, line: line, column: column, length: 0)
+        }
+    }
+
+    /// Brings a command's tab to the front, to be typed in.
+    func showTab(of session: TerminalSession) {
+        session.staysOutOfTheWay = false
+        activeTerminalID = splits.first { $0.value == session.id }?.key ?? session.id
+        if !showTerminal { showTerminal = true }
+    }
+
+    /// Brings a command's tab to the front, leaving the keyboard where it is
+    /// unless that is in a terminal.
+    private func show(_ session: TerminalSession, replacing old: TerminalSession? = nil) {
+        select(session, replacing: old)
+        if !showTerminal { showTerminal = true }
+    }
+
+    private func select(_ session: TerminalSession, replacing old: TerminalSession?) {
+        let hadKeyboard = (terminals + [old].compactMap { $0 }).contains { $0.view.window?.firstResponder === $0.view }
+        session.staysOutOfTheWay = !hadKeyboard
+        activeTerminalID = splits.first { $0.value == session.id }?.key ?? session.id
+    }
+
+    /// Saves what a command is about to read. A file that also changed on
+    /// disk is left for the user to settle: saving would lose the other's.
+    private func saveForRunning() {
+        for document in documents where document.isDirty && !document.readOnly && !document.changedOnDisk && !document.deletedOnDisk {
+            document.save()
+        }
+    }
+
+    /// The code is not as it was when these ended, so their ticks and
+    /// crosses go.
+    func codeChanged() {
+        for session in terminals + Array(fileRuns.values) { session.run?.codeChanged() }
+    }
+
     func closeTerminal(_ session: TerminalSession) {
         session.onExit = nil
         session.terminate()
@@ -1112,13 +1310,20 @@ final class EditorStore {
             // A changed file changed again (an agent editing it): stat off the
             // main thread so periodic polling never hitches scrolling.
             let markKeys = Array(marks.keys)
+            let ended = terminals.compactMap(\.run).filter { !$0.isRunning }
             let stamps = await Task.detached(priority: .utility) {
                 Dictionary(uniqueKeysWithValues: markKeys.map { ($0, EditorStore.fileStamp($0, in: root)) })
             }.value
             if stamps != changeStamps {
+                // A commit takes files off the list, and changes none.
+                let edited = stamps.contains { changeStamps[$0.key] != $0.value }
+                let names = Set(stamps.keys).union(changeStamps.keys).filter { stamps[$0] != changeStamps[$0] }
+                if names.contains(where: CommandFinder.reads) { Task { await commands.refresh() } }
                 changeStamps = stamps
                 changeRevision += 1
+                if edited { ended.filter(\.settled).forEach { $0.codeChanged() } }
             }
+            ended.forEach { $0.settled = true }
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }

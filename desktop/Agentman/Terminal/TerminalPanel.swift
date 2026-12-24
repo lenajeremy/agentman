@@ -51,7 +51,9 @@ struct TerminalPanel: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 2) {
-                    if let session = focused, session.exited {
+                    if let session = focused, let run = session.run {
+                        CommandControls(store: store, run: run)
+                    } else if let session = focused, session.exited {
                         Button { session.restart() } label: { EditorButtonLabel(title: "Restart", icon: "arrow.clockwise") }
                             .buttonStyle(EditorButtonStyle())
                             .fixedSize()
@@ -145,6 +147,54 @@ struct TerminalMove {
     }
 }
 
+/// Beside a command's tab: the page it serves, running it again, stopping it.
+private struct CommandControls: View {
+    let store: EditorStore
+    let run: CommandRun
+
+    var body: some View {
+        if let page = run.page {
+            PageLink(page: page)
+            Rectangle().fill(EditorInk.edge).frame(width: 1, height: 12).padding(.horizontal, 5)
+        }
+        EditorBarButton(help: run.isRunning ? "Stop and run again" : "Run again") {
+            store.run(store.commands.command(run.command.id) ?? run.command)
+        } label: {
+            VectorIcon(glyph: .reload, size: 13.5)
+        }
+        .disabled(store.startingAgain.contains(run.command.id))
+        if run.isRunning {
+            EditorBarButton(help: "Stop") { store.stop(run.command) } label: {
+                StopSquare(size: 10).opacity(run.stopping ? 0.45 : 1)
+            }
+            .disabled(run.stopping)
+        }
+    }
+
+    private struct PageLink: View {
+        let page: URL
+        @State private var hovering = false
+
+        var body: some View {
+            Button { LocalPage.open(page) } label: {
+                HStack(spacing: 5) {
+                    Text("Open \(LocalPage.label(page))").font(Fonts.sans(12, .medium)).lineLimit(1)
+                    VectorIcon(glyph: .arrowUpRight, size: 10).foregroundStyle(Palette.muted)
+                }
+                .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(hovering ? EditorInk.row.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .onHover { hovering = $0 }
+            .help(page.absoluteString)
+        }
+    }
+}
+
 private struct TerminalTab: View {
     let store: EditorStore
     let session: TerminalSession
@@ -156,10 +206,19 @@ private struct TerminalTab: View {
     @State private var hovering = false
 
     var body: some View {
-        Button { store.activeTerminalID = session.id } label: {
+        Button {
+            session.staysOutOfTheWay = false
+            store.activeTerminalID = session.id
+            // In front already, showing it changes nothing.
+            if active { session.takeKeyboard() }
+        } label: {
             HStack(spacing: 6) {
-                VectorIcon(glyph: split ? .columns : .terminal, size: 12)
-                    .foregroundStyle(active ? Palette.muted : Palette.faint)
+                if let run = session.run, !split {
+                    CommandMark(icon: run.command.icon, run: run, startingAgain: store.startingAgain.contains(run.command.id), size: 12)
+                } else {
+                    VectorIcon(glyph: split ? .columns : .terminal, size: 12)
+                        .foregroundStyle(active ? Palette.muted : Palette.faint)
+                }
                 Text(session.title)
                     .font(Fonts.sans(12, active ? .medium : .regular))
                     .foregroundStyle(active || hovering ? Palette.text : Palette.muted)
@@ -174,6 +233,8 @@ private struct TerminalTab: View {
         .buttonStyle(AsDrawnButtonStyle())
         .focusable(false)
         .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityValue(CommandMark.words(session.run) ?? "")
+        .help(session.run.map(\.command.command) ?? "")
         .overlay(alignment: .trailing) {
             if hovering || active {
                 CrossButton(help: split ? "Stop and close both" : "Stop and close", size: 18, action: close)
@@ -240,6 +301,7 @@ private struct TerminalHost: NSViewRepresentable {
             // started by the same click that shows the terminal isn't in one
             // yet a moment later, and the keyboard used to stay where it was
             // until the terminal was hidden and shown again.
+            if session.staysOutOfTheWay { return }
             host.wantsKeyboard = true
             DispatchQueue.main.async { host.takeKeyboardIfWanted() }
         }

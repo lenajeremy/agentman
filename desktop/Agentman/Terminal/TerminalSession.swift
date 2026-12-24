@@ -21,17 +21,41 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     /// What runs instead of a plain shell: an agent's terminal, attached to
     /// the tmux session it runs in. Closing this leaves the agent running.
     let command: [String]?
+    /// The project's command this tab is for, in place of a shell. Its tab
+    /// stays when it ends, with what it printed.
+    let run: CommandRun?
+    /// Shown without being given the keyboard: a command started from the
+    /// editor's bar leaves it in the code.
+    @ObservationIgnored var staysOutOfTheWay = false
     /// Fired when the shell process exits on its own (e.g. `exit` or Ctrl+D).
     @ObservationIgnored var onExit: (() -> Void)?
 
-    init(folder: URL, number: Int, command: [String]? = nil, title: String? = nil) {
+    convenience init(folder: URL, number: Int, command: [String]? = nil, title: String? = nil) {
+        let shell = (Self.shell as NSString).lastPathComponent
+        self.init(folder: folder, command: command, run: nil, title: title ?? (number > 1 ? "\(shell) \(number)" : shell))
+    }
+
+    /// A tab for one of the project's commands, started in its folder.
+    convenience init(project: URL, run: CommandRun) {
+        let folder = run.command.folder
+        self.init(folder: folder.isEmpty ? project : project.appendingPathComponent(folder), command: nil, run: run, title: run.command.title)
+    }
+
+    /// Puts the keyboard in the shell, in the window being used.
+    func takeKeyboard() {
+        let places = hosts.compactMap(\.container).filter { $0.window != nil && !$0.isHidden }
+        (places.last { $0.window?.isKeyWindow == true } ?? places.last(where: \.owns))?.bringHere()
+    }
+
+    private init(folder: URL, command: [String]?, run: CommandRun?, title: String) {
         self.folder = folder
         self.command = command
-        let shell = Self.shell
-        self.title = title ?? (number > 1 ? "\((shell as NSString).lastPathComponent) \(number)" : (shell as NSString).lastPathComponent)
+        self.run = run
+        self.title = title
         view = AgentmanTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 240))
         view.processDelegate = self
         view.onClear = { [weak self] in self?.clear() }
+        if let run { view.onOutput = { [weak run] in run?.read($0) } }
         start()
     }
 
@@ -51,8 +75,10 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
 
     /// The app's environment, with what a terminal says about itself, and
     /// without what would confuse a shell started outside tmux.
-    static var environment: [String] {
-        var values = ProcessInfo.processInfo.environment
+    static var environment: [String] { environment(ProcessInfo.processInfo.environment) }
+
+    private static func environment(_ own: [String: String]) -> [String] {
+        var values = own
         values["TERM"] = "xterm-256color"
         values["COLORTERM"] = "truecolor"
         values["TERM_PROGRAM"] = "Agentman"
@@ -69,6 +95,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     func start() {
         exited = false
         exitCode = nil
+        if let run { return start(run) }
         let shell = Self.shell
         // A leading dash makes it a login shell, as Terminal starts one. A
         // command runs in one too, so it is found on the user's own PATH.
@@ -77,6 +104,38 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
                           execName: "-" + (shell as NSString).lastPathComponent,
                           currentDirectory: folder.path)
         watchExit()
+    }
+
+    /// Runs the project's command as if typed in the user's own terminal,
+    /// saying first what it is.
+    private func start(_ run: CommandRun) {
+        let line = String(String.UnicodeScalarView(run.command.command.unicodeScalars.filter { $0 == "\n" || !CharacterSet.controlCharacters.contains($0) }))
+        view.feed(text: "\u{1b}[2m❯\u{1b}[0m " + line.replacingOccurrences(of: "\n", with: "\r\n  ") + "\r\n")
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else {
+            view.feed(text: "There is no folder \(run.command.folder) in this project.\r\n")
+            exited = true
+            return run.ended(nil)
+        }
+        let shell = AgentmanApp.underTests ? "/bin/sh" : Self.shell
+        Task { [weak self] in
+            let own = await UserEnvironment.values(in: self?.folder ?? URL(fileURLWithPath: "/"), shell: shell)
+            // Closed or stopped before it began.
+            guard let self, run.isRunning, !self.exited else { return }
+            let name = (shell as NSString).lastPathComponent
+            // The environment is the user's already, so the shell reads no
+            // profile over it; without it, a login shell is the next best.
+            self.view.startProcess(executable: shell, args: ["-c", run.command.command],
+                                   environment: Self.environment(own ?? ProcessInfo.processInfo.environment),
+                                   execName: own == nil && !AgentmanApp.underTests ? "-" + name : name, currentDirectory: self.folder.path)
+            guard let pid = self.view.process?.shellPid, pid > 0 else {
+                self.view.feed(text: "It couldn't be started.\r\n")
+                self.exited = true
+                return run.ended(nil)
+            }
+            run.started(group: pid)
+            self.watchExit()
+        }
     }
 
     /// Hears of the shell ending from the system itself. SwiftTerm watches
@@ -115,6 +174,17 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     }
 
     func terminate() {
+        if let run {
+            // What it started may outlive it, a server left in the background
+            // or one slow to go.
+            exitWatch?.cancel()
+            exitWatch = nil
+            let wasRunning = run.isRunning
+            run.ended(128 + SIGTERM)
+            if let group = run.group { Task.detached { await ProcessGroup.end(group, reaping: wasRunning) } }
+            exited = true
+            return
+        }
         if !exited { view.terminate() }
     }
 
@@ -131,7 +201,8 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
 
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { self.title = trimmed }
+        // A command's tab keeps the command's name, whatever npm calls itself.
+        if !trimmed.isEmpty, run == nil { self.title = trimmed }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
@@ -139,8 +210,11 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         guard !exited else { return }
         exited = true
+        let exitCode = exitCode.map(CommandRun.exitCode)
         self.exitCode = exitCode
-        if let onExit {
+        if let run {
+            run.ended(exitCode)
+        } else if let onExit {
             self.onExit = nil
             DispatchQueue.main.async { onExit() }
         } else {
@@ -168,6 +242,14 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
     override func setFrameSize(_ newSize: NSSize) {
         guard newSize.width >= 40, newSize.height >= 20 else { return }
         super.setFrameSize(newSize)
+    }
+
+    /// What the program prints, beside showing it.
+    var onOutput: ((ArraySlice<UInt8>) -> Void)?
+
+    override func dataReceived(slice: ArraySlice<UInt8>) {
+        super.dataReceived(slice: slice)
+        onOutput?(slice)
     }
 
     /// Cmd-K clears the screen and scrollback while the terminal has the

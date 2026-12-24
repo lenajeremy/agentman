@@ -68,6 +68,63 @@
     line-height: var(--peek-line); tab-size: var(--peek-tab); }
   .git-peek-line { white-space: pre; padding: 0 14px; background: color-mix(in srgb, var(--git-deleted) 14%, transparent); }
   .git-peek-line::before { content: '−'; display: inline-block; width: 18px; color: var(--git-deleted); }
+
+  /* Running the file (output.ts): ▶ beside its main, red while it runs. */
+  .monaco-editor .margin-view-overlays .run-mark { left: 3px; width: 20px; z-index: 5; cursor: pointer; }
+  .monaco-editor .margin-view-overlays .run-mark.run-close-by { left: 0; width: 18px; }
+  .monaco-editor .run-mark::before { content: ''; position: absolute; left: 1px; right: 1px; top: 50%; margin-top: -9px; height: 18px; border-radius: 5px; }
+  .monaco-editor .run-mark:hover::before { background: var(--run-hover); }
+  .monaco-editor .run-mark::after { content: ''; position: absolute; inset: 0; background: var(--run-icon);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z'/%3E%3C/svg%3E") center / 12px no-repeat; }
+  .monaco-editor .run-mark:hover::after { background: var(--run-label); }
+  .monaco-editor .run-mark.run-stop::after, .monaco-editor .run-mark.run-stop:hover::after { background: var(--run-error); -webkit-mask: none;
+    inset: 50% auto auto 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 2px; }
+
+  /* What it printed, in a card under the code. */
+  .run-zone { z-index: 10; cursor: default; }
+  .run-card { box-sizing: border-box; display: flex; align-items: center; gap: 14px; margin-top: 9px; padding: 10px 10px 9px 15px;
+    position: relative; overflow: hidden; border: 1px solid var(--run-border); border-radius: 8px; background: var(--run-background);
+    font: 12px 'Google Sans', -apple-system, system-ui, sans-serif; }
+  /* How it went, along the top: red when it failed. */
+  .run-card::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--run-bar); }
+  .run-card.run-failed::before { background: var(--run-error); }
+  /* More than a line or two: its state and buttons in a row above. */
+  .run-card.run-tall { flex-direction: column; align-items: stretch; gap: 4px; }
+  .run-tall .run-side { order: -1; }
+  .run-tall .run-time { margin-right: auto; }
+  .run-tall .run-text { flex: none; }
+  .run-text { flex: 1; min-width: 0; overflow: hidden auto; outline: none; color: var(--run-text); font-family: var(--run-font);
+    font-size: var(--run-size); line-height: var(--run-line); cursor: text; -webkit-user-select: text; }
+  .run-line { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; }
+  .run-quiet { color: var(--run-muted); white-space: normal; }
+  .run-note { color: var(--run-errorText); white-space: normal; }
+  .run-link { cursor: pointer; }
+  .run-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .run-side { flex: none; display: flex; align-items: center; height: 26px; gap: 2px; white-space: nowrap; }
+  .run-state { margin-right: 8px; color: var(--run-muted); }
+  .run-state:empty { display: none; }
+  .run-failed .run-state { color: var(--run-errorText); }
+  .run-time { margin-right: 10px; color: var(--run-muted); font-variant-numeric: tabular-nums; }
+  .run-side button { box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 26px; margin: 0; padding: 0 9px; border: 0;
+    border-radius: 7px; background: transparent; color: var(--run-label); font: inherit; font-weight: 500; }
+  .run-side button[hidden] { display: none; }
+  .run-side button:hover { background: var(--run-hover); }
+  .run-side button:focus-visible { outline: 2px solid color-mix(in srgb, var(--run-icon) 60%, transparent); outline-offset: -2px; }
+  .run-side svg { flex: none; width: 13px; height: 13px; fill: var(--run-icon); }
+  .run-side button:hover svg { fill: var(--run-label); }
+  .run-side .run-close, .run-side .run-terminal:not(.run-asks) { width: 26px; padding: 0; justify-content: center; }
+  .run-side .run-terminal:not(.run-asks) span { display: none; }
+  .run-side .run-terminal svg { width: 15px; height: 15px; }
+  .run-side .run-stop-button { color: var(--run-errorText); }
+  .run-side .run-stop-button i { width: 9px; height: 9px; border-radius: 2px; background: var(--run-error); }
+  .run-side .run-stop-button[disabled] { opacity: 0.5; pointer-events: none; }
+  .run-narrow .run-again span, .run-narrow .run-state:not(:empty) + .run-time { display: none; }
+  .run-narrow .run-state { margin-right: auto; }
+  /* The last run's, while the next begins; and Stop, once it is worth pressing. */
+  .run-before > * { opacity: 0.45; }
+  .run-early .run-side { visibility: hidden; }
+  .run-narrow .run-again { width: 26px; padding: 0; justify-content: center; }
+  .run-state, .run-time { overflow: hidden; text-overflow: ellipsis; }
       /* The hint after picked lines: what ⌘L and ⌘I do with them. */
       .am-hint { display: flex; align-items: center; gap: 4px; margin-left: 18px; white-space: nowrap; pointer-events: none;
         font: 11px 'Google Sans', -apple-system, sans-serif; color: var(--faint); }
