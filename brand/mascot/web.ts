@@ -10,5 +10,8 @@ for (const canvas of document.querySelectorAll<HTMLCanvasElement>('canvas[data-m
 }
 for (const canvas of document.querySelectorAll<HTMLCanvasElement>('canvas[data-sticker]')) {
   const icon = STICKERS[canvas.dataset.sticker ?? '']
-  if (icon) play(canvas, icon, { palette: SITE, enter: Number(canvas.dataset.enter ?? 0.2), offset: Number(canvas.dataset.offset ?? 0) })
+  // data-tone="cream": for a sticker on the orange, where an orange one would disappear.
+  const palette = canvas.dataset.tone === 'cream' ? { ...SITE, gold: '#FFFAEF' } : SITE
+  // data-once: play through once and hold, for a sticker that has to stay in view.
+  if (icon) play(canvas, icon, { palette, loop: canvas.dataset.once === undefined, enter: Number(canvas.dataset.enter ?? 0.2), offset: Number(canvas.dataset.offset ?? 0) })
 }
