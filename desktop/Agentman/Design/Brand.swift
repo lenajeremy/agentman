@@ -23,14 +23,17 @@ final class ThemeChoice: @unchecked Sendable {
         get { stored }
         set {
             stored = newValue
-            UserDefaults.standard.set(newValue.rawValue, forKey: Self.key)
+            // A test's choice is its own: two running at once left each
+            // other's behind, and every test after them in the wrong theme.
+            if !AgentmanApp.underTests { UserDefaults.standard.set(newValue.rawValue, forKey: Self.key) }
         }
     }
 
     init() {
         // A picture test asks for a theme without touching the app's
         // defaults.
-        let asked = ProcessInfo.processInfo.environment["AGENTMAN_THEME"] ?? UserDefaults.standard.string(forKey: Self.key)
+        let asked = ProcessInfo.processInfo.environment["AGENTMAN_THEME"]
+            ?? (AgentmanApp.underTests ? nil : UserDefaults.standard.string(forKey: Self.key))
         stored = AppTheme(rawValue: asked ?? "") ?? .classic
     }
 }
