@@ -89,6 +89,12 @@ func TestAntigravityFailingCommandIsAnError(t *testing.T) {
 	if got[2].Tool.Status != protocol.ToolError {
 		t.Errorf("a non-zero exit was reported as %s", got[2].Tool.Status)
 	}
+	// How agy words it since December 2026.
+	reworded := strings.NewReplacer("The command exited", "Command exited", "\\nOutput:", "\\n\\nCommand output:").Replace(failed)
+	got = parseAntigravity(agStepPrompt, agStepCall, reworded)
+	if got[2].Tool.Status != protocol.ToolError || !strings.HasPrefix(got[2].Text, "Exited with code 1.") || strings.Contains(got[2].Text, "Command") {
+		t.Errorf("reworded: %s, %q", got[2].Tool.Status, got[2].Text)
+	}
 }
 
 // A turn interrupted before it said anything leaves a response holding only

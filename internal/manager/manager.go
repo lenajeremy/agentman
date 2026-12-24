@@ -96,7 +96,9 @@ type Manager struct {
 	// queueMu keeps two sweeps from starting one piece of work twice.
 	queueMu sync.Mutex
 	// stuck is what was last raised about each agent, guarded by cardMu.
-	stuck    map[string]string
+	stuck map[string]string
+	// work is when each agent's thread last changed; only the sweep uses it.
+	work     map[string]workSeen
 	runCheck func(ctx context.Context, dir, program string, args ...string) (string, error)
 	// verifyDelay and verifySlots pace the checks of agents' work.
 	verifyDelay time.Duration
@@ -196,6 +198,7 @@ func New(cfg Config) (*Manager, error) {
 		missions:     loadMissions(cfg.Dir),
 		queue:        loadQueue(cfg.Dir),
 		stuck:        map[string]string{},
+		work:         map[string]workSeen{},
 		runCheck:     cfg.RunCheck,
 		verifyDelay:  cfg.VerifyDelay,
 		verifySlots:  make(chan struct{}, maxConcurrentChecks),

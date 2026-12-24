@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"maps"
 	"regexp"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
-// Noticing an agent that has stopped getting anywhere: the same thing
-// failing over and over, nothing for a long while, a context nearly full, or
+// Noticing an agent that has stopped getting anywhere: one try after another
+// failing, nothing for a long while, a context nearly full, or
 // a usage limit. This reads transcripts in plain Go and costs no API calls.
 //
 // Only one thing happens by itself, and only in a folder on Handle: an agent
@@ -25,16 +27,20 @@ const (
 	// still running gets longer.
 	quietAfter        = 20 * time.Minute
 	quietCommandAfter = 45 * time.Minute
-	// failingRun is how many failures in a row, and repeatRun how many of
-	// one and the same step in a row, count as stuck.
-	failingRun    = 4
-	repeatRun     = 5
-	contextFull   = 92
-	stuckMessages = 40
+	// failingRun is how many tries failing in a row count as stuck, and
+	// startedTogether how close together steps begin when they are one try.
+	failingRun      = 4
+	startedTogether = 2 * time.Second
+	contextFull     = 92
+	stuckMessages   = 40
 	// limitRecent is how soon after a limit is mentioned it still matters.
 	limitRecent = 30 * time.Minute
 	// agentSendTimeout bounds what is sent to an agent under the cards' lock.
 	agentSendTimeout = 15 * time.Second
+	// readNowTries and readNowEvery are how long an agent that holds messages
+	// is given to show one before it's told to read it.
+	readNowTries = 8
+	readNowEvery = 250 * time.Millisecond
 )
 
 const offerStuck = "stuck"
@@ -47,11 +53,12 @@ const (
 	stuckLimit   = "limit"
 )
 
-const nudgeText = "You've tried this several times and it keeps failing. Stop, say what you think is actually wrong, and try a different approach."
+const nudgeText = "Your last few steps all failed. Stop, say what you think is actually wrong, and try a different approach."
+
+// oldNudgeText is what it said up to 0.54; threads still hold it.
+const oldNudgeText = "You've tried this several times and it keeps failing."
 
 const quietText = "You've been quiet for a while. Where have you got to? If you're stuck, say so."
-
-var limitPhrase = regexp.MustCompile(`(?i)(usage limit|rate limit|limit reached|hit your .{0,20}limit|out of (credits|quota)|quota exceeded)`)
 
 // stuckFinding is what is wrong with an agent, and what identifies this
 // time it happened, so it is raised once.
@@ -86,92 +93,116 @@ func (m *Manager) checkStuck(ctx context.Context) {
 	sessions := m.agents.Sessions()
 	if settings.Autopilot.Unstick {
 		for _, session := range sessions {
-			finding := m.diagnose(ctx, session, m.now())
-			m.actOnStuck(ctx, settings, session, finding)
+			if finding, ok := m.diagnose(ctx, session, m.now()); ok {
+				m.actOnStuck(ctx, settings, session, finding)
+			}
 		}
+		maps.DeleteFunc(m.work, func(id string, _ workSeen) bool {
+			return !slices.ContainsFunc(sessions, func(session protocol.Session) bool { return session.ID == id })
+		})
 	}
 	m.checkOverlaps(ctx, settings, sessions)
 	m.learnFromCorrections(ctx, settings, sessions)
 	m.runOvernight(ctx, settings)
 }
 
-func (m *Manager) diagnose(ctx context.Context, session protocol.Session, now time.Time) stuckFinding {
+// diagnose says what is wrong with an agent, if anything. It reports false
+// when the agent's thread couldn't be read, which says nothing either way.
+func (m *Manager) diagnose(ctx context.Context, session protocol.Session, now time.Time) (stuckFinding, bool) {
+	if session.State != protocol.StateBusy {
+		// Its silence is counted from when it next works.
+		delete(m.work, session.ID)
+	}
 	if session.State == protocol.StateEnded {
-		return stuckFinding{}
+		return stuckFinding{}, true
 	}
 	if session.ContextPercent >= contextFull {
 		return stuckFinding{reason: stuckContext, key: stuckContext,
-			summary: fmt.Sprintf("%s has used %d%% of its context and may lose track of its work.", session.Name, session.ContextPercent)}
+			summary: fmt.Sprintf("%s has used %d%% of its context and may lose track of its work.", session.Name, session.ContextPercent)}, true
 	}
-	silent := now.Sub(time.UnixMilli(session.LastActivityAt))
 	switch session.State {
 	case protocol.StateBusy:
-		messages := m.tailMessages(ctx, session.ID)
-		if finding := failingFinding(session, messages); finding.reason != "" {
-			finding.askID = lastTurn(messages).askID
-			return finding
+		page := m.tailPage(ctx, session.ID)
+		if page == nil {
+			return stuckFinding{}, false
+		}
+		silent := m.silentFor(session, page.Messages, now)
+		if finding := failingFinding(session, page.Messages); finding.reason != "" {
+			finding.askID = lastTurn(page.Messages).askID
+			return finding, true
 		}
 		limit := quietAfter
-		if lastToolRunning(messages) {
+		if toolRunning(page.Messages) {
 			limit = quietCommandAfter
 		}
 		if silent > limit {
-			return stuckFinding{reason: stuckQuiet, key: fmt.Sprintf("%s|%d", stuckQuiet, session.LastActivityAt),
-				summary: fmt.Sprintf("%s has been quiet for %s.", session.Name, roundDuration(silent))}
+			return stuckFinding{reason: stuckQuiet, key: fmt.Sprintf("%s|%d", stuckQuiet, now.Add(-silent).UnixMilli()),
+				summary: fmt.Sprintf("%s has been quiet for %s.", session.Name, roundDuration(silent))}, true
 		}
 	case protocol.StateIdle:
-		if silent < limitRecent {
-			if said := lastLimitMessage(m.tailMessages(ctx, session.ID)); said != "" {
-				return stuckFinding{reason: stuckLimit, key: stuckLimit + "|" + said,
-					summary: fmt.Sprintf("%s has hit a usage limit.", session.Name)}
-			}
+		// The agent's own record of running out, not words that sound like it.
+		if session.Limit != nil && now.Sub(time.UnixMilli(session.Limit.At)) < limitRecent {
+			return stuckFinding{reason: stuckLimit, key: fmt.Sprintf("%s|%d", stuckLimit, session.Limit.At),
+				summary: fmt.Sprintf("%s has hit a usage limit.", session.Name)}, true
 		}
 	}
-	return stuckFinding{}
+	return stuckFinding{}, true
+}
+
+// tailPage is the end of an agent's thread, or nil when it couldn't be read.
+func (m *Manager) tailPage(ctx context.Context, sessionID string) *protocol.Page {
+	return m.agents.Request(ctx, protocol.Request{Type: protocol.ReqFetchMessages, SessionID: sessionID, Limit: stuckMessages}).Page
 }
 
 func (m *Manager) tailMessages(ctx context.Context, sessionID string) []protocol.Message {
-	page := m.agents.Request(ctx, protocol.Request{Type: protocol.ReqFetchMessages, SessionID: sessionID, Limit: stuckMessages}).Page
+	page := m.tailPage(ctx, sessionID)
 	if page == nil {
 		return nil
 	}
 	return page.Messages
 }
 
-// failingFinding sees a run of failures, or one step repeated.
+// failingFinding sees an agent whose last tries all failed. Steps that worked
+// are never counted, however alike they look: reading or editing one long file
+// in pieces is the same tool and the same path every time.
 func failingFinding(session protocol.Session, messages []protocol.Message) stuckFinding {
-	var tools []protocol.Message
+	var steps []protocol.Message
 	for _, message := range messages {
 		if message.Role == protocol.RoleUser && message.Tool == nil && !message.IsSidechain && !isOwnMessage(message.Text) {
 			// What the user said starts over; a nudge doesn't.
-			tools = nil
+			steps = nil
 		}
-		if message.Tool != nil && !message.IsSidechain {
-			tools = append(tools, message)
-		}
-	}
-	run := 0
-	for i := len(tools) - 1; i >= 0 && tools[i].Tool.Status == protocol.ToolError; i-- {
-		run++
-	}
-	if run >= failingRun {
-		last := tools[len(tools)-1]
-		return stuckFinding{reason: stuckFailing, key: stuckFailing + "|" + tools[len(tools)-run].ID,
-			summary: fmt.Sprintf("%s has failed %d times in a row, most recently at %s.", session.Name, run, stepName(last.Tool))}
-	}
-	// One step over and over, with nothing else between. Editing a file and
-	// running the tests in turn is just work.
-	if last := len(tools) - 1; last >= 0 && tools[last].Tool.Summary != "" {
-		same := 0
-		for i := last; i >= 0 && tools[i].Tool.Name == tools[last].Tool.Name && tools[i].Tool.Summary == tools[last].Tool.Summary; i-- {
-			same++
-		}
-		if same >= repeatRun {
-			return stuckFinding{reason: stuckFailing, key: stuckFailing + "|" + tools[last-same+1].ID,
-				summary: fmt.Sprintf("%s keeps repeating the same step: %s.", session.Name, stepName(tools[last].Tool))}
+		// A step still running hasn't failed, and doesn't say the last ones worked.
+		if message.Tool != nil && !message.IsSidechain && message.Tool.Status != protocol.ToolRunning {
+			steps = append(steps, message)
 		}
 	}
-	return stuckFinding{}
+	// Steps started together are one try, which failed only if they all did.
+	tries, first := 0, len(steps)
+	for first > 0 {
+		start := first - 1
+		for at := steps[start].Ts; start > 0 && at != 0 && at-steps[start-1].Ts <= startedTogether.Milliseconds(); {
+			start--
+		}
+		if slices.ContainsFunc(steps[start:first], func(step protocol.Message) bool { return !failed(step) }) {
+			break
+		}
+		tries, first = tries+1, start
+	}
+	if tries < failingRun {
+		return stuckFinding{}
+	}
+	return stuckFinding{reason: stuckFailing, key: stuckFailing + "|" + steps[first].ID,
+		summary: fmt.Sprintf("%s has failed %d times in a row, most recently at %s.", session.Name, tries, stepName(steps[len(steps)-1].Tool))}
+}
+
+// turnedDown is how a step reads when a person refused or stopped it.
+var turnedDown = regexp.MustCompile(`(?i)^\W*(interrupted\W*$|request interrupted by user|the user doesn['’]t want to|user denied permission|.{0,40}\b(rejected|declined|denied|aborted|cancelled) by (the )?user)`)
+
+// failed reports a step that went wrong by itself. One a person refused or
+// stopped shows they are there, not that the agent is stuck.
+func failed(step protocol.Message) bool {
+	return step.Tool.Status == protocol.ToolError && !turnedDown.MatchString(step.Text)
 }
 
 func stepName(tool *protocol.Tool) string {
@@ -181,33 +212,36 @@ func stepName(tool *protocol.Tool) string {
 	return tool.Name
 }
 
-func lastToolRunning(messages []protocol.Message) bool {
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Tool != nil {
-			return messages[i].Tool.Status == protocol.ToolRunning
-		}
-	}
-	return false
+func toolRunning(messages []protocol.Message) bool {
+	return slices.ContainsFunc(messages, func(message protocol.Message) bool {
+		return message.Tool != nil && message.Tool.Status == protocol.ToolRunning
+	})
 }
 
-// lastLimitMessage is the agent's closing words, if they are about a limit.
-// Short ones only: an agent writing about rate limiting isn't at one.
-func lastLimitMessage(messages []protocol.Message) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		message := messages[i]
-		if message.Tool != nil || message.Role == protocol.RoleUser {
-			return ""
+// workSeen is what an agent's thread looked like, and since when it has.
+type workSeen struct {
+	mark  uint64
+	since time.Time
+}
+
+// silentFor is how long nothing in an agent's thread has changed, as far as
+// the sweeps have seen. A session's LastActivityAt can't say: for Claude it
+// moves only when a turn starts or ends, however much is done in between.
+func (m *Manager) silentFor(session protocol.Session, messages []protocol.Message, now time.Time) time.Duration {
+	hash := fnv.New64a()
+	fmt.Fprint(hash, session.LastActivityAt)
+	for _, message := range messages {
+		fmt.Fprint(hash, "|", message.ID, len(message.Text))
+		if message.Tool != nil {
+			fmt.Fprint(hash, message.Tool.Status)
 		}
-		text := strings.TrimSpace(message.Text)
-		if text == "" {
-			continue
-		}
-		if len(text) < 300 && limitPhrase.MatchString(text) {
-			return message.ID
-		}
-		return ""
 	}
-	return ""
+	seen, known := m.work[session.ID]
+	if mark := hash.Sum64(); !known || seen.mark != mark {
+		seen = workSeen{mark: mark, since: now}
+		m.work[session.ID] = seen
+	}
+	return now.Sub(seen.since)
 }
 
 // actOnStuck raises a finding once, and takes back a card whose agent has
@@ -233,10 +267,9 @@ func (m *Manager) actOnStuck(ctx context.Context, settings protocol.ManagerSetti
 	}
 	m.stuck[session.ID] = finding.key
 	if finding.reason == stuckFailing && trustLevel(settings, session.Cwd) == protocol.TrustHandle && session.Question == nil &&
-		m.verifies.spendNudge(session.ID, finding.askID) {
-		sendCtx, cancel := context.WithTimeout(ctx, agentSendTimeout)
-		defer cancel()
-		if _, err := m.sendTo(sendCtx, session, nudgeText); err == nil {
+		readsMidTurn(session) && m.verifies.spendNudge(session.ID, finding.askID) {
+		// One it holds may be read too late to be true: the user is told too.
+		if read, err := m.nudge(ctx, session); err == nil && read {
 			text := finding.summary + " Told it to stop and try something else."
 			m.addEntry(protocol.ManagerEntry{Role: "activity", Tool: "unstick", Text: text, SessionID: session.ID})
 			m.note(text)
@@ -244,6 +277,55 @@ func (m *Manager) actOnStuck(ctx context.Context, settings protocol.ManagerSetti
 		}
 	}
 	m.postStuckCardLocked(session, finding)
+}
+
+// readsMidTurn reports an agent that reads a message while it works. The
+// others keep it until their turn ends, by when it may no longer be true. One
+// with a message already waiting has its next word from the user.
+func readsMidTurn(session protocol.Session) bool {
+	if len(session.Queued) > 0 || session.Inject == protocol.InjectHook {
+		return false
+	}
+	switch session.Kind {
+	case protocol.KindClaude, protocol.KindCodex, protocol.KindOpenCode, protocol.KindAntigravity:
+		return true
+	case protocol.KindKiro:
+		// Typed into its terminal it steers the turn; sent through its API it waits.
+		return session.Inject == protocol.InjectTmux
+	}
+	return false
+}
+
+// nudge tells an agent to stop and try something else, now, and reports
+// whether it reads that while it works. Antigravity holds a message until its
+// turn ends unless it's told to read it, which it can't be while it asks
+// something or its message box on the Mac has text in it.
+func (m *Manager) nudge(ctx context.Context, session protocol.Session) (read bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, agentSendTimeout)
+	defer cancel()
+	if _, err := m.sendTo(ctx, session, nudgeText); err != nil {
+		return false, err
+	}
+	if session.Kind != protocol.KindAntigravity {
+		return readsMidTurn(session), nil
+	}
+	if len(session.Queued) > 0 {
+		return false, nil // sending ours on would send the user's too
+	}
+	for try := 0; try < readNowTries; try++ {
+		if m.agents.Request(ctx, protocol.Request{Type: protocol.ReqSendQueued, SessionID: session.ID}).Status == protocol.StatusDelivered {
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, nil
+		case <-time.After(readNowEvery):
+		}
+	}
+	// Nothing to send on, if it had already been read.
+	return !slices.ContainsFunc(m.agents.Sessions(), func(now protocol.Session) bool {
+		return now.ID == session.ID && slices.ContainsFunc(now.Queued, isOwnMessage)
+	}), nil
 }
 
 func (m *Manager) openOfferLocked(sessionID, kind string) *protocol.ManagerEntry {
@@ -293,10 +375,12 @@ func (m *Manager) takeStuckOffer(ctx context.Context, card *protocol.ManagerCard
 	}
 	switch option {
 	case "nudge":
-		sendCtx, cancel := context.WithTimeout(ctx, agentSendTimeout)
-		defer cancel()
-		if _, err := m.sendTo(sendCtx, session, nudgeText); err != nil {
+		read, err := m.nudge(ctx, session)
+		if err != nil {
 			return "", err
+		}
+		if !read {
+			return "Told it to try something else, which it reads when its turn ends", nil
 		}
 		return "Told it to try something else", nil
 	case "ask":

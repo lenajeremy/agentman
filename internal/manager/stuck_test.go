@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,14 +104,179 @@ func TestAWatchedFolderIsOnlyTold(t *testing.T) {
 	}
 }
 
-func TestAStepRepeatedIsStuckEvenWhenItSucceeds(t *testing.T) {
-	r := newStuckRig(t, protocol.TrustSuggest)
-	for i := 0; i < repeatRun; i++ {
-		r.messages = append(r.messages, protocol.Message{ID: string(rune('a' + i)), Role: protocol.RoleTool, Tool: &protocol.Tool{Name: "Read", Summary: "a.go", Status: protocol.ToolOK}})
+// Agents were told "it keeps failing" for reading a long file in pieces.
+func TestWorkingThroughOneFileIsNotStuck(t *testing.T) {
+	for _, tool := range []string{"Read", "edit_file"} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		for i := 0; i < 12; i++ {
+			r.messages = append(r.messages, protocol.Message{ID: string(rune('a' + i)), Role: protocol.RoleTool, Tool: &protocol.Tool{Name: tool, Summary: "src/checker.rs", Status: protocol.ToolOK}})
+			r.sweep()
+		}
+		if len(cards(r.h)) != 0 || len(r.h.agents.sent(protocol.ReqSendMessage)) != 0 {
+			t.Fatalf("%s: told a working agent it was failing", tool)
+		}
+	}
+}
+
+func TestStepsStartedTogetherAreOneTry(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustHandle)
+	r.messages = failedSteps(8)
+	for i := range r.messages {
+		r.messages[i].Ts = 1_000_000 + int64(i/4)*60_000
 	}
 	r.sweep()
-	if got := cards(r.h); len(got) != 1 || !strings.Contains(got[0].Card.Title, "repeating") {
-		t.Fatalf("%+v", got)
+	if len(cards(r.h)) != 0 || len(r.h.agents.sent(protocol.ReqSendMessage)) != 0 {
+		t.Fatal("two tries of four steps each counted as eight")
+	}
+	for i := range r.messages {
+		r.messages[i].Ts = 1_000_000 + int64(i)*5_000
+	}
+	r.sweep()
+	if len(r.h.agents.sent(protocol.ReqSendMessage)) != 1 {
+		t.Fatal("eight tries, five seconds apart, went unnoticed")
+	}
+}
+
+func TestATryThatPartlyWorkedIsNotAFailure(t *testing.T) {
+	// Steps started together finish in any order: which is last says nothing.
+	for _, worked := range []int{1, 2, 3} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		r.messages = failedSteps(6)
+		for i := range r.messages {
+			// Steps 1 to 3 are one try; 4, 5 and 6 one each.
+			r.messages[i].Ts = 1_000_000 + int64(max(i, 3))*60_000
+		}
+		r.messages[worked].Tool.Status = protocol.ToolOK
+		r.sweep()
+		if len(cards(r.h)) != 0 || len(r.h.agents.sent(protocol.ReqSendMessage)) != 0 {
+			t.Fatalf("three failed tries and one that partly worked (step %d) counted as four", worked)
+		}
+	}
+}
+
+func TestStepsAPersonRefusedAreNotFailures(t *testing.T) {
+	for _, said := range []string{
+		"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit…",
+		"user denied permission for mcp(agentman/search_notes)", "Interrupted", "[Request interrupted by user for tool use]",
+		"exec command rejected by user",
+	} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		r.messages = failedSteps(6)
+		for i := range r.messages[1:] {
+			r.messages[i+1].Text = said
+		}
+		r.sweep()
+		if len(cards(r.h)) != 0 || len(r.h.agents.sent(protocol.ReqSendMessage)) != 0 {
+			t.Fatalf("counted as failing: %q", said)
+		}
+	}
+	// A failure that only mentions one is still a failure.
+	r := newStuckRig(t, protocol.TrustHandle)
+	r.messages = failedSteps(6)
+	for i := range r.messages[1:] {
+		r.messages[i+1].Text = "Exit code 1\nFAIL: TestInterruptedUpload"
+	}
+	r.sweep()
+	if len(r.h.agents.sent(protocol.ReqSendMessage)) != 1 {
+		t.Fatal("a real failure was let go")
+	}
+}
+
+func TestAnotherTryUnderWayDoesNotClearTheCard(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustSuggest)
+	r.messages = failedSteps(failingRun)
+	r.sweep()
+	r.messages = append(r.messages, protocol.Message{ID: "next", Role: protocol.RoleTool, Tool: &protocol.Tool{Name: "Bash", Summary: "go test", Status: protocol.ToolRunning}})
+	r.sweep()
+	if len(cards(r.h)) != 1 {
+		t.Fatal("the card went while it was only trying again")
+	}
+}
+
+// Antigravity holds a message until its turn ends, half an hour later once.
+func TestAntigravityIsToldToReadItNow(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustHandle)
+	r.session.Kind = protocol.KindAntigravity
+	r.messages = failedSteps(failingRun)
+	refusals := 2 // the pane takes a moment to show the message
+	answer := r.h.agents.answer
+	r.h.agents.answer = func(req protocol.Request) protocol.Event {
+		if req.Type == protocol.ReqSendQueued && refusals > 0 {
+			refusals--
+			return protocol.Event{Status: protocol.StatusFailed, Error: "source: Antigravity isn't holding any messages now"}
+		}
+		return answer(req)
+	}
+	r.sweep()
+	r.sweep()
+	if sent, now := r.h.agents.sent(protocol.ReqSendMessage), r.h.agents.sent(protocol.ReqSendQueued); len(sent) != 1 || len(now) != 3 {
+		t.Fatalf("sent %d, told to read now %d times", len(sent), len(now))
+	}
+}
+
+func TestAMessageAntigravityStillHoldsIsNotCountedAsRead(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		r.session.Kind = protocol.KindAntigravity
+		r.messages = failedSteps(failingRun)
+		answer := r.h.agents.answer
+		r.h.agents.answer = func(req protocol.Request) protocol.Event {
+			if req.Type != protocol.ReqSendQueued {
+				return answer(req)
+			}
+			if held {
+				now := r.session
+				now.Queued = []string{nudgeText}
+				r.h.agents.setSessions([]protocol.Session{now})
+			}
+			return protocol.Event{Status: protocol.StatusFailed, Error: "source: it can't"}
+		}
+		r.sweep()
+		if got := len(cards(r.h)); (got == 1) != held {
+			t.Fatalf("held %v: %d cards", held, got)
+		}
+	}
+}
+
+func TestKiroInItsTerminalReadsItMidTurn(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustHandle)
+	r.session.Kind = protocol.KindKiro
+	r.messages = failedSteps(failingRun)
+	r.sweep()
+	if len(r.h.agents.sent(protocol.ReqSendMessage)) != 1 || len(cards(r.h)) != 0 {
+		t.Fatal("not told")
+	}
+}
+
+func TestOneThatWouldReadItLateIsOnlyOffered(t *testing.T) {
+	for name, change := range map[string]func(*protocol.Session){
+		"holds messages until its turn ends": func(s *protocol.Session) { s.Kind, s.Inject = protocol.KindKiro, protocol.InjectAPI },
+		"has no pane":                        func(s *protocol.Session) { s.Inject = protocol.InjectHook },
+		"has the user's message waiting": func(s *protocol.Session) {
+			s.Kind, s.Queued = protocol.KindAntigravity, []string{"Try the other file"}
+		},
+	} {
+		r := newStuckRig(t, protocol.TrustHandle)
+		change(&r.session)
+		r.messages = failedSteps(failingRun)
+		r.sweep()
+		if len(r.h.agents.sent(protocol.ReqSendMessage)) != 0 || len(r.h.agents.sent(protocol.ReqSendQueued)) != 0 || len(cards(r.h)) != 1 {
+			t.Fatalf("an agent that %s was sent to", name)
+		}
+	}
+}
+
+func TestANudgeIsOncePerRequestInALongTurn(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustHandle)
+	r.messages = failedSteps(failingRun)
+	r.sweep()
+	// It recovers, and works on until the request is further back than is read.
+	r.messages = []protocol.Message{{ID: "ok", Role: protocol.RoleTool, Tool: &protocol.Tool{Name: "Edit", Summary: "x", Status: protocol.ToolOK}}}
+	r.sweep()
+	r.messages = append(r.messages, failedSteps(failingRun)[1:]...)
+	r.sweep()
+	if sent := r.h.agents.sent(protocol.ReqSendMessage); len(sent) != 1 || len(cards(r.h)) != 1 {
+		t.Fatalf("nudged %d times, %d cards", len(sent), len(cards(r.h)))
 	}
 }
 
@@ -125,16 +291,71 @@ func TestVariedWorkAndAFreshRequestAreNotStuck(t *testing.T) {
 
 func TestQuietCountsLongerWhileACommandRuns(t *testing.T) {
 	r := newStuckRig(t, protocol.TrustSuggest)
-	r.session.LastActivityAt = r.now.Add(-30 * time.Minute).UnixMilli()
-	r.messages = []protocol.Message{{ID: "1", Role: protocol.RoleTool, Tool: &protocol.Tool{Name: "Bash", Summary: "make all", Status: protocol.ToolRunning}}}
+	r.messages = []protocol.Message{
+		{ID: "1", Role: protocol.RoleTool, Tool: &protocol.Tool{Name: "Bash", Summary: "make all", Status: protocol.ToolRunning}},
+		// Started beside the build, and done long before it.
+		{ID: "2", Role: protocol.RoleTool, Tool: &protocol.Tool{Name: "Read", Summary: "Makefile", Status: protocol.ToolOK}},
+	}
+	r.sweep()
+	r.now = r.now.Add(30 * time.Minute)
 	r.sweep()
 	if len(cards(r.h)) != 0 {
 		t.Fatal("a long build isn't quiet yet")
 	}
-	r.messages = nil
+	// The build ends: that is something happening, so the count starts over.
+	r.messages[0].Tool = &protocol.Tool{Name: "Bash", Summary: "make all", Status: protocol.ToolOK}
 	r.sweep()
-	if got := cards(r.h); len(got) != 1 || got[0].Card.Offer["reason"] != stuckQuiet {
+	if len(cards(r.h)) != 0 {
+		t.Fatal("called quiet the moment its build ended")
+	}
+	r.now = r.now.Add(quietAfter + time.Minute)
+	r.sweep()
+	if got := cards(r.h); len(got) != 1 || got[0].Card.Offer["reason"] != stuckQuiet || !strings.Contains(got[0].Card.Title, "21 min") {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A Claude session's LastActivityAt stays at the start of its turn. All 183
+// quiet cards raised on one Mac were about agents hard at work.
+func TestAnAgentAtWorkIsNotQuietHoweverLongItsTurn(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustSuggest)
+	for i := 0; i < 90; i++ {
+		r.messages = append(r.messages, protocol.Message{ID: fmt.Sprint(i), Role: protocol.RoleAssistant, Text: "Still at it."})
+		r.sweep()
+		r.now = r.now.Add(time.Minute)
+	}
+	if got := cards(r.h); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAThreadThatCannotBeReadSaysNothing(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustSuggest)
+	r.messages = failedSteps(failingRun)
+	r.sweep()
+	answer := r.h.agents.answer
+	r.h.agents.answer = func(protocol.Request) protocol.Event { return protocol.Event{Type: protocol.EvtError, Error: "busy"} }
+	for i := 0; i < 3; i++ {
+		r.now = r.now.Add(quietAfter)
+		r.sweep()
+	}
+	r.h.agents.answer = answer
+	if got := cards(r.h); len(got) != 1 || got[0].Card.Offer["reason"] != stuckFailing {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestSilenceIsCountedFromWhenItStartsWorking(t *testing.T) {
+	r := newStuckRig(t, protocol.TrustSuggest)
+	r.sweep()
+	r.session.State = protocol.StateIdle
+	r.now = r.now.Add(3 * time.Hour)
+	r.sweep()
+	r.session.State = protocol.StateBusy
+	r.now = r.now.Add(time.Minute)
+	r.sweep()
+	if got := cards(r.h); len(got) != 0 {
+		t.Fatalf("the hours it was idle counted: %+v", got)
 	}
 }
 
@@ -172,15 +393,20 @@ func TestAFullContextOffersAFreshStart(t *testing.T) {
 	}
 }
 
-func TestALimitOffersAnotherAgentAndOnlyWhenItsTheLastWord(t *testing.T) {
+func TestALimitOffersAnotherAgentAndOnlyWhenItRanOut(t *testing.T) {
 	r := newStuckRig(t, protocol.TrustSuggest)
 	r.session.State = protocol.StateIdle
-	r.messages = []protocol.Message{{ID: "1", Role: protocol.RoleAssistant, Text: "I added rate limit handling to the client, with a long explanation of how it behaves when the API returns a 429 and what the retry policy looks like across the three call sites that use it. " + strings.Repeat("More. ", 30)}}
+	r.messages = []protocol.Message{{ID: "1", Role: protocol.RoleAssistant, Text: "The rate limit is fixed and the tests pass."}}
 	r.sweep()
 	if len(cards(r.h)) != 0 {
 		t.Fatal("work about rate limits isn't a limit")
 	}
-	r.messages = []protocol.Message{{ID: "2", Role: protocol.RoleAssistant, Text: "You've hit your usage limit. It resets at 5pm."}}
+	r.session.Limit = &protocol.Limit{Text: "You've hit your usage limit.", At: r.now.Add(-time.Hour).UnixMilli()}
+	r.sweep()
+	if len(cards(r.h)) != 0 {
+		t.Fatal("an old limit was raised")
+	}
+	r.session.Limit = &protocol.Limit{Text: "You've hit your usage limit.", At: r.now.UnixMilli()}
 	r.sweep()
 	got := cards(r.h)
 	if len(got) != 1 || got[0].Card.Offer["other"] != "codex" {
