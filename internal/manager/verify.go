@@ -255,7 +255,15 @@ func (v *verifyStore) spendSendBack(sessionID, askID string) bool {
 
 // spendNudge counts one nudge for this request, or refuses.
 func (v *verifyStore) spendNudge(sessionID, askID string) bool {
-	return v.spend("nudge|"+sessionID, askID, maxNudges)
+	key := "nudge|" + sessionID
+	if askID == "" {
+		// A long turn's request is further back than was read: it's still the
+		// one last counted, as far as anyone can tell.
+		v.mu.Lock()
+		askID = v.sendBacks[key].AskID
+		v.mu.Unlock()
+	}
+	return v.spend(key, askID, maxNudges)
 }
 
 func (v *verifyStore) spend(key, askID string, limit int) bool {
