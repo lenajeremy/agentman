@@ -167,6 +167,9 @@ export interface Store {
   /** Saves the choice and tells the Mac, which is what sends the pushes. */
   setNotifyPrefs(prefs: NotifyPrefs): void;
   refresh(): void;
+  /** Hands the Mac this phone's push token, once notifications have just
+   *  been allowed: until then there was none to give. */
+  refreshPush(): void;
   openSession(sessionId: string): void;
   closeSession(sessionId: string): void;
   loadOlder(sessionId: string): void;
@@ -668,6 +671,24 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       setPushActive(pushRegistration.current.active);
     }, PUSH_ACCEPT_MS);
   }, []);
+
+  /** Asks Expo for this phone's address and gives it to the Mac. Nothing is
+   *  asked of the person: without permission there is no address. */
+  const fetchingPushFor = useRef<Client | null>(null);
+  const fetchPushToken = useCallback((client: Client) => {
+    if (fetchingPushFor.current === client) return;
+    fetchingPushFor.current = client;
+    void obtainPushToken()
+      .then((token) => {
+        if (!token || clientRef.current !== client) return;
+        pushToken.current = token;
+        registerPushToken(client);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (fetchingPushFor.current === client) fetchingPushFor.current = null;
+      });
+  }, [registerPushToken]);
 
   const rejectPushRegistration = useCallback((replyTo: string) => {
     pushRegistration.current = pushRegistrationRejected(pushRegistration.current, replyTo);
@@ -1174,7 +1195,11 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
           }
           // A Mac that was offline never saw the token, and one that restarted
           // may have lost it, so it is offered again each time the Mac is back.
-          if (online && clientRef.current) registerPushToken(clientRef.current);
+          // Without one, because it could not be had before, it is asked for.
+          if (online && clientRef.current) {
+            if (pushToken.current) registerPushToken(clientRef.current);
+            else fetchPushToken(clientRef.current);
+          }
           if (online) askPrefsRef.current();
           // What the open threads missed while the Mac or the connection was
           // away.
@@ -1187,13 +1212,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       // the app. Best-effort: on a simulator, without permission, or in Expo Go
       // there is no token, and the app falls back to local notifications. It
       // is sent again whenever the Mac comes online, below.
-      void obtainPushToken()
-        .then((token) => {
-          if (!token || clientRef.current !== client) return;
-          pushToken.current = token;
-          registerPushToken(client);
-        })
-        .catch(() => {});
+      fetchPushToken(client);
 
       for (const sessionId of desiredSubscriptions.current) client.subscribe(sessionId);
       for (const sessionId of pendingInitialLoads.current) {
@@ -1218,7 +1237,7 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       pendingCatchUps.current.clear();
       client.connect();
     },
-    [handleEvent, clearWorkspaceRequests, clearLaunchRequests, settleLaunchRequest, registerPushToken, rejectPushRegistration],
+    [handleEvent, clearWorkspaceRequests, clearLaunchRequests, settleLaunchRequest, registerPushToken, fetchPushToken, rejectPushRegistration],
   );
 
   useEffect(() => {
@@ -1275,12 +1294,14 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
       if (viewingRef.current.length > 0 && (next === "active" || next === "background")) tellViewing();
       if (next !== "active") return;
       clientRef.current?.poke();
+      // Notifications may have just been turned on in Settings.
+      if (clientRef.current && !pushToken.current) fetchPushToken(clientRef.current);
       // A socket iOS kept open while the app slept can look connected and
       // have missed everything: the open threads fetch it.
       catchUpOpenThreadsRef.current();
     });
     return () => subscription.remove();
-  }, [tellViewing]);
+  }, [fetchPushToken, tellViewing]);
 
   // The folder filter reads from a different place than the status board.
   // Discovery streams what is running; a folder's list is fetched, because a
@@ -1444,6 +1465,12 @@ export function StoreProvider({ children, credentials, signIn, signOut, keep }: 
 
       refresh() {
         clientRef.current?.poke();
+      },
+
+      refreshPush() {
+        const client = clientRef.current;
+        if (!client) return;
+        fetchPushToken(client);
       },
 
       openSession(sessionId) {

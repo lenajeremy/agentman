@@ -87,15 +87,12 @@ export async function fitProjectPicture(picture: { data: string; type: string })
 /**
  * Open the photo library.
  *
- * Permission is requested here rather than up front: asking on first launch,
- * before anyone has tried to send a picture, is how an app trains people to
- * decline.
+ * Nothing is asked first: iOS's photo picker runs outside the app and hands
+ * it only the photos picked, so it needs no permission (since iOS 14).
+ * Asking for the whole library to send one picture is a question people
+ * rightly say no to.
  */
 export async function pickImages(remaining: number): Promise<PickedImage[]> {
-  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!permission.granted) {
-    throw new Error("Agentman needs access to your photos to send one.");
-  }
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ["images"],
     allowsMultipleSelection: remaining > 1,

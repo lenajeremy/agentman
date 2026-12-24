@@ -80,8 +80,26 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
         NSHumanReadableCopyright: "Agentman is open source under the MIT license."
-        # Voice prompts: what the user says is written out by Celery.
-        NSMicrophoneUsageDescription: "Agentman listens while you record with the mic button, so you can speak a message to an agent or to Agentman instead of typing it. Celery writes it out."
+        # What macOS shows under its own question when Agentman first needs
+        # something (the title, such as '"Agentman" would like to access files
+        # in your Desktop folder', is macOS's). Each says what Agentman does
+        # with it and when, in a sentence or two: someone who knows why says
+        # yes. Without one, macOS asks with nothing but its title.
+        #
+        # Voice prompts: what the user says is written out by Celery
+        # (internal/manager/voice.go).
+        NSMicrophoneUsageDescription: "Agentman records only while the mic button is on, so you can say a message instead of typing it. Celery turns the recording into text, for you to check before you send it."
+        # Projects anywhere macOS guards: the editor, Review and the folder
+        # picker read them, as agents change them.
+        NSDesktopFolderUsageDescription: "Agentman opens the projects you keep on your Desktop, so you can see and edit what your agents change there."
+        NSDocumentsFolderUsageDescription: "Agentman opens the projects you keep in Documents, so you can see and edit what your agents change there."
+        NSDownloadsFolderUsageDescription: "Agentman opens files in Downloads when you work with them, such as a picture you attach to a message."
+        NSRemovableVolumesUsageDescription: "Agentman opens the projects you keep on this drive, so you can see and edit what your agents change there."
+        NSNetworkVolumesUsageDescription: "Agentman opens the projects you keep on this network drive, so you can see and edit what your agents change there."
+        NSFileProviderDomainUsageDescription: "Agentman opens the projects you keep in this synced folder, so you can see and edit what your agents change there."
+        # Preview loads the dev server an agent started, which may answer at
+        # the Mac's address on the network rather than at localhost.
+        NSLocalNetworkUsageDescription: "Preview shows the app your agent is running, which can be at your Mac's address on your network. Agentman doesn't look for other devices."
         # Built-in preview browser loads local dev servers (localhost, LAN IPs, custom .test domains).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

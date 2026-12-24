@@ -48,7 +48,9 @@ export function pushFailureReason(): string {
 }
 
 /**
- * Requests permission and returns an Expo push token.
+ * Returns an Expo push token, once notifications are allowed. It never asks:
+ * iOS's question comes only after the app has said what notifications are
+ * for (app/allow-notifications), and then the token is asked for again.
  *
  * Returns null rather than throwing on every expected failure — no permission,
  * a simulator, Expo Go without a project, web. Push is an enhancement, and the
@@ -79,12 +81,10 @@ export async function obtainPushToken(): Promise<string | null> {
     }
 
     const existing = await Notifications.getPermissionsAsync();
-    let granted = existing.granted;
-    if (!granted && existing.canAskAgain) {
-      granted = (await Notifications.requestPermissionsAsync()).granted;
-    }
-    if (!granted) {
-      lastFailure = "Notifications are turned off for this app in Settings.";
+    if (!existing.granted) {
+      lastFailure = existing.status === "undetermined"
+        ? "Notifications aren't on yet."
+        : "Notifications are turned off for this app in Settings.";
       return null;
     }
 

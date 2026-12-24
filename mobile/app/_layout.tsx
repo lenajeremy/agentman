@@ -112,24 +112,20 @@ export default function RootLayout() {
     "Rubik-Bold": require("../assets/fonts/Rubik-Bold.ttf"),
   });
 
+  // Notifications are asked for once the phone is paired, on a screen that
+  // says what they're for (app/allow-notifications), never here at launch
+  // before anything has explained them.
   useEffect(() => {
-    // Web has no notification permission model here; asking throws. Nor
-    // does a simulator started on a route ask (lib/simulator).
-    if (Platform.OS !== "web" && !simulatorRoute()) {
-      void (async () => {
-        // Android 13 does not present the notification permission prompt until
-        // the app has created a channel. Questions and completion alerts share
-        // one high-priority local-alert channel.
-        if (Platform.OS === "android") {
-          await Notifications.setNotificationChannelAsync("default", {
-            name: "Agent alerts",
-            importance: Notifications.AndroidImportance.HIGH,
-            sound: "default",
-            vibrationPattern: [0, 200, 100, 200],
-          });
-        }
-        await Notifications.requestPermissionsAsync();
-      })().catch(() => {});
+    // Android 13 does not present the notification permission prompt until
+    // the app has created a channel. Questions and completion alerts share
+    // one high-priority local-alert channel.
+    if (Platform.OS === "android" && !simulatorRoute()) {
+      void Notifications.setNotificationChannelAsync("default", {
+        name: "Agent alerts",
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: "default",
+        vibrationPattern: [0, 200, 100, 200],
+      }).catch(() => {});
     }
   }, []);
 
@@ -170,6 +166,9 @@ function ThemedApp({ fontsLoaded }: { fontsLoaded: boolean }) {
               {/* A sheet, not a page: it is news to read and put away, and
                   swiping it down is the natural "not now". */}
               <Stack.Screen name="update" options={{ presentation: "modal", animation: "default" }} />
+              {/* Offered once after pairing: a sheet, so swiping it away is
+                  "not now". */}
+              <Stack.Screen name="allow-notifications" options={{ presentation: "modal", animation: "default" }} />
               {/* A run of steps: a sheet at half height that pulls up to
                   all of it, over a conversation that stays put. */}
               <Stack.Screen

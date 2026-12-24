@@ -604,8 +604,9 @@ final class DaemonSetup {
             return CommandStatus(detail: "Not in PATH. Set up Agentman first to install the managed binary (\(home)).")
         }
         let (folder, admin) = linkFolder(path: tools.path, preferred: folders.preferred, fallback: folders.fallback, home: userHome, writable: writable)
-        return CommandStatus(detail: "Not in PATH. Install symlinks \(folder)/am to \(home)" +
-                             (admin ? " (requires administrator password)." : "."),
+        // Said before the click, so macOS's password prompt is no surprise.
+        return CommandStatus(detail: "Not in PATH. Install adds a link to it at \(folder)/am, so Terminal finds it" +
+                             (admin ? ". macOS asks for your password, because that folder belongs to the system." : "."),
                              installTo: folder)
     }
 

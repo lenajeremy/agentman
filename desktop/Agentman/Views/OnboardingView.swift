@@ -308,8 +308,11 @@ struct SetupProgress {
             Row(id: "background", title: "Runs quietly in the background",
                 detail: "Continues monitoring agents when this window is closed.", state: state(["config", "binary"])),
             Row(id: "agents", title: agentTitle, detail: agentDetail, state: agents),
+            // macOS posts its own "Background Items Added" notice for this
+            // step: said here first, so it is no surprise.
             Row(id: "login", title: "Starts at login",
-                detail: "Monitors your agents automatically when you log in.", state: state(["service", "daemon"])),
+                detail: "Monitors your agents when you log in. macOS shows a “Background Items Added” notice for this.",
+                state: state(["service", "daemon"])),
         ]
     }
 }
