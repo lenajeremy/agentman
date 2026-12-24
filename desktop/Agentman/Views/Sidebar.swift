@@ -71,10 +71,10 @@ struct Sidebar: View {
         List {
             if let group = chosen {
                 ProjectHeader(group: group, open: true, renaming: $renamingProject) {}
-                    .agentContextMenu(width: 262) {
-                        projectMenuHeader(group)
+                    .agentContextMenu(width: ProjectMenu.width) {
+                        projectMenu(group).header
                     } content: {
-                        projectMenu(group)
+                        projectMenu(group).content
                     }
                 ForEach(group.sessions) { row($0) }
                 if !earlier.isEmpty {
@@ -90,10 +90,10 @@ struct Sidebar: View {
                     ProjectHeader(group: group, open: !closed.contains(group.id), renaming: $renamingProject) {
                         if group.sessions.isEmpty { store.projectFilter = ProjectFilter(folder: group.folder) } else { toggle(group.id) }
                     }
-                        .agentContextMenu(width: 262) {
-                            projectMenuHeader(group)
+                        .agentContextMenu(width: ProjectMenu.width) {
+                            projectMenu(group).header
                         } content: {
-                            projectMenu(group)
+                            projectMenu(group).content
                         }
                     if !closed.contains(group.id) {
                         ForEach(group.sessions) { row($0) }
@@ -111,18 +111,7 @@ struct Sidebar: View {
             let known = store.folders.map(\.path).filter { ProjectGroups.project(of: $0).id == filter.id }
             await store.loadEarlier(project: filter.id, folders: [filter.folder] + (chosen?.sessions.map(\.cwd) ?? []) + known)
         }
-        .confirmationDialog(
-            removing.map { "Remove \($0.name) from the sidebar?" } ?? "",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
-        ) {
-            Button("Remove", role: .destructive) {
-                if let id = removing?.id { Task { await store.removeProject(id) } }
-                removing = nil
-            }
-            Button("Cancel", role: .cancel) { removing = nil }
-        } message: {
-            Text("Its paused sessions go with it. Their conversations and the folder stay on your Mac, and the project comes back when you start a task there.")
-        }
+        .removeProjectDialog($removing, store: store)
         .onMoveCommand { move($0, ids: order) }
         .scrollContentBackground(.hidden)
         .background(Palette.sidebar)
@@ -191,58 +180,9 @@ struct Sidebar: View {
         }
     }
 
-    @ViewBuilder private func projectMenuHeader(_ group: ProjectGroup) -> some View {
-        DropMenuHeader(
-            eyebrow: "Project",
-            title: group.name,
-            subtitle: (group.folder as NSString).abbreviatingWithTildeInPath
-        ) {
-            ProjectTile(group: group, size: 22)
-        } trailing: {
-            MenuHeaderPill(text: group.sessions.isEmpty ? "No tasks" : group.sessions.count == 1 ? "1 task" : "\(group.sessions.count) tasks")
-        }
-    }
-
     /// A project's menu, on its name.
-    @ViewBuilder private func projectMenu(_ group: ProjectGroup) -> some View {
-        let prefs = ProjectPrefs.shared
-        DropMenuRow("New Task in \(group.name)", glyph: .newChat) { store.newAgent(in: group.folder) }
-        DropMenuSection("Appearance")
-        DropMenuRow("Rename…", glyph: .annotatePen) { renamingProject = group.id }
-        DropMenuRow("Choose Picture…", glyph: .image) { prefs.choosePicture(for: group.id) }
-        if prefs.icons[group.id] != nil {
-            DropMenuRow("Remove Picture", glyph: .trash, role: .destructive) { prefs.removePicture(of: group.id) }
-        }
-        if !prefs.spaces.isEmpty {
-            DropMenuSection("Space")
-            ForEach(prefs.spaces) { space in
-                DropMenuRow(title: space.name, checked: prefs.spaceOf[group.id] == space.id, icon: {
-                    SpaceMark(space: space, size: 13)
-                }) { prefs.move(group.id, to: space.id) }
-            }
-            DropMenuRow("No Space", symbol: "circle.dashed", checked: prefs.spaceOf[group.id] == nil) { prefs.move(group.id, to: "") }
-        }
-        DropMenuSection("Visibility")
-        DropMenuToggle(
-            title: "Folder notifications",
-            glyph: .bell,
-            isOn: Binding(
-                get: { !NotificationPolicy.isMuted(group.folder) },
-                set: { on in NotificationPolicy.setMuted(group.folder, !on) }
-            )
-        )
-        if prefs.hidden.contains(group.id) {
-            DropMenuRow("Show Project", glyph: .eye) { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, false) } }
-        } else {
-            DropMenuRow("Hide Project", glyph: .eyeOff) { withAnimation(.easeOut(duration: 0.15)) { prefs.setHidden(group.id, true) } }
-        }
-        // Saved until it is removed. Not with an agent running in it, which
-        // would keep it there.
-        if store.library?.projects.contains(where: { $0.id == group.id }) == true, group.sessions.allSatisfy(\.isPaused) {
-            DropMenuRow("Remove from Sidebar", glyph: .trash, role: .destructive) {
-                if group.sessions.isEmpty { Task { await store.removeProject(group.id) } } else { removing = group }
-            }
-        }
+    private func projectMenu(_ group: ProjectGroup) -> ProjectMenu {
+        ProjectMenu(group: group, store: store, rename: { renamingProject = group.id }, confirmRemove: { removing = $0 })
     }
 
     private func toggle(_ project: String) {
@@ -266,88 +206,14 @@ struct Sidebar: View {
     }
 
     private func row(_ session: Session, showProject: Bool = false) -> some View {
-        TaskRow(session: session, showProject: showProject)
+        let menu = AgentMenu(session: session, store: store, rename: { store.renaming = session.id })
+        return TaskRow(session: session, showProject: showProject)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 10))
-            .agentContextMenu(width: 268) {
-                DropMenuHeader(
-                    eyebrow: AgentName.of(session.kind),
-                    title: session.name
-                ) {
-                    AgentMark(kind: session.kind, size: 17)
-                } trailing: {
-                    if session.isPaused { MenuHeaderPill(text: "Paused") } else { MenuHeaderPill.status(session.state) }
-                }
+            .agentContextMenu(width: AgentMenu.width) {
+                menu.header
             } content: {
-                DropMenuSection("Thread")
-                if store.revivable(session) {
-                    DropMenuRow("Resume", glyph: .history) {
-                        Task {
-                            store.selection = .agent(session.id)
-                            store.actionError[session.id] = await store.resume(session.id)
-                        }
-                    }
-                }
-                DropMenuRow("Rename…", glyph: .annotatePen) { store.renaming = session.id }
-                if let own = session.originalName {
-                    DropMenuRow("Reset name", glyph: .undo, subtitle: "“\(own)”") {
-                        Task { await store.rename(session.id, to: "") }
-                    }
-                }
-                DropMenuRow("Fork Thread", glyph: .gitFork) {
-                    Task { _ = await store.forkSession(session.id) }
-                }
-                DropMenuSubmenu(title: "Switch Provider", glyph: .handoff, width: 224) {
-                    DropMenuSection("Continue thread on")
-                    ForEach(NewAgentView.kinds.filter { $0 != session.kind }, id: \.self) { kind in
-                        DropMenuRow(title: AgentName.of(kind), icon: { AgentMark(kind: kind, size: 14) }) {
-                            store.selection = .agent(session.id)
-                            store.stageProviderSwitch(for: session.id, to: kind)
-                        }
-                    }
-                }
-                DropMenuSection("Organize")
-                // One that closed is in neither list until it is resumed.
-                if store.sidebarSessions.contains(where: { $0.id == session.id }) {
-                    if store.isPinned(session.id) {
-                        DropMenuRow("Unpin", glyph: .pin) { store.unpin(session.id) }
-                    } else {
-                        DropMenuRow("Pin", glyph: .pin) { store.pin(session.id) }
-                    }
-                    if store.isArchived(session) {
-                        DropMenuRow("Unarchive", glyph: .stash) { store.unarchive(session.id) }
-                    } else {
-                        DropMenuRow("Archive", glyph: .stash) { store.archive(session.id) }
-                    }
-                }
-                // Agentman speaks for the agents while it is on;
-                // this one can speak for itself as well.
-                if store.manager.on, session.state != .ended {
-                    DropMenuToggle(
-                        title: "Notify about this agent",
-                        glyph: .bell,
-                        isOn: Binding(
-                            get: { session.alerts == true },
-                            set: { on in Task { await store.setAlerts(session.id, on) } }
-                        )
-                    )
-                }
-                DropMenuToggle(
-                    title: "Folder notifications",
-                    glyph: .bell,
-                    isOn: Binding(
-                        get: { !NotificationPolicy.isMuted(session.cwd) },
-                        set: { on in NotificationPolicy.setMuted(session.cwd, !on) }
-                    )
-                )
-                if session.isPaused {
-                    DropMenuDivider()
-                    DropMenuRow("Close Session", glyph: .xCircle) { Task { store.actionError[session.id] = await store.end(session.id) } }
-                }
-                if AgentThreadView.endable(session) {
-                    DropMenuDivider()
-                    DropMenuRow("End Session…", glyph: .xCircle, role: .destructive) { store.confirmEnd = session.id }
-                }
+                menu.content
             }
     }
 
@@ -1180,7 +1046,8 @@ struct ConnectionFooter: View {
     @AppStorage("settingsTab") private var settingsTab = "general"
 
     var body: some View {
-        if quiet {
+        let note = FooterNote(store: store)
+        if note.quiet {
             // All well: nothing to say, so only the two buttons.
             // The spaces beside the two buttons, or on a line above them
             // when there are more than fit there.
@@ -1203,23 +1070,13 @@ struct ConnectionFooter: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(Palette.sidebar)
-            .help(connectedHelp)
+            .help(note.help)
         } else {
-            status
+            status(note)
         }
     }
 
-    /// Connected, with no update or setup to tell of.
-    private var quiet: Bool {
-        store.status == .connected && store.setup.note == nil && store.catchUp.note == nil
-    }
-
-    private var connectedHelp: String {
-        if let version = store.daemonInfo?.version { return "Mac connected · am \(version)" }
-        return "Mac connected"
-    }
-
-    private var status: some View {
+    private func status(_ note: FooterNote) -> some View {
         VStack(spacing: 0) {
             if !ProjectPrefs.shared.spaces.isEmpty {
                 SpaceSwitcher(scrolls: true)
@@ -1227,24 +1084,24 @@ struct ConnectionFooter: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
             }
-            statusLine
+            statusLine(note)
         }
         // Its own ground, so the list ends above it instead of running under.
         .background(Palette.sidebar)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 
-    private var statusLine: some View {
+    private func statusLine(_ note: FooterNote) -> some View {
         HStack(spacing: 7) {
-            if store.setup.note == .updating {
+            if note.updating {
                 Loader(size: 8)
                     .frame(width: 8, height: 8)
             } else {
                 Circle()
-                    .fill(color)
+                    .fill(note.color)
                     .frame(width: 7, height: 7)
             }
-            Text(text)
+            Text(note.text)
                 .font(TextStyle.caption)
                 .foregroundStyle(Palette.muted)
                 .lineLimit(1)
@@ -1255,19 +1112,41 @@ struct ConnectionFooter: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
-        // A setup that didn't work is explained in Settings, with what to
-        // do; an update to match am serve is Sparkle's to show.
-        .onTapGesture {
-            if case .failed = store.setup.note {
-                store.showSettings(.general)
-            } else if store.setup.note == nil, let note = store.catchUp.note {
-                store.catchUp.act(on: note)
-            }
-        }
-        .help(help)
+        .onTapGesture { note.act() }
+        .help(note.help)
+    }
+}
+
+/// What the foot of the sidebar tells: the connection to am serve, am
+/// serve being set up or updated by the app, and Agentman's own update to
+/// match it, a click away. Folded, the rail shows the setup and the update
+/// as a tile (RailNote).
+@MainActor
+struct FooterNote {
+    let store: AgentsStore
+
+    /// Connected, with no update or setup to tell of.
+    var quiet: Bool {
+        store.status == .connected && store.setup.note == nil && store.catchUp.note == nil
     }
 
-    private var help: String {
+    /// A setup or an update to tell of. The connection itself, when lost,
+    /// has the banner over the page.
+    var news: Bool { store.setup.note != nil || store.catchUp.note != nil }
+
+    var updating: Bool { store.setup.note == .updating }
+
+    /// A setup that didn't work is explained in Settings, with what to do;
+    /// an update to match am serve is Sparkle's to show.
+    func act() {
+        if case .failed = store.setup.note {
+            store.showSettings(.general)
+        } else if store.setup.note == nil, let note = store.catchUp.note {
+            store.catchUp.act(on: note)
+        }
+    }
+
+    var help: String {
         if case .failed(let message) = store.setup.note { return message + " Click for Settings." }
         if store.setup.note == nil, let note = store.catchUp.note {
             switch note {
@@ -1277,10 +1156,14 @@ struct ConnectionFooter: View {
                 return "Agentman \(version) is downloaded and installs when you quit. Click to restart into it now."
             }
         }
+        if quiet {
+            if let version = store.daemonInfo?.version { return "Mac connected · am \(version)" }
+            return "Mac connected"
+        }
         return store.socketPath
     }
 
-    private var color: Color {
+    var color: Color {
         switch store.setup.note {
         case .updated: return Palette.ok
         case .failed: return Palette.error
@@ -1294,7 +1177,7 @@ struct ConnectionFooter: View {
         }
     }
 
-    private var text: String {
+    var text: String {
         switch store.setup.note {
         case .updating: return "Updating am serve…"
         case .updated(let version): return version.isEmpty ? "am serve updated" : "am serve updated to \(version)"
@@ -1316,6 +1199,17 @@ struct ConnectionFooter: View {
             // The whole story, and the way back, is in the banner over the page.
             return "Not connected"
         }
+    }
+
+    /// The tile's mark in the rail: what kind of news it is.
+    var glyph: VectorGlyph {
+        switch store.setup.note {
+        case .updated: return .checkCircle
+        case .failed: return .alertTriangle
+        default: break
+        }
+        if case .restart = store.catchUp.note { return .reload }
+        return .arrowDown
     }
 }
 

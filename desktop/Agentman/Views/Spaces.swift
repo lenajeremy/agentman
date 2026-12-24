@@ -96,7 +96,7 @@ struct SpaceSwitcher: View {
                             ? "All your projects go into it to start with. Make a second space, then move projects into it from each project's menu."
                             : "Move projects into it from each project's menu. New projects go into the space you're in."
                     ) { name, icon in
-                        prefs.makeSpace(named: name, icon: icon, projects: knownProjects())
+                        prefs.makeSpace(named: name, icon: icon, projects: Self.knownProjects(store))
                         making = false
                     } cancel: { making = false }
                 }
@@ -111,7 +111,7 @@ struct SpaceSwitcher: View {
     }
 
     /// Every project the sidebar knows: those agents are in, and those kept.
-    private func knownProjects() -> [String] {
+    static func knownProjects(_ store: AgentsStore) -> [String] {
         var seen = Set<String>()
         let ids = store.sessions.map { ProjectGroups.project(of: $0.cwd).id } + (store.library?.projects.map(\.id) ?? [])
         return ids.filter { seen.insert($0).inserted }
