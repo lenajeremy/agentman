@@ -159,6 +159,10 @@ test('Kraken blocks in Markdown are coloured as Kraken, up to their closing fenc
     same(found[1], coloured, fence)
     assert.match(found[3], /After‹heading›/, fence)
   }
+  for (const [open, close] of [['```kraken', '````'], ['~~~kr', '~~~~~']]) {
+    const found = await lines(MARKDOWN, [open, code, close, '# After'])
+    assert.match(found[3], /After‹heading›/, close)
+  }
   const list = await lines(MARKDOWN, ['- one', '', '  ```kraken', `  ${code}`, '  ```', '', '# After'])
   assert.match(list[3], /fn‹keyword›/)
   assert.match(list[6], /After‹heading›/)
