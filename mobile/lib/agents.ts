@@ -40,6 +40,13 @@ export function sideChatError(error: string): string {
   return `Couldn't start a side chat: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 }
 
+/** Pictures sent with a switch or a side chat to a Mac from before those took
+ *  any: it starts the thread without them, and doesn't say. */
+export function picturesStayedBehind(sent: number, event: { uploads?: number }): string | null {
+  if (sent === 0 || event.uploads) return null;
+  return `Your Mac has an older Agentman, so ${sent === 1 ? "the picture wasn't" : "the pictures weren't"} sent with your message. Update it, or attach ${sent === 1 ? "it" : "them"} again in this thread.`;
+}
+
 /** A fork the Mac couldn't start, in words worth reading on a phone. */
 export function forkError(error: string): string {
   const reason = error.replace(/^daemon: /, "");

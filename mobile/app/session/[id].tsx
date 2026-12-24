@@ -847,13 +847,12 @@ function SessionScreen() {
     ? store.sessions.find((candidate) => candidate.id === session.parentSessionId)?.name ?? ""
     : "";
   // This thread's side chats, newest first, for its menu.
-  const sideChats = useMemo(
-    () =>
-      store.sessions
-        .filter((candidate) => candidate.parentSessionId === sessionId && isSideChat(candidate))
-        .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
-    [store.sessions, sessionId],
-  );
+  const sideChats = store.sideChats(sessionId);
+  // The ended ones are looked for as its menu opens.
+  useEffect(() => {
+    if (menuOpen && session && !isSideChat(session)) store.findSideChats(session);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuOpen, sessionId]);
   const stageSideChat = () => {
     setSwitchTo(null);
     setHandoverError("");

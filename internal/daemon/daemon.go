@@ -1724,13 +1724,13 @@ func (d *Daemon) HandleFrom(
 		return d.attachFile(req)
 
 	case protocol.ReqStartSideChat:
-		return d.startRelatedSession(ctx, req, protocol.RelationSide, attachmentPaths)
+		return withUploads(d.startRelatedSession(ctx, req, protocol.RelationSide, attachmentPaths), attachmentPaths)
 
 	case protocol.ReqForkSession:
 		return d.startRelatedSession(ctx, req, protocol.RelationFork, nil)
 
 	case protocol.ReqSwitchAgent:
-		return d.switchAgentInPlace(ctx, req, attachmentPaths)
+		return withUploads(d.switchAgentInPlace(ctx, req, attachmentPaths), attachmentPaths)
 
 	default:
 		return protocol.Event{Type: protocol.EvtError, Error: "unsupported request: " + string(req.Type)}

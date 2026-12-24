@@ -968,6 +968,8 @@ export interface ProjectPicture {
 export interface DaemonEvent {
   type: EventType;
   sessionId?: string;
+  /** On session_started: how many of the pictures sent went with it. */
+  uploads?: number;
   /** What the user set for their projects, on prefs: in answer, and to
    *  every app whenever one changes them. */
   prefs?: Prefs;
@@ -2081,6 +2083,18 @@ function isSession(value: unknown): value is Session {
  *  opened from its thread. */
 export function isSideChat(session: Pick<Session, "relation">): boolean {
   return session.relation === "side";
+}
+
+/** A thread's side chats, newest first. In several lists, the first has the
+ *  latest word on a session. */
+export function sideChatsOf(sessionId: string, ...lists: Session[][]): Session[] {
+  const found = new Map<string, Session>();
+  for (const list of lists) {
+    for (const session of list) if (!found.has(session.id)) found.set(session.id, session);
+  }
+  return [...found.values()]
+    .filter((session) => isSideChat(session) && session.parentSessionId === sessionId)
+    .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 }
 
 /** Out of every list: a side chat, which its thread lists, and a session
