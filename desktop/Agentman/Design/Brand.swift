@@ -320,9 +320,10 @@ private struct SiteSwitch: View {
         // empty: no room is kept for one.
         HStack(spacing: 0) {
             configuration.label
-            Capsule()
+            // A capsule's own edge comes out with square ends at this size.
+            RoundedRectangle(cornerRadius: 10, style: .circular)
                 .fill(on ? Palette.switchOn : Palette.surface)
-                .overlay(Capsule().strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .circular).strokeBorder(Palette.edge, lineWidth: Palette.edgeWidth))
                 .frame(width: 34, height: 20)
                 .overlay(alignment: on ? .trailing : .leading) {
                     Circle()
