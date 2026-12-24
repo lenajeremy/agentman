@@ -119,6 +119,9 @@ step "Checking Agentman $version ($build) can be released"
 for tool in xcodegen xcodebuild python3 shasum hdiutil; do
   have "$tool" || fail "$tool is not installed."
 done
+# SwiftTerm has a Metal shader, which the build compiles.
+xcrun metal --version >/dev/null 2>&1 ||
+  fail "Xcode's Metal toolchain is not installed. Get it with: xcodebuild -downloadComponent MetalToolchain"
 if [ "$publish" = 1 ]; then have gh || fail "--publish needs the GitHub CLI (gh)."; fi
 
 [ -z "$(git status --porcelain)" ] ||
