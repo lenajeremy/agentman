@@ -29,8 +29,11 @@ final class FileRunCardTests: XCTestCase {
 
     private func wait(_ what: String, _ seconds: TimeInterval = 10, line: UInt = #line, _ ready: () -> Bool) {
         let end = Date().addingTimeInterval(seconds)
-        while !ready(), Date() < end { settle(0.05) }
-        XCTAssertTrue(ready(), "Never happened: \(what)", line: line)
+        // Asked once each time: true now, it may not be a moment later, as
+        // when a card in view grows a line.
+        var happened = ready()
+        while !happened, Date() < end { settle(0.05); happened = ready() }
+        XCTAssertTrue(happened, "Never happened: \(what)", line: line)
     }
 
     /// What some of the page's own code answers.
