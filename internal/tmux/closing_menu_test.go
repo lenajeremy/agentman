@@ -56,9 +56,17 @@ func launchFileMenu(t *testing.T) (name, out string) {
 	return name, out
 }
 
+// outcomes is what the stand-in did with what it was sent: it waits for the
+// first line, however busy the machine, then a moment for any after it.
 func outcomes(t *testing.T, out string) string {
 	t.Helper()
-	time.Sleep(400 * time.Millisecond)
+	for range 100 {
+		if raw, _ := os.ReadFile(out); len(raw) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
 	raw, _ := os.ReadFile(out)
 	return string(raw)
 }

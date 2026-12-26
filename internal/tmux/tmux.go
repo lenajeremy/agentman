@@ -246,15 +246,23 @@ func Launch(ctx context.Context, name, dir string, command []string, env ...stri
 	if dir != "" {
 		args = append(args, "-c", dir)
 	}
+	env, command, script, err := shorten(commandBytes(args), env, command)
+	if err != nil {
+		return fmt.Errorf("tmux: could not start session: %w", err)
+	}
 	for _, variable := range env {
 		args = append(args, "-e", variable)
 	}
 	// The command is passed as separate argv entries so tmux executes it
 	// directly rather than through a shell — no quoting, no interpretation of
-	// anything in the user's arguments.
+	// anything in the user's arguments. One too long for tmux to take goes
+	// through a script instead; see shorten.
 	args = append(args, command...)
 
 	if _, err := run(ctx, args...); err != nil {
+		if script != "" {
+			_ = os.Remove(script)
+		}
 		return fmt.Errorf("tmux: could not start session: %w", err)
 	}
 	return nil
@@ -418,9 +426,10 @@ func SendPasting(ctx context.Context, name string, pastes []string, text string)
 }
 
 // typeLocked types text into the prompt box, pasting it when it has more
-// than one line. The caller holds the pane's action lock.
+// than one line or is too long to type at once. The caller holds the pane's
+// action lock.
 func typeLocked(ctx context.Context, name, text string) error {
-	if strings.ContainsAny(text, "\n\r") {
+	if strings.ContainsAny(text, "\n\r") || len(text) > maxCommandBytes {
 		return pasteMultiline(ctx, name, text)
 	}
 	// -l sends the text literally, so nothing in it is interpreted as a
@@ -1512,8 +1521,12 @@ func AnswerForm(
 }
 
 func sendLiteral(ctx context.Context, name, text string) error {
-	_, err := run(ctx, "send-keys", "-t", name, "-l", "--", text)
-	return err
+	for _, piece := range pieces(text) {
+		if _, err := run(ctx, "send-keys", "-t", name, "-l", "--", piece); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func typeAnswerText(ctx context.Context, name, text string) error {
