@@ -3,13 +3,16 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lenajeremy/agentman/internal/protocol"
 	"github.com/lenajeremy/agentman/internal/source"
+	"github.com/lenajeremy/agentman/internal/tmux"
 )
 
 type handoffLaunch struct {
@@ -677,5 +680,72 @@ func TestSideChatBringsWhatItsQuestionNames(t *testing.T) {
 	}
 	if !strings.Contains(src.launched[0].prompt, "Root cause was the missing clock.") {
 		t.Fatalf("the thread it names should go with it:\n%s", src.launched[0].prompt)
+	}
+}
+
+// A long thread fills the whole carried-over budget, which is more than tmux
+// takes in one command: switching it to Claude Code failed with "could not
+// start session: command too long".
+func TestALongThreadMovesToAnAgentStartedInTmux(t *testing.T) {
+	if !tmux.Available() {
+		t.Skip("tmux not installed")
+	}
+	bin, dir := t.TempDir(), t.TempDir()
+	started := filepath.Join(bin, "started")
+	fake := "#!/bin/sh\nfor last in \"$@\"; do :; done\nprintf '%s' \"$last\" > '" + started + ".tmp'\nmv '" + started + ".tmp' '" + started + "'\nsleep 30\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var messages []protocol.Message
+	for i := range 60 {
+		role := protocol.RoleUser
+		if i%2 == 1 {
+			role = protocol.RoleAssistant
+		}
+		messages = append(messages, protocol.Message{
+			ID: fmt.Sprintf("m%d", i), Role: role, Text: fmt.Sprintf("Turn %d. ", i) + strings.Repeat("It's a \"long\" answer with $HOME in it. ", 40),
+		})
+	}
+	reg := source.NewRegistry()
+	reg.Add(&handoffTestSource{
+		kind:     protocol.KindAntigravity,
+		sessions: []protocol.Session{{ID: "antigravity:long-1", Kind: protocol.KindAntigravity, Name: "Kraken", Cwd: dir}},
+		messages: map[string][]protocol.Message{"antigravity:long-1": messages},
+	})
+	d := New(reg, &recordingSink{})
+	d.SetNamesFile(filepath.Join(t.TempDir(), "names.json"))
+	d.SetLinksFile(filepath.Join(t.TempDir(), "links.json"))
+	d.refresh(context.Background(), true)
+
+	for _, request := range []protocol.Request{
+		{Type: protocol.ReqSwitchAgent, ClientID: "long-switch"},
+		{Type: protocol.ReqForkSession, ClientID: "long-fork"},
+	} {
+		_ = os.Remove(started)
+		request.SessionID, request.Kind, request.Text = "antigravity:long-1", protocol.KindClaude, "hello"
+		reply := d.Handle(context.Background(), request)
+		if reply.Type != protocol.EvtSessionStarted || !strings.HasPrefix(reply.SessionID, "claude:") {
+			t.Fatalf("%s: %+v", request.Type, reply)
+		}
+		name := tmux.Prefix + "claude-" + strings.TrimPrefix(reply.SessionID, "claude:")
+		t.Cleanup(func() { _ = tmux.Kill(context.Background(), name) })
+
+		var prompt []byte
+		for range 60 {
+			if prompt, _ = os.ReadFile(started); len(prompt) > 0 {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		got := string(prompt)
+		if len(got) < handoffBudgetBytes-1024 {
+			t.Errorf("%s: the thread should fill the budget to test this: %d bytes", request.Type, len(got))
+		}
+		if !strings.HasPrefix(got, "<agentman-handoff") || !strings.Contains(got, "Turn 59. It's a \"long\" answer with $HOME in it.") ||
+			!strings.HasSuffix(got, "</agentman-handoff>\n\nhello") {
+			t.Errorf("%s: Claude got %d bytes, not the whole context and message", request.Type, len(got))
+		}
 	}
 }
