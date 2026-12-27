@@ -1803,6 +1803,8 @@ struct EditorCommands: Commands {
             Button("Format Document") { perform("editor.action.formatDocument") { _ in } }
                 .keyboardShortcut("f", modifiers: [.option, .shift])
                 .disabled(editor == nil)
+            Button("Sort Imports") { perform("editor.action.organizeImports") { _ in } }
+                .disabled(editor == nil)
             Button("Go to Symbol…") { perform("editor.action.quickOutline") { _ in } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(editor == nil)

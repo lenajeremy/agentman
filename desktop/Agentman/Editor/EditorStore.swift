@@ -776,11 +776,27 @@ final class EditorStore {
     }
 
     func saveActive() {
-        active?.save()
+        if let active { save(active) }
     }
 
     func saveAll() {
-        for document in documents where document.isDirty { document.save() }
+        for document in documents where document.isDirty { save(document) }
+    }
+
+    /// Saves a file as the user asked. A Kraken one is put in order as well,
+    /// as Settings says: it is on disk at once, and written again if that
+    /// changed it, so nothing waits for its language server.
+    private func save(_ document: EditorDocument, then done: (() -> Void)? = nil) {
+        guard document.save() else { return }
+        let (imports, format) = (Kraken.sortsImports, Kraken.formats)
+        guard Kraken.isCode(document.path), imports || format, let monaco else {
+            done?()
+            return
+        }
+        monaco.tidy(document, imports: imports, format: format) { changed in
+            if changed { document.save() }
+            done?()
+        }
     }
 
     /// Vim's `:` commands that are the editor's: `:w`, `:q`, `:wq`, `:q!`,
@@ -794,7 +810,12 @@ final class EditorStore {
         case "discard":
             if let active { close(active) }
         case "saveClose":
-            if let active, !active.isDirty || active.save() { close(active) }
+            guard let active else { return }
+            guard active.isDirty else { return close(active) }
+            save(active) { [weak self] in
+                // Typed in meanwhile, it is asked about like any other.
+                if active.isDirty { self?.requestClose(active) } else { self?.close(active) }
+            }
         case "saveAll":
             saveAll()
         case "closeAll":

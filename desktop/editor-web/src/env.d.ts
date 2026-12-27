@@ -22,6 +22,7 @@ declare module 'monaco-editor/editor/common/diff/linesDiffComputers' {
       readonly modified: LineRange
       /** Where, within the lines, the characters changed. */
       readonly innerChanges?: readonly {
+        readonly originalRange: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
         readonly modifiedRange: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
       }[]
     }[]

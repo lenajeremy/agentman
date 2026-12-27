@@ -25,6 +25,7 @@ import {
   toPosition,
   toRange,
 } from './convert'
+import { smaller } from './edits'
 import { languageFor } from './syntax'
 
 /** What the page around the client does for it. */
@@ -194,6 +195,7 @@ export async function attach(model: monaco.editor.ITextModel) {
   }
   const legend = session.caps?.semanticTokensProvider?.legend
   if (legend) legends.set(model.getLanguageId(), legend)
+  if (session.caps) ensureActions(model.getLanguageId(), session.caps)
   session.open(model)
   session.report(model)
   showDiagnostics(model)
@@ -272,7 +274,10 @@ class Session {
     if (this.ready && !wasReady) {
       const legend = this.caps?.semanticTokensProvider?.legend
       if (legend) for (const model of this.models) legends.set(model.getLanguageId(), legend)
-      for (const model of this.models) this.open(model)
+      for (const model of this.models) {
+        if (this.caps) ensureActions(model.getLanguageId(), this.caps)
+        this.open(model)
+      }
       tokensChanged.fire()
     }
     for (const model of this.models) this.report(model)
@@ -449,14 +454,70 @@ async function applyEdit(edit: WorkspaceEdit): Promise<boolean> {
   for (const [uri, edits] of editsByFile(edit)) {
     const model = modelFor(uri)
     if (model && host.tabOf(model)) {
-      model.pushStackElement()
-      model.pushEditOperations([], edits.map((e) => ({ range: toRange(e.range), text: e.newText })), () => null)
-      model.pushStackElement()
+      change(model, edits)
     } else {
       elsewhere.push({ path: monaco.Uri.parse(uri).fsPath, edits })
     }
   }
   return elsewhere.length === 0 || host.editElsewhere(elsewhere)
+}
+
+/** Puts a server's edits in an open file, one step to undo. True if they
+ * changed anything. */
+function change(model: monaco.editor.ITextModel, edits: LspTextEdit[]): boolean {
+  const text = model.getValue(monaco.editor.EndOfLinePreference.LF)
+  const small = smaller(text, edits.map((e) => ({ range: toRange(e.range), text: e.newText.replace(/\r\n?/g, '\n') })))
+  if (small.length === 0) return false
+  model.pushStackElement()
+  model.pushEditOperations([], small, () => null)
+  model.pushStackElement()
+  return true
+}
+
+/** How long a save waits for the server, busy with a large program say,
+ * before it stays as it was typed. */
+const patience = 3000
+
+/** Puts a file in order as it is saved: its imports sorted, its code
+ * formatted. True if that changed it. A server that can't, or that takes too
+ * long, and a file typed in meanwhile, leave it as it is. */
+export async function tidy(model: monaco.editor.ITextModel, how: { imports: boolean; format: boolean }): Promise<boolean> {
+  let changed = false
+  const ask = async <T>(capability: string, method: string, params: object): Promise<T | null> => {
+    const session = route(model, capability)
+    if (!session) return null
+    const stop = new monaco.CancellationTokenSource()
+    const late = setTimeout(() => stop.cancel(), patience)
+    const version = model.getVersionId()
+    try {
+      const answer = await Promise.race([
+        session.cancellable<T | null>(method, { textDocument: doc(model), ...params }, stop.token),
+        new Promise<null>((resolve) => stop.token.onCancellationRequested(() => resolve(null))),
+      ])
+      return model.isDisposed() || model.getVersionId() !== version ? null : answer
+    } catch {
+      return null
+    } finally {
+      clearTimeout(late)
+      stop.dispose()
+    }
+  }
+  if (how.imports) {
+    const actions = await ask<any[]>('codeActionProvider', 'textDocument/codeAction', {
+      range: fromRange(model.getFullModelRange()),
+      context: { diagnostics: [], only: ['source.organizeImports'], triggerKind: 2 },
+    })
+    const edit = actions?.find((a) => a.kind === 'source.organizeImports')?.edit
+    for (const [uri, edits] of edit ? editsByFile(edit) : []) {
+      if (key(uri) === model.uri.toString()) changed = change(model, edits) || changed
+    }
+  }
+  if (how.format) {
+    const { tabSize, insertSpaces } = model.getOptions()
+    const edits = await ask<LspTextEdit[]>('documentFormattingProvider', 'textDocument/formatting', { options: { tabSize, insertSpaces } })
+    if (edits?.length) changed = change(model, edits) || changed
+  }
+  return changed
 }
 
 // MARK: - Going to other files
@@ -731,7 +792,17 @@ function ensureProviders(language: string) {
     },
   })
 
-  L.registerCodeActionProvider(language, {
+}
+
+const acting = new Set<string>()
+
+/** Fixes and the like, once the server has said which kinds it has: Monaco
+ * offers Sort Imports only where one of them is that. */
+function ensureActions(language: string, caps: Capabilities) {
+  if (acting.has(language) || !caps.codeActionProvider) return
+  acting.add(language)
+  const kinds: string[] | undefined = caps.codeActionProvider.codeActionKinds
+  monaco.languages.registerCodeActionProvider(language, {
     async provideCodeActions(model, range, context, token) {
       const session = route(model, 'codeActionProvider')
       if (!session) return { actions: [], dispose() {} }
@@ -763,7 +834,7 @@ function ensureProviders(language: string) {
       })
       return { actions, dispose() {} }
     },
-  })
+  }, kinds ? { providedCodeActionKinds: kinds } : undefined)
 }
 
 function suggestion(session: Session, item: any, range: ReturnType<typeof completionRange>): monaco.languages.CompletionItem {

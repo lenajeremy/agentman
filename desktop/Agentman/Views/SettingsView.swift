@@ -236,6 +236,9 @@ private struct GeneralPage: View {
     @Environment(AgentsStore.self) private var store
     @Binding var draft: ManagerSettings?
 
+    /// Whether this Mac has Kraken, whose files have settings of their own.
+    @State private var hasKraken = false
+
     var body: some View {
         // Agentman's API keys are on the Keys page, with the agents' keys.
         AppearanceSection()
@@ -274,6 +277,8 @@ private struct GeneralPage: View {
         }
         NewTaskSection()
         EditorSection()
+            .task { hasKraken = await Kraken.isInstalled() }
+        if hasKraken { KrakenSection() }
         CommandLineSection()
         WelcomeAgainSection()
         about
@@ -1244,6 +1249,26 @@ private struct EditorSection: View {
                 problem = "Couldn't set Agentman as the default app for \(kind == .markdown ? "Markdown" : "text") files: \(error.localizedDescription)"
             }
             read()
+        }
+    }
+}
+
+/// What happens to a Kraken file as it is saved. Only for a Mac that has
+/// Kraken: to anyone else it says nothing.
+struct KrakenSection: View {
+    @AppStorage(Kraken.formatKey) private var formats = true
+    @AppStorage(Kraken.importsKey) private var sortsImports = false
+
+    var body: some View {
+        SettingsSection(title: "Kraken", footer: "For .kr files in the editor, when you save with ⌘S, Save All or :w.") {
+            SettingsRow(title: "Format when saving",
+                        detail: "Gives the code Kraken’s own style, as kraken fmt does.") {
+                Toggle("", isOn: $formats).toggleStyle(.appSwitch).labelsHidden()
+            }
+            SettingsRow(title: "Sort imports when saving",
+                        detail: "Also removes the imports nothing uses.", divider: false) {
+                Toggle("", isOn: $sortsImports).toggleStyle(.appSwitch).labelsHidden()
+            }
         }
     }
 }

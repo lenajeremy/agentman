@@ -405,6 +405,7 @@ const menuActions: { id: string; title?: string }[] = [
   { id: '-' },
   { id: 'editor.action.changeAll', title: 'Change All Occurrences' },
   { id: 'editor.action.formatDocument', title: 'Format Document' },
+  { id: 'editor.action.organizeImports', title: 'Sort Imports' },
   { id: 'editor.action.quickFix', title: 'Quick Fix…' },
   { id: '-' },
   { id: 'cut', title: 'Cut' },
@@ -649,6 +650,14 @@ const agentman = {
     if (open) lsp.saved(open.model)
   },
 
+  /** Puts a file just saved in order. Answers with its length if that
+   * changed it, for Swift to save it once more, and null if not. */
+  async tidy(id: string, imports: boolean, format: boolean): Promise<number | null> {
+    const open = docs.get(id)
+    if (!open || open.readOnly || !(await lsp.tidy(open.model, { imports, format }))) return null
+    return open.model.getValueLength()
+  },
+
   restartLanguage(id: string) {
     const open = docs.get(id)
     if (open) lsp.restart(open.model)
@@ -683,6 +692,9 @@ const agentman = {
     editor.focus()
     void editor.getAction(action)?.run()
   },
+
+  /** The split with the keyboard, for the app's tests to type in. */
+  front: () => editor,
 
   /** The text selected in the file in front. The cross-platform app's
    * right-click Copy and Cut read it; WKWebView's own cut: and copy: do
