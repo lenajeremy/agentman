@@ -109,6 +109,31 @@ final class KrakenEditorTests: EditorPageCase {
         XCTAssertTrue(onDisk(document).hasPrefix("// a\n"))
     }
 
+    func testFormattingDoesNotWriteOverWhatAnAgentWroteMeanwhile() throws {
+        let document = try edit(Self.untidy)
+        insert("// a\n")
+        wait("the edit") { document.isDirty }
+        editor.saveActive()
+        try Data("// the agent's\n".utf8).write(to: document.url)
+        wait("it is formatted") { document.text.contains("let a = 1") }
+        settle(0.5)
+        XCTAssertEqual(onDisk(document), "// the agent's\n")
+        XCTAssertTrue(document.changedOnDisk, "and it is asked about")
+        XCTAssertTrue(document.isDirty)
+    }
+
+    func testFormattingDoesNotPutADeletedFileBack() throws {
+        let document = try edit(Self.untidy)
+        insert("// a\n")
+        wait("the edit") { document.isDirty }
+        editor.saveActive()
+        try FileManager.default.removeItem(at: document.url)
+        wait("it is formatted") { document.text.contains("let a = 1") }
+        settle(0.5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: document.url.path))
+        XCTAssertTrue(document.deletedOnDisk)
+    }
+
     func testVimSaveAndCloseFormatsFirst() throws {
         let document = try edit(Self.untidy)
         insert("// a\n")

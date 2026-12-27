@@ -818,7 +818,8 @@ final class EditorStore {
     }
 
     /// Has a file just saved put in order, and saves it again if that
-    /// changed it.
+    /// changed it. Not over what an agent wrote to it meanwhile, or
+    /// deleted: that is asked about.
     func putInOrder(_ document: EditorDocument, patience: TimeInterval = 3, then done: (() -> Void)? = nil) {
         let (imports, format) = (Kraken.sortsImports, Kraken.formats)
         guard Kraken.isCode(document.path), imports || format, let monaco else {
@@ -827,7 +828,10 @@ final class EditorStore {
             return
         }
         monaco.tidy(document, imports: imports, format: format, patience: patience) { changed in
-            if changed { document.save() }
+            if changed {
+                document.checkDisk()
+                if document.isDirty, !document.changedOnDisk, !document.deletedOnDisk { document.save() }
+            }
             document.touched = false
             done?()
         }
