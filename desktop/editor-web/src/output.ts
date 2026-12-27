@@ -103,8 +103,18 @@ function mark(model: monaco.editor.ITextModel, shown: Shown, running: boolean) {
 
 /** Room for the ▶ and a number of four digits or more. */
 function makeRoom(editor: Editor, line: number | null) {
-  const lines = editor.getModel()?.getLineCount() ?? 0
-  editor.updateOptions({ lineNumbersMinChars: (line ?? 0) > 999 ? String(lines).length + 2 : 5 })
+  const model = editor.getModel()
+  const lines = model?.getLineCount() ?? 0
+  editor.updateOptions({ lineNumbersMinChars: Math.max(line ?? 0, (model && others.get(model)) ?? 0) > 999 ? String(lines).length + 2 : 5 })
+}
+
+/** The last line with a mark that isn't this file's ▶: a test's. */
+const others = new WeakMap<monaco.editor.ITextModel, number>()
+
+export function needRoom(model: monaco.editor.ITextModel, line: number) {
+  if ((others.get(model) ?? 0) === line) return
+  others.set(model, line)
+  for (const editor of editors) if (editor.getModel() === model) makeRoom(editor, files.get(model)?.line ?? null)
 }
 
 /** The file was closed. */
@@ -164,14 +174,14 @@ function sync(editor: Editor, moves = true) {
   card.show(shown, shown.output, moves)
 }
 
-function element(tag: string, className: string, text?: string) {
+export function element(tag: string, className: string, text?: string) {
   const made = document.createElement(tag)
   made.className = className
   if (text !== undefined) made.textContent = text
   return made
 }
 
-function icon(name: keyof typeof icons) {
+export function icon(name: keyof typeof icons) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('viewBox', '0 0 256 256')
   svg.setAttribute('aria-hidden', 'true')

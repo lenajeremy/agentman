@@ -52,6 +52,18 @@ final class ProjectCommandsTests: XCTestCase {
         XCTAssertEqual(commands("package.json").map(\.command), ["npm run 'a b'"])
     }
 
+    func testAKrakenProjectsCommands() throws {
+        try write("kraken.toml", "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n")
+        let found = commands("kraken.toml")
+        XCTAssertEqual(found.map(\.title), ["Run", "Test", "Build", "Check", "Lint", "Format"])
+        XCTAssertEqual(found.map(\.command), ["kraken run", "kraken test", "kraken build", "kraken check", "kraken lint", "kraken fmt"])
+        XCTAssertEqual(found.map(\.icon), [.run, .test, .build, .check, .check, .check])
+        XCTAssertEqual(CommandFinder.suggested(CommandFinder.find(in: root)), ["kraken.toml:run", "kraken.toml:test", "kraken.toml:build"])
+        XCTAssertTrue(CommandFinder.reads("tools/kraken.toml"))
+        try write("tools/kraken.toml", "")
+        XCTAssertEqual(commands("tools").first?.folder, "tools")
+    }
+
     func testMakefileTargets() throws {
         try write("Makefile", """
         VERSION := 1.2

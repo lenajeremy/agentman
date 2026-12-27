@@ -5,6 +5,7 @@
 
 import * as monaco from 'monaco-core'
 import { INITIAL, type StateStack } from '@shikijs/vscode-textmate'
+import { conf as krakenConf } from './kraken'
 import { GRAMMARS, ROLES, SEMANTIC, highlighter, tokenizeLine } from './roles'
 
 type Conf = monaco.languages.LanguageConfiguration
@@ -117,7 +118,7 @@ const LANGUAGES: Record<string, Language> = {
   dotenv: { grammar: 'dotenv', files: { filenames: ['.env'], filenamePatterns: ['.env.*', '*.env'], aliases: ['Environment'] }, conf: hashes },
   diff: { grammar: 'diff', files: { extensions: ['.diff', '.patch'], aliases: ['Diff'] } },
   prisma: { grammar: 'prisma', files: { extensions: ['.prisma'], aliases: ['Prisma'] }, conf: slashes },
-  kraken: { grammar: 'kraken', files: { extensions: ['.kr'], aliases: ['Kraken'] }, conf: slashes },
+  kraken: { grammar: 'kraken', files: { extensions: ['.kr'], aliases: ['Kraken'] }, conf: krakenConf },
   zig: { grammar: 'zig', files: { extensions: ['.zig', '.zon'], aliases: ['Zig'] }, conf: slashes },
   nix: { grammar: 'nix', files: { extensions: ['.nix'], aliases: ['Nix'] }, conf: hashes },
   terraform: { grammar: 'terraform', files: { extensions: ['.tf', '.tfvars'], aliases: ['Terraform'] }, conf: hashes },

@@ -80,6 +80,45 @@
   .monaco-editor .run-mark.run-stop::after, .monaco-editor .run-mark.run-stop:hover::after { background: var(--run-error); -webkit-mask: none;
     inset: 50% auto auto 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 2px; }
 
+  /* The tests in the file (tests.ts): ▶ beside each, then how it went. */
+  .monaco-editor .margin-view-overlays .test-mark { left: 3px; width: 20px; z-index: 5; cursor: pointer; }
+  .monaco-editor .margin-view-overlays .test-mark.run-close-by { left: 0; width: 18px; }
+  .monaco-editor .test-mark::before { content: ''; position: absolute; left: 1px; right: 1px; top: 50%; margin-top: -9px; height: 18px; border-radius: 5px; }
+  .monaco-editor .test-mark:hover::before { background: var(--run-hover); }
+  .monaco-editor .test-mark::after, .monaco-editor .test-mark:hover::after { content: ''; position: absolute; inset: 0; background: var(--run-icon);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z'/%3E%3C/svg%3E") center / 12px no-repeat; }
+  .monaco-editor .test-mark:hover::after { background: var(--run-label); opacity: 1; }
+  .monaco-editor .test-passed:not(:hover)::after { background: var(--run-passed);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z'/%3E%3C/svg%3E"); -webkit-mask-size: 14px; }
+  .monaco-editor .test-failed:not(:hover)::after { background: var(--run-error);
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z'/%3E%3C/svg%3E"); -webkit-mask-size: 13px; }
+  .monaco-editor .test-old:not(:hover)::after { opacity: 0.4; }
+  /* Turning while it is waited for, once that takes a moment; a click stops it. */
+  .monaco-editor .test-waiting:not(:hover)::after { -webkit-mask: none; background: none; box-sizing: border-box; inset: 50% auto auto 50%; width: 11px; height: 11px;
+    margin: -5.5px 0 0 -5.5px; border: 1.5px solid color-mix(in srgb, var(--run-icon) 30%, transparent); border-top-color: var(--run-icon); border-radius: 50%;
+    animation: test-turn 0.8s linear infinite, test-come 0.15s 0.15s backwards; }
+  .monaco-editor .test-waiting:hover::after { -webkit-mask: none; background: var(--run-error); inset: 50% auto auto 50%; width: 8px; height: 8px;
+    margin: -4px 0 0 -4px; border-radius: 2px; }
+  .monaco-editor .test-stopping { opacity: 0.45; pointer-events: none; }
+  @keyframes test-turn { to { transform: rotate(1turn); } }
+  @keyframes test-come { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .monaco-editor .test-waiting:not(:hover)::after { animation: none; } }
+  .monaco-editor .test-time { margin-left: 18px; color: var(--run-muted); font-style: normal; font-weight: 400; }
+  .monaco-editor .test-time.test-old { opacity: 0.5; }
+  .monaco-editor .test-line { background: color-mix(in srgb, var(--run-error) 13%, transparent); }
+  .run-card.test-card { flex-direction: column; align-items: stretch; gap: 0; margin-top: 6px; }
+  .test-row { display: flex; align-items: center; gap: 14px; }
+  .run-tall .test-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .test-card.run-tall .run-side { order: 0; margin-left: -9px; }
+  .test-card .run-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .test-place { margin-left: 12px; color: var(--run-muted); white-space: nowrap; }
+  .test-card .test-output { margin: 8px 0 2px; padding: 8px 5px 0 0; border-top: 1px solid var(--run-border); color: var(--run-muted); }
+  .test-output[hidden] { display: none; }
+  .test-opens[aria-expanded="true"] { background: var(--run-hover) !important; }
+  .run-side .test-fix { margin: 0 4px 0 6px; border: 1px solid var(--run-border); background: var(--run-hover); }
+  .run-side .test-fix:hover { background: color-mix(in srgb, var(--run-label) 16%, var(--run-background)); }
+  .test-fix img { width: 13px; height: 13px; }
+
   /* What it printed, in a card under the code. */
   .run-zone { z-index: 10; cursor: default; }
   .run-card { box-sizing: border-box; display: flex; align-items: center; gap: 14px; margin-top: 9px; padding: 10px 10px 9px 15px;

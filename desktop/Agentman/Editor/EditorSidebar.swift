@@ -338,7 +338,7 @@ private struct TreeRow: View {
                     .foregroundStyle(Palette.working)
                     .help("Marked: y, x and d act on every marked row")
             }
-            if !entry.isDirectory, store.documents.first(where: { $0.path == entry.path })?.isDirty == true {
+            if !entry.isDirectory, store.documents.first(where: { $0.path == entry.path })?.staysUnsaved == true {
                 Circle().fill(Palette.textSecondary).frame(width: 6, height: 6)
                     .help("Unsaved changes")
             }

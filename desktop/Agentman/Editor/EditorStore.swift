@@ -82,7 +82,13 @@ final class EditorStore {
     private(set) var documents: [EditorDocument] = []
     /// The splits, left to right, and the file each shows: one, unless the
     /// window is split (⌘\\). See Splits below.
-    var panes: [UUID?] = [nil]
+    var panes: [UUID?] = [nil] {
+        didSet {
+            for id in Set(oldValue.compactMap(\.self)).subtracting(panes.compactMap(\.self)) {
+                if let document = documents.first(where: { $0.id == id }) { left(document) }
+            }
+        }
+    }
     /// The split with the keyboard.
     var focusedPane = 0
     /// Where the splits are across the editor, as the page measured them,
@@ -152,6 +158,8 @@ final class EditorStore {
     private(set) var branch: String?
     private(set) var isRepository = false
     var quickOpen = false
+    /// Find a Name is open, begun with this.
+    var quickSymbols: String?
     /// The sidebar's search: kept while it shows something else, as VS Code
     /// keeps it. See EditorSearch.swift.
     var searchQuery = ""
@@ -184,8 +192,15 @@ final class EditorStore {
         /// What the agent reads: where the lines are, and the lines.
         let text: String
         let edit: Bool
+        /// The start of the message, when it isn't the usual one.
+        var ask: String?
     }
     var linesForAgent: LinesForAgent?
+    /// The kind of agent they would go to: the one shown beside the code, or
+    /// the one working in the folder.
+    var agentHere: String? {
+        didSet { if agentHere != oldValue { for document in documents where !document.tests.found.isEmpty { monaco?.showTests(of: document) } } }
+    }
     /// A file to ask the agent beside the code about, on its way there.
     var fileForAgent: String?
 
@@ -396,7 +411,7 @@ final class EditorStore {
     /// replaced. Refused while the file has unsaved edits, or once its lines
     /// are no longer the change's.
     func undo(_ change: ReviewChange, in path: String) -> String? {
-        if documents.first(where: { $0.path == path })?.isDirty == true {
+        if let document = documents.first(where: { $0.path == path && !$0.readOnly }), !saveByItself(document) {
             return "Save or revert your edits to \((path as NSString).lastPathComponent) first."
         }
         let url = root.appendingPathComponent(path)
@@ -546,7 +561,6 @@ final class EditorStore {
 
     var name: String { root.lastPathComponent }
     var active: EditorDocument? { documents.first { $0.id == activeID } }
-    var hasUnsaved: Bool { documents.contains(where: \.isDirty) }
 
     func entries(in folder: String) -> [FileEntry] { children[folder] ?? [] }
 
@@ -590,6 +604,7 @@ final class EditorStore {
     func openInBackground(_ path: String) -> EditorDocument {
         if let document = documents.first(where: { $0.path == path && !$0.readOnly }) { return document }
         let document = EditorDocument(root: root, path: path)
+        document.onEdit = { [weak self, weak document] in if let document { self?.edited(document) } }
         documents.append(document)
         if activeID == nil {
             // Opened behind whatever is showing, an agent's diff included.
@@ -652,10 +667,15 @@ final class EditorStore {
 
     /// Closes a tab, asking first when it has unsaved edits.
     func requestClose(_ document: EditorDocument) {
-        if document.isDirty {
+        guard saveByItself(document) else {
             closing = document
-        } else {
-            close(document)
+            return
+        }
+        guard Autosave.isOn, document.touched else { return close(document) }
+        // Left for good: put in order first, unless that keeps the user
+        // waiting.
+        putInOrder(document, patience: 0.4) { [weak self] in
+            if document.isDirty { self?.closing = document } else { self?.close(document) }
         }
     }
 
@@ -697,6 +717,10 @@ final class EditorStore {
     func close(_ document: EditorDocument) {
         guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
         documents.remove(at: index)
+        // Its edits were saved, or dropped by the user.
+        document.onEdit = nil
+        document.autosave?.cancel()
+        document.tests.end()
         if !document.readOnly {
             closedTabs.removeAll { $0 == document.path }
             closedTabs.append(document.path)
@@ -748,11 +772,13 @@ final class EditorStore {
     }
 
     func closeOthers(than document: EditorDocument) {
+        saveThemselves()
         for other in documents where other.id != document.id && !other.isDirty { close(other) }
         activeID = document.id
     }
 
     func closeSaved() {
+        saveThemselves()
         for document in documents where !document.isDirty { close(document) }
     }
 
@@ -776,11 +802,56 @@ final class EditorStore {
     }
 
     func saveActive() {
-        active?.save()
+        if let active { save(active) }
     }
 
     func saveAll() {
-        for document in documents where document.isDirty { document.save() }
+        for document in documents where document.isDirty { save(document) }
+    }
+
+    /// Saves a file as the user asked. A Kraken one is put in order as well,
+    /// as Settings says: it is on disk at once, and written again if that
+    /// changed it, so nothing waits for its language server.
+    func save(_ document: EditorDocument, then done: (() -> Void)? = nil) {
+        guard document.save() else { return }
+        putInOrder(document, then: done)
+    }
+
+    /// Has a file just saved put in order, and saves it again if that
+    /// changed it. Not over what an agent wrote to it meanwhile, or
+    /// deleted: that is asked about.
+    func putInOrder(_ document: EditorDocument, patience: TimeInterval = 3, then done: (() -> Void)? = nil) {
+        let (imports, format) = (Kraken.sortsImports, Kraken.formats)
+        guard Kraken.isCode(document.path), imports || format, let monaco else {
+            document.touched = false
+            done?()
+            return
+        }
+        monaco.tidy(document, imports: imports, format: format, patience: patience) { changed in
+            if changed {
+                document.checkDisk()
+                if document.isDirty, !document.changedOnDisk, !document.deletedOnDisk { document.save() }
+            }
+            document.touched = false
+            done?()
+        }
+    }
+
+    /// Repairs what Kraken's linter can repair safely in the file in front:
+    /// saved first, as the compiler reads it from disk.
+    func fixProblems() async {
+        guard let document = active, Kraken.isCode(document.path), !document.readOnly, !fixing else { return }
+        guard !document.changedOnDisk, !document.deletedOnDisk, document.save() else {
+            document.sayNotFixed()
+            return
+        }
+        fixing = true
+        defer { fixing = false }
+        let root = root
+        let environment = await UserEnvironment.values(in: root, shell: TerminalSession.shell)
+        let outcome = await Kraken.fix(document.url, in: root, environment: environment)
+        document.checkDisk()
+        flash(outcome.words)
     }
 
     /// Vim's `:` commands that are the editor's: `:w`, `:q`, `:wq`, `:q!`,
@@ -794,7 +865,12 @@ final class EditorStore {
         case "discard":
             if let active { close(active) }
         case "saveClose":
-            if let active, !active.isDirty || active.save() { close(active) }
+            guard let active else { return }
+            guard active.isDirty else { return close(active) }
+            save(active) { [weak self] in
+                // Typed in meanwhile, it is asked about like any other.
+                if active.isDirty { self?.requestClose(active) } else { self?.close(active) }
+            }
         case "saveAll":
             saveAll()
         case "closeAll":
@@ -1075,6 +1151,9 @@ final class EditorStore {
 
     // MARK: - Running a file
 
+    /// The tests that wait for the last ones to be gone, by their file.
+    @ObservationIgnored var startingTests: [UUID: UUID] = [:]
+
     /// The runs of files, whose output shows under their code. The terminal
     /// panel has one only once it is asked for there.
     private(set) var fileRuns: [String: TerminalSession] = [:]
@@ -1084,7 +1163,8 @@ final class EditorStore {
 
     /// The file ▶ and ⌘R run: the one in front, while its code is.
     var runnableFile: EditorDocument? {
-        guard reviewPath == nil, workspaceTab == nil, let active, active.kind == .text, active.runnable != nil else { return nil }
+        guard reviewPath == nil, workspaceTab == nil, let active, active.kind == .text,
+              active.runnable != nil || !active.tests.found.isEmpty else { return nil }
         return active
     }
 
@@ -1094,7 +1174,9 @@ final class EditorStore {
     func runFile(_ document: EditorDocument) async -> Bool {
         // As it is now: `main` may have been typed a moment ago.
         await updateRunnable(document)
-        guard let found = document.runnable, documents.contains(where: { $0.id == document.id }) else { return false }
+        guard documents.contains(where: { $0.id == document.id }) else { return false }
+        // With no `main`, its tests are what there is to run.
+        guard let found = document.runnable else { return runTests(document) }
         if document.previewing { document.previewing = false }
         run(found.command)
         return true
@@ -1134,8 +1216,11 @@ final class EditorStore {
     func updateRunnable(_ document: EditorDocument) async {
         let (path, text, root) = (document.path, document.text, root)
         let can = document.kind == .text && !document.readOnly
-        let found = can ? await Task.detached(priority: .userInitiated) { FileRunner.find(path, text: text, in: root) }.value : nil
+        let (found, tests) = can ? await Task.detached(priority: .userInitiated) {
+            (FileRunner.find(path, text: text, in: root), Kraken.isCode(path) ? KrakenTestFinder.find(in: text) : [])
+        }.value : (nil, [])
         guard document.path == path else { return }
+        if document.text == text, document.tests.look(at: tests) { monaco?.showTests(of: document) }
         let changed = document.runnable != found
         if changed { document.runnable = found }
         // One whose file was closed or renamed has nowhere to show.
@@ -1143,9 +1228,16 @@ final class EditorStore {
         if changed { monaco?.showRun(of: document) }
     }
 
+    /// Opens the file a name is in, at the name.
+    func open(_ symbol: ProjectSymbol) {
+        open(fileAt: URL(fileURLWithPath: symbol.path))
+        if let active, active.previewing { active.previewing = false }
+        if let active { monaco?.reveal(active.id, line: symbol.line, column: symbol.column, length: symbol.name.utf16.count) }
+    }
+
     /// Opens a place a program named in its output: "main.go:12:3".
-    func open(place path: String, line: Int, column: Int, from document: EditorDocument) {
-        let folder = run(of: document)?.command.folder ?? ""
+    func open(place path: String, line: Int, column: Int, from document: EditorDocument, folder: String? = nil) {
+        let folder = folder ?? run(of: document)?.command.folder ?? ""
         let places = path.hasPrefix("/") ? [URL(fileURLWithPath: path)] : [
             root.appendingPathComponent(folder), root, document.url.deletingLastPathComponent(),
         ].map { $0.appendingPathComponent(path).standardizedFileURL }
@@ -1178,7 +1270,7 @@ final class EditorStore {
 
     /// Saves what a command is about to read. A file that also changed on
     /// disk is left for the user to settle: saving would lose the other's.
-    private func saveForRunning() {
+    func saveForRunning() {
         for document in documents where document.isDirty && !document.readOnly && !document.changedOnDisk && !document.deletedOnDisk {
             document.save()
         }
@@ -1188,6 +1280,7 @@ final class EditorStore {
     /// crosses go.
     func codeChanged() {
         for session in terminals + Array(fileRuns.values) { session.run?.codeChanged() }
+        for document in documents where document.tests.codeChanged() { monaco?.showTests(of: document) }
     }
 
     func closeTerminal(_ session: TerminalSession) {
@@ -1262,6 +1355,9 @@ final class EditorStore {
         flash("Copied \(what)")
     }
 
+    /// While Kraken's linter is repairing a file.
+    private(set) var fixing = false
+
     func flash(_ text: String) {
         notice = text
         noticeTask?.cancel()
@@ -1321,9 +1417,15 @@ final class EditorStore {
                 if names.contains(where: CommandFinder.reads) { Task { await commands.refresh() } }
                 changeStamps = stamps
                 changeRevision += 1
-                if edited { ended.filter(\.settled).forEach { $0.codeChanged() } }
+                if edited {
+                    ended.filter(\.settled).forEach { $0.codeChanged() }
+                    for document in documents where document.tests.run?.settled == true {
+                        if document.tests.codeChanged() { monaco?.showTests(of: document) }
+                    }
+                }
             }
             ended.forEach { $0.settled = true }
+            for document in documents where !document.tests.isRunning { document.tests.run?.settled = true }
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }
@@ -1342,7 +1444,7 @@ final class EditorStore {
         }
 
         for document in documents { document.checkDisk() }
-        window?.isDocumentEdited = hasUnsaved
+        window?.isDocumentEdited = documents.contains(where: \.staysUnsaved)
         await updateGitBases()
     }
 

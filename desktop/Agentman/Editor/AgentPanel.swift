@@ -67,7 +67,7 @@ struct AgentPanel: View {
             }
             guard let id else { return editor.flash("No agent is working in this folder") }
             agents.replyQuotes[id, default: []].append(ReplyQuote(text: lines.text, label: lines.label, raw: true))
-            if lines.edit { agents.composerPrefill[id] = "Change these lines: " }
+            if let ask = lines.ask ?? (lines.edit ? "Change these lines: " : nil) { agents.composerPrefill[id] = ask }
         }
         // A file from the sidebar's menu, named at the start of the message.
         .onChange(of: editor.fileForAgent, initial: true) { _, path in

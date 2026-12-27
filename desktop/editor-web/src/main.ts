@@ -10,6 +10,8 @@
 import * as monaco from 'monaco-core'
 import * as gitdiff from './gitdiff'
 import * as output from './output'
+import * as tests from './tests'
+import { closeBlocks } from './quotes'
 import * as lsp from './lsp'
 import * as syntax from './syntax'
 import * as vim from './vim'
@@ -159,6 +161,8 @@ function makePane(): Pane {
   created.onContextMenu((e) => contextMenu(pane, e))
   gitdiff.install(created)
   output.install(created, post)
+  tests.install(created, post)
+  closeBlocks(created)
   title.addEventListener('mousedown', (e) => {
     e.preventDefault()
     if (e.target === close) {
@@ -398,12 +402,16 @@ window.addEventListener(
 /** What the right-click menu offers, in order; a missing title is a divider. */
 const menuActions: { id: string; title?: string }[] = [
   { id: 'editor.action.revealDefinition', title: 'Go to Definition' },
+  { id: 'editor.action.goToTypeDefinition', title: 'Go to Type' },
   { id: 'editor.action.goToReferences', title: 'Find References' },
+  { id: 'agentman.callers', title: 'Find Callers' },
   { id: 'editor.action.rename', title: 'Rename Symbol' },
   { id: '-' },
   { id: 'editor.action.changeAll', title: 'Change All Occurrences' },
   { id: 'editor.action.formatDocument', title: 'Format Document' },
+  { id: 'editor.action.organizeImports', title: 'Sort Imports' },
   { id: 'editor.action.quickFix', title: 'Quick Fix…' },
+  { id: 'agentman.fixProblems', title: 'Fix Lint Warnings' },
   { id: '-' },
   { id: 'cut', title: 'Cut' },
   { id: 'copy', title: 'Copy' },
@@ -411,6 +419,15 @@ const menuActions: { id: string; title?: string }[] = [
   { id: '-' },
   { id: 'editor.action.commentLine', title: 'Comment Lines' },
 ]
+
+/** The ones only a language server can answer, and what it has to offer.
+ * Monaco's own answer to whether they can be used is for others to ask. */
+const asked: Record<string, string> = {
+  'editor.action.revealDefinition': 'definitionProvider',
+  'editor.action.goToTypeDefinition': 'typeDefinitionProvider',
+  'editor.action.goToReferences': 'referencesProvider',
+  'agentman.callers': 'callHierarchyProvider',
+}
 
 document.addEventListener('contextmenu', (e) => e.preventDefault(), true)
 
@@ -422,6 +439,10 @@ function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
   const position = e.target.position
   const selections = editor.getSelections() ?? []
   if (position && !selections.some((s) => s.containsPosition(position))) editor.setPosition(position)
+  post({ type: 'menu', x: e.event.posx, y: e.event.posy, items: menuItems(model) })
+}
+
+function menuItems(model: monaco.editor.ITextModel) {
   const items: { id: string; title?: string; enabled?: boolean }[] = []
   for (const item of menuActions) {
     if (item.id === '-') {
@@ -434,11 +455,21 @@ function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
       items.push({ ...item, enabled: item.id === 'copy' ? !empty : !readOnly && (item.id === 'paste' || !empty) })
       continue
     }
+    if (item.id === 'agentman.fixProblems') {
+      // Kraken's own linter does it, from Swift.
+      if (model.getLanguageId() === 'kraken' && !editor.getOption(monaco.editor.EditorOption.readOnly)) items.push({ ...item, enabled: true })
+      continue
+    }
+    const needs = asked[item.id]
+    if (needs) {
+      if (lsp.offers(model, needs)) items.push({ ...item, enabled: true })
+      continue
+    }
     const action = editor.getAction(item.id)
     if (action?.isSupported()) items.push({ ...item, enabled: true })
   }
   while (items.length && items[items.length - 1].id === '-') items.pop()
-  post({ type: 'menu', x: e.event.posx, y: e.event.posy, items })
+  return items
 }
 
 // MARK: - Calls from Swift
@@ -471,8 +502,12 @@ function revealPending(model: monaco.editor.ITextModel) {
   editor.revealRangeInCenter(range, monaco.editor.ScrollType.Immediate)
 }
 
+// Only in the code: elsewhere these keys type a letter.
+monaco.editor.registerCommand('agentman.callers', () => void lsp.callers(editor))
+monaco.editor.addKeybindingRule({ keybinding: monaco.KeyMod.Alt | monaco.KeyMod.Shift | monaco.KeyCode.KeyH, command: 'agentman.callers', when: 'editorTextFocus' })
+
 const agentman = {
-  configure(settings: { theme?: Theme; fontSize?: number; vim?: boolean }) {
+  configure(settings: { theme?: Theme; fontSize?: number; vim?: boolean; hints?: boolean }) {
     if (settings.theme) {
       const { dark, colors } = settings.theme
       monaco.editor.defineTheme('agentman', {
@@ -498,6 +533,10 @@ const agentman = {
       document.body.style.setProperty('--font-size', `${settings.fontSize}px`)
     }
     if (settings.vim !== undefined) vim.setOn(settings.vim, panes)
+    if (settings.hints !== undefined) {
+      options.inlayHints = { enabled: settings.hints ? 'on' : 'offUnlessPressed' }
+      for (const pane of panes) pane.editor.updateOptions({ inlayHints: options.inlayHints })
+    }
   },
 
   /** Opens a file's model; answers with its length, which is shorter than
@@ -543,6 +582,7 @@ const agentman = {
     lsp.detach(open.model)
     gitdiff.detach(open.model)
     output.detach(open.model)
+    tests.detach(open.model)
     open.model.dispose()
     docs.delete(id)
   },
@@ -591,6 +631,12 @@ const agentman = {
   setRun(id: string, line: number | null, running: boolean, shown: output.Output | null) {
     const open = docs.get(id)
     if (open) output.set(open.model, id, line, running, shown)
+  },
+
+  /** The tests in a file, how each went, and what went wrong. */
+  setTests(id: string, shown: tests.Shown) {
+    const open = docs.get(id)
+    if (open) tests.set(open.model, id, shown)
   },
 
   setOptions(id: string, tabSize: number, insertSpaces: boolean) {
@@ -647,6 +693,14 @@ const agentman = {
     if (open) lsp.saved(open.model)
   },
 
+  /** Puts a file just saved in order. Answers with its length if that
+   * changed it, for Swift to save it once more, and null if not. */
+  async tidy(id: string, imports: boolean, format: boolean, patience: number): Promise<number | null> {
+    const open = docs.get(id)
+    if (!open || open.readOnly || !(await lsp.tidy(open.model, { imports, format, patience }))) return null
+    return open.model.getValueLength()
+  },
+
   restartLanguage(id: string) {
     const open = docs.get(id)
     if (open) lsp.restart(open.model)
@@ -679,8 +733,21 @@ const agentman = {
 
   run(action: string) {
     editor.focus()
-    void editor.getAction(action)?.run()
+    const own = editor.getAction(action)
+    if (action === 'agentman.callers') void lsp.callers(editor)
+    else if (own) void own.run()
+    // Monaco keeps the ones that go somewhere apart from an editor's own.
+    else editor.trigger('menu', action, null)
   },
+
+  /** Names in the project that match; null with no language server to ask. */
+  symbols: (query: string) => lsp.symbols(query),
+
+  /** What a right-click at the cursor would offer, for the app's tests. */
+  menuTitles: () => menuItems(editor.getModel()!).map((item) => item.title ?? '-'),
+
+  /** The split with the keyboard, for the app's tests to type in. */
+  front: () => editor,
 
   /** The text selected in the file in front. The cross-platform app's
    * right-click Copy and Cut read it; WKWebView's own cut: and copy: do

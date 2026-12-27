@@ -255,6 +255,7 @@ struct CommandList: View {
 
     private enum Line: Identifiable {
         case file(EditorDocument)
+        case tests(EditorDocument)
         case rule(String)
         case heading(String)
         case command(ProjectCommand, button: Bool)
@@ -263,6 +264,7 @@ struct CommandList: View {
         var id: String {
             switch self {
             case .file: "file"
+            case .tests: "tests"
             case .rule(let of): "rule " + of
             case .heading(let title): "heading " + title
             case .command(let command, _): command.id
@@ -274,7 +276,7 @@ struct CommandList: View {
             switch self {
             case .rule: 11
             case .heading: 26
-            case .file, .command, .more: 28
+            case .file, .tests, .command, .more: 28
             }
         }
     }
@@ -288,8 +290,12 @@ struct CommandList: View {
         lists += commands.sources.map { source in (source.title, source.commands.filter { !ids.contains($0.id) }, false) }
         var lines: [Line] = []
         // The file in front, first.
-        if let file = store.runnableFile, query.isEmpty || "run this file \(file.name)".localizedCaseInsensitiveContains(query) {
-            lines += [.heading(file.name), .file(file)]
+        if let file = store.runnableFile {
+            func matches(_ title: String) -> Bool { query.isEmpty || "\(title) \(file.name)".localizedCaseInsensitiveContains(query) }
+            var own: [Line] = []
+            if file.runnable != nil, matches("run this file") { own.append(.file(file)) }
+            if !file.tests.found.isEmpty, matches("run its tests") { own.append(.tests(file)) }
+            if !own.isEmpty { lines += [.heading(file.name)] + own }
         }
         for var list in lists {
             if !query.isEmpty { list.commands = list.commands.filter { Self.matches($0, in: list.title, query) } }
@@ -400,6 +406,13 @@ struct CommandList: View {
             CommandListRow(mark: .command(.run, run), title: "Run This File", detail: document.runnable?.command.command,
                            trailing: running ? "Stop" : nil, keys: "⌘R") {
                 if running { store.stopFile(document) } else { Task { await store.runFile(document) } }
+            }
+        case .tests(let document):
+            let running = document.tests.isRunning
+            CommandListRow(mark: .command(.test, document.tests.run), title: "Run Its Tests",
+                           detail: document.tests.found.count == 1 ? "1 test" : "\(document.tests.found.count) tests",
+                           trailing: running ? "Stop" : nil, keys: "⌘U") {
+                if running { store.stopTests(document) } else { store.runTests(document) }
             }
         case .heading(let title):
             Text(title)

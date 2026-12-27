@@ -36,6 +36,8 @@ final class CommandRun {
     @ObservationIgnored private var output = RunOutput()
     @ObservationIgnored private var unread: [UInt8] = []
     @ObservationIgnored private var telling = false
+    /// Given what it prints as it comes, for one that reads it itself.
+    @ObservationIgnored var onBytes: ((ArraySlice<UInt8>) -> Void)?
     /// Told, at most a few times a second, that there is more to show.
     @ObservationIgnored var onOutput: (() -> Void)?
     @ObservationIgnored private var began: Date?
@@ -91,6 +93,9 @@ final class CommandRun {
             unread += bytes
             // Kept short while nobody looks, too.
             if unread.count > Self.mostUnread * 4 { _ = printed() }
+            tell()
+        } else if let onBytes {
+            onBytes(bytes)
             tell()
         }
         guard isRunning, let found = finder.read(bytes), found != page else { return }

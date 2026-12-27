@@ -20,6 +20,8 @@ struct MonacoView: NSViewRepresentable {
     var fontSize: Double
     /// Vim's keys in the editor, as the setting says.
     var vim = false
+    /// Types and argument names shown in the code, as the setting says.
+    var hints = false
 
     struct Tab: Equatable {
         let id: UUID
@@ -55,7 +57,7 @@ struct MonacoView: NSViewRepresentable {
     }
 
     func updateNSView(_ host: MonacoHost, context: Context) {
-        host.controller?.sync(tabs: tabs, panes: panes, focused: focusedPane, fontSize: fontSize, vim: vim)
+        host.controller?.sync(tabs: tabs, panes: panes, focused: focusedPane, fontSize: fontSize, vim: vim, hints: hints)
     }
 
     static func dismantleNSView(_ host: MonacoHost, coordinator: ()) {
@@ -103,6 +105,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     private var ready = false
     /// What the page has open, as it was last sent.
     private var opened: [UUID: MonacoView.Tab] = [:]
+    /// The files whose tests the page has marks for, or had.
+    private var marked: Set<UUID> = []
     /// The splits as the page last laid them out, and the one in front.
     private var layout: [UUID?] = []
     private var layoutFront = 0
@@ -111,7 +115,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     private var pendingReveal: (id: UUID, line: Int, column: Int, length: Int)?
     private var fontSize = 0.0
     private var vim: Bool?
-    private var wanted: (tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool) = ([], [nil], 0, 13, false)
+    private var hints: Bool?
+    private var wanted: (tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool, hints: Bool) = ([], [nil], 0, 13, false, false)
     private var release: Task<Void, Never>?
     /// Finding am serve's language servers, until it answers.
     private var languages: Task<Void, Never>?
@@ -168,13 +173,19 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                 guard let self, let client = self.store?.client, let root = self.store?.root else { return }
                 if let reply = try? await client.request(DaemonRequest(.lspEndpoint), timeout: 10), let endpoint = reply.lsp {
                     guard !Task.isCancelled, self.ready else { return }
-                    self.call("agentman.connect(url, token, folder)", ["url": endpoint.url, "token": endpoint.token, "folder": root.path])
-                    self.watch(root)
+                    self.connect(url: endpoint.url, token: endpoint.token, root: root)
                     return
                 }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+    }
+
+    /// Gives the page the language servers, and tells them of files that
+    /// change on disk.
+    func connect(url: String, token: String, root: URL) {
+        call("agentman.connect(url, token, folder)", ["url": url, "token": token, "folder": root.path])
+        watch(root)
     }
 
     private func watch(_ folder: URL) {
@@ -189,6 +200,20 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     func restartLanguage(for document: EditorDocument) {
         guard ready else { return }
         call("agentman.restartLanguage(id)", ["id": document.id.uuidString])
+    }
+
+    /// Has a file's language server put it in order: its imports sorted, its
+    /// code formatted. Says whether that changed it, once the change is in
+    /// its text here too.
+    func tidy(_ document: EditorDocument, imports: Bool, format: Bool, patience: TimeInterval, then done: @escaping (Bool) -> Void) {
+        guard ready, opened[document.id] != nil, document.language?.state == "ready" else { return done(false) }
+        call("return await agentman.tidy(id, imports, format, patience)",
+             ["id": document.id.uuidString, "imports": imports, "format": format, "patience": patience * 1000]) { length in
+            guard let length = length as? Int else { return done(false) }
+            // Its edits come first, and the answer after them. Should one
+            // have been lost, the next look at its text puts that right.
+            done(length == document.text.utf16.count)
+        }
     }
 
     // MARK: - Where the page sits
@@ -246,8 +271,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     // MARK: - Keeping the page in step
 
-    func sync(tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool) {
-        wanted = (tabs, panes, focused, fontSize, vim)
+    func sync(tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool, hints: Bool) {
+        wanted = (tabs, panes, focused, fontSize, vim, hints)
         guard ready, let store else { return }
         if fontSize != self.fontSize {
             self.fontSize = fontSize
@@ -257,10 +282,15 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             self.vim = vim
             call("agentman.configure({ vim })", ["vim": vim])
         }
+        if hints != self.hints {
+            self.hints = hints
+            call("agentman.configure({ hints })", ["hints": hints])
+        }
         let ids = Set(tabs.map(\.id))
         for id in opened.keys where !ids.contains(id) {
             call("agentman.close(id)", ["id": id.uuidString])
             opened[id] = nil
+            marked.remove(id)
             layout = layout.map { $0 == id ? nil : $0 }
         }
         for tab in tabs {
@@ -283,7 +313,11 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                     call("agentman.saved(id)", ["id": tab.id.uuidString])
                 }
                 if was.base != tab.base { sendBase(document) }
-                if was.path != tab.path { opened[tab.id] = tab; showRun(of: document) }
+                if was.path != tab.path {
+                    opened[tab.id] = tab
+                    showRun(of: document)
+                    showTests(of: document)
+                }
             } else {
                 let doc: [String: Any] = [
                     "id": tab.id.uuidString, "uri": document.url.absoluteString, "text": document.text,
@@ -297,7 +331,10 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             }
             let isNew = opened[tab.id] == nil
             opened[tab.id] = tab
-            if isNew { showRun(of: document) }
+            if isNew {
+                showRun(of: document)
+                showTests(of: document)
+            }
         }
         defer { revealPending() }
         let wantedLayout = panes.map { pane in pane.flatMap { id in tabs.contains { $0.id == id } ? id : nil } }
@@ -332,6 +369,60 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             "id": document.id.uuidString, "line": line ?? NSNull() as Any,
             "running": run?.isRunning == true, "output": run.flatMap(Self.output) ?? NSNull() as Any,
         ])
+    }
+
+    /// The tests in a file: a mark beside each, and why one failed.
+    func showTests(of document: EditorDocument) {
+        guard ready, opened[document.id] != nil, let store else { return }
+        let tests = document.tests
+        if tests.found.isEmpty, tests.problem == nil, !marked.contains(document.id) { return }
+        marked.insert(document.id)
+        call("agentman.setTests(id, shown)", ["id": document.id.uuidString, "shown": Self.shown(tests, agent: store.agentHere, dark: webView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)])
+    }
+
+    static func shown(_ tests: FileTests, agent: String?, dark: Bool) -> [String: Any] {
+        let list = tests.found.map { test -> [String: Any] in
+            let result = tests.results[test.name], waits = tests.waiting.contains(test.name)
+            return ["name": test.name, "line": test.line, "outdated": result?.outdated == true && !waits,
+                    "state": waits ? "waiting" : result.map { $0.passed ? "passed" : "failed" } ?? "new",
+                    "time": waits ? "" : result.map { FileTests.time($0.seconds) } ?? ""]
+        }
+        func place(_ place: TestResult.Place?) -> Any {
+            place.map { ["path": $0.path, "line": $0.line, "column": $0.column] as [String: Any] } ?? NSNull()
+        }
+        var failures = tests.failed.compactMap { test -> [String: Any]? in
+            guard let result = tests.results[test.name], !tests.closed.contains(result.id) else { return nil }
+            let line = tests.line(of: result) ?? test.line, first = result.places.first
+            // Its own line is the one above the card.
+            let isHere = first?.path == tests.path && result.places.count == 1
+            return ["id": result.id.uuidString, "key": test.name, "line": line, "washes": first != nil, "outdated": result.outdated,
+                    "message": result.message, "place": place(isHere ? nil : first), "output": result.output]
+        }
+        if let problem = tests.problem, !tests.closed.contains(problem.id) {
+            let isHere = problem.place?.path == tests.path
+            let line = isHere ? problem.place?.line : tests.found.first { $0.name == problem.name }?.line ?? tests.found.first?.line
+            failures.append(["id": problem.id.uuidString, "key": "", "line": line ?? 1, "washes": isHere, "outdated": problem.outdated,
+                             "message": problem.message, "place": place(isHere ? nil : problem.place), "output": problem.output])
+        }
+        return ["tests": list, "failures": failures, "stopping": tests.run?.stopping == true,
+                "agent": agent.map { ["name": AgentName.of($0), "icon": agentIcon($0, dark: dark)] } ?? NSNull() as Any]
+    }
+
+    private static var agentIcons: [String: String] = [:]
+
+    /// An agent's mark as the page can show it.
+    private static func agentIcon(_ kind: String, dark: Bool) -> String {
+        let key = "\(kind) \(dark)"
+        if let made = agentIcons[key] { return made }
+        var data: Data?
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            let renderer = ImageRenderer(content: AgentMark(kind: kind, size: 13).environment(\.colorScheme, dark ? .dark : .light))
+            renderer.scale = 3
+            data = renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        }
+        let made = data.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
+        agentIcons[key] = made
+        return made
     }
 
     /// A run as the page shows it; nil once its output was cleared.
@@ -422,7 +513,7 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     @objc private func runMenuAction(_ item: NSMenuItem) {
         guard let action = item.representedObject as? String else { return }
-        run(action)
+        if action == "agentman.fixProblems" { Task { await store?.fixProblems() } } else { run(action) }
     }
 
     // MARK: - The page's messages
@@ -433,12 +524,14 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
         case "ready":
             ready = true
             opened = [:]
+            marked = []
             layout = []
             layoutFront = 0
             fontSize = 0
             vim = nil
+            hints = nil
             sendTheme()
-            sync(tabs: wanted.tabs, panes: wanted.panes, focused: wanted.focused, fontSize: wanted.fontSize, vim: wanted.vim)
+            sync(tabs: wanted.tabs, panes: wanted.panes, focused: wanted.focused, fontSize: wanted.fontSize, vim: wanted.vim, hints: wanted.hints)
             connectLanguages()
         case "changes":
             guard let document = document(body["id"]), let gen = body["gen"] as? Int,
@@ -529,6 +622,23 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                 }
                 guard let path = body["path"] as? String, let line = body["line"] as? Int else { return }
                 store.open(place: path, line: line, column: body["column"] as? Int ?? 1, from: document)
+            default: break
+            }
+        case "tests":
+            // A mark beside a test, or a button on a failure's card.
+            guard let document = document(body["id"]), let store else { return }
+            let card = (body["card"] as? String).flatMap(UUID.init(uuidString:))
+            switch body["action"] as? String {
+            case "run": store.runTests(document, only: body["name"] as? String)
+            case "stop": store.stopTests(document)
+            case "fix": if let card { store.fixTest(card, in: document) }
+            case "close":
+                guard let card else { return }
+                document.tests.close(card: card)
+                showTests(of: document)
+            case "open":
+                guard let path = body["path"] as? String, let line = body["line"] as? Int else { return }
+                store.open(place: path, line: line, column: body["column"] as? Int ?? 1, from: document, folder: document.tests.folder)
             default: break
             }
         case "log":
@@ -633,6 +743,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     private func sendTheme() {
         guard ready else { return }
         call("agentman.configure({ theme })", ["theme": EditorTheme.make(for: webView.effectiveAppearance)])
+        // An agent's mark is drawn in the theme's colours.
+        for document in store?.documents ?? [] where marked.contains(document.id) { showTests(of: document) }
     }
 
     // MARK: - The web view
@@ -640,6 +752,17 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     /// Picks whole lines in the file in front.
     func selectLines(_ id: UUID, _ lines: ClosedRange<Int>) {
         call("agentman.selectLines(id, first, last)", ["id": id.uuidString, "first": lines.lowerBound, "last": lines.upperBound])
+    }
+
+    /// The names in the project that match, best first as each language's
+    /// server has them; nil with no server to ask.
+    func symbols(_ query: String) async -> [ProjectSymbol]? {
+        guard ready else { return nil }
+        return await withCheckedContinuation { done in
+            call("return await agentman.symbols(query)", ["query": query]) { answer in
+                done.resume(returning: (answer as? [[String: Any]])?.compactMap(ProjectSymbol.init))
+            }
+        }
     }
 
     /// The text picked in the file in front.
@@ -823,10 +946,10 @@ enum EditorTheme {
                 "scrollbarSlider.hoverBackground": hex(Palette.text, 0.2),
                 "scrollbarSlider.activeBackground": hex(Palette.text, 0.28),
                 "peekView.border": hex(Palette.working, 0.6),
-                "peekViewTitle.background": hex(Palette.paper),
-                "peekViewEditor.background": hex(Palette.paper),
-                "peekViewEditorGutter.background": hex(Palette.paper),
-                "peekViewResult.background": hex(Palette.surface),
+                "peekViewTitle.background": hex(EditorInk.side),
+                "peekViewEditor.background": hex(EditorInk.code),
+                "peekViewEditorGutter.background": hex(EditorInk.code),
+                "peekViewResult.background": hex(EditorInk.side),
                 "peekViewEditor.matchHighlightBackground": hex(Palette.needsYou, 0.3),
                 "peekViewResult.matchHighlightBackground": hex(Palette.needsYou, 0.3),
                 "peekViewResult.selectionBackground": hex(Palette.working, 0.14),
@@ -872,6 +995,7 @@ enum EditorTheme {
                 "muted": hex(Color(light: 0x6E6E6E, dark: 0x8A8A8A)),
                 "error": hex(Palette.error),
                 "errorText": hex(Palette.errorText),
+                "passed": hex(Palette.ok),
             ]
             let ansi = (dark ? AgentmanTerminalView.dark : AgentmanTerminalView.light).map { String(format: "#%06X", $0) }
             theme = ["dark": dark, "colors": colors, "syntax": syntax, "run": run, "ansi": ansi]

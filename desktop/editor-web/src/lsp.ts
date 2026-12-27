@@ -25,6 +25,8 @@ import {
   toPosition,
   toRange,
 } from './convert'
+import { smaller } from './edits'
+import { list, nameFilesBy } from './places'
 import { languageFor } from './syntax'
 
 /** What the page around the client does for it. */
@@ -107,6 +109,7 @@ export function setup(page: Host) {
 /** Connects to `am serve`; files open already are resolved again. */
 export function connect(url: string, token: string, root: string) {
   folder = root
+  nameFilesBy(root)
   socket?.close()
   const ws = new WebSocket(`${url}?token=${encodeURIComponent(token)}`)
   socket = ws
@@ -178,6 +181,8 @@ export async function attach(model: monaco.editor.ITextModel) {
   if (attached.has(model) || model.isDisposed()) return
   const language = lspLanguage(model.uri.path)
   attached.set(model, null)
+  // A settings file whose mistakes another file's server found (kraken.toml).
+  if (!language && diagnostics.has(model.uri.toString())) showDiagnostics(model)
   if (!language || !socket) return
   const id = nextFrame++
   const status = await new Promise<Status | null>((resolve) => {
@@ -194,6 +199,8 @@ export async function attach(model: monaco.editor.ITextModel) {
   }
   const legend = session.caps?.semanticTokensProvider?.legend
   if (legend) legends.set(model.getLanguageId(), legend)
+  if (session.caps) ensureActions(model.getLanguageId(), session.caps)
+  if (session.caps) ensureShapes(model.getLanguageId(), session.caps)
   session.open(model)
   session.report(model)
   showDiagnostics(model)
@@ -272,7 +279,11 @@ class Session {
     if (this.ready && !wasReady) {
       const legend = this.caps?.semanticTokensProvider?.legend
       if (legend) for (const model of this.models) legends.set(model.getLanguageId(), legend)
-      for (const model of this.models) this.open(model)
+      for (const model of this.models) {
+        if (this.caps) ensureActions(model.getLanguageId(), this.caps)
+        if (this.caps) ensureShapes(model.getLanguageId(), this.caps)
+        this.open(model)
+      }
       tokensChanged.fire()
     }
     for (const model of this.models) this.report(model)
@@ -355,8 +366,12 @@ class Session {
   close(model: monaco.editor.ITextModel) {
     this.models.delete(model)
     if (this.opened.delete(model)) this.notify('textDocument/didClose', { textDocument: { uri: model.uri.toString() } })
-    // No file of this project open in the window: the server may go idle.
-    if (this.models.size === 0) send({ t: 'release', session: this.key })
+    // No file of this project open in the window: the server may go idle,
+    // and answers nothing more until one is.
+    if (this.models.size === 0) {
+      send({ t: 'release', session: this.key })
+      this.failAll('its last file closed')
+    }
   }
 
   received(msg: RpcMessage) {
@@ -449,14 +464,68 @@ async function applyEdit(edit: WorkspaceEdit): Promise<boolean> {
   for (const [uri, edits] of editsByFile(edit)) {
     const model = modelFor(uri)
     if (model && host.tabOf(model)) {
-      model.pushStackElement()
-      model.pushEditOperations([], edits.map((e) => ({ range: toRange(e.range), text: e.newText })), () => null)
-      model.pushStackElement()
+      change(model, edits)
     } else {
       elsewhere.push({ path: monaco.Uri.parse(uri).fsPath, edits })
     }
   }
   return elsewhere.length === 0 || host.editElsewhere(elsewhere)
+}
+
+/** Puts a server's edits in an open file, one step to undo. True if they
+ * changed anything. */
+function change(model: monaco.editor.ITextModel, edits: LspTextEdit[]): boolean {
+  const text = model.getValue(monaco.editor.EndOfLinePreference.LF)
+  const small = smaller(text, edits.map((e) => ({ range: toRange(e.range), text: e.newText.replace(/\r\n?/g, '\n') })))
+  if (small.length === 0) return false
+  model.pushStackElement()
+  model.pushEditOperations([], small, () => null)
+  model.pushStackElement()
+  return true
+}
+
+/** Puts a file in order as it is saved: its imports sorted, its code
+ * formatted. True if that changed it. A server that can't, or that takes too
+ * long (in milliseconds: it may be busy with a large program), and a file typed
+ * in meanwhile, leave it as it is. */
+export async function tidy(model: monaco.editor.ITextModel, how: { imports: boolean; format: boolean; patience: number }): Promise<boolean> {
+  let changed = false
+  const until = performance.now() + how.patience
+  const ask = async <T>(capability: string, method: string, params: object): Promise<T | null> => {
+    const session = route(model, capability)
+    if (!session) return null
+    const stop = new monaco.CancellationTokenSource()
+    const late = setTimeout(() => stop.cancel(), until - performance.now())
+    const version = model.getVersionId()
+    try {
+      const answer = await Promise.race([
+        session.cancellable<T | null>(method, { textDocument: doc(model), ...params }, stop.token),
+        new Promise<null>((resolve) => stop.token.onCancellationRequested(() => resolve(null))),
+      ])
+      return model.isDisposed() || model.getVersionId() !== version ? null : answer
+    } catch {
+      return null
+    } finally {
+      clearTimeout(late)
+      stop.dispose()
+    }
+  }
+  if (how.imports) {
+    const actions = await ask<any[]>('codeActionProvider', 'textDocument/codeAction', {
+      range: fromRange(model.getFullModelRange()),
+      context: { diagnostics: [], only: ['source.organizeImports'], triggerKind: 2 },
+    })
+    const edit = actions?.find((a) => a.kind === 'source.organizeImports')?.edit
+    for (const [uri, edits] of edit ? editsByFile(edit) : []) {
+      if (key(uri) === model.uri.toString()) changed = change(model, edits) || changed
+    }
+  }
+  if (how.format) {
+    const { tabSize, insertSpaces } = model.getOptions()
+    const edits = await ask<LspTextEdit[]>('documentFormattingProvider', 'textDocument/formatting', { options: { tabSize, insertSpaces } })
+    if (edits?.length) changed = change(model, edits) || changed
+  }
+  return changed
 }
 
 // MARK: - Going to other files
@@ -494,6 +563,11 @@ async function locations(result: any): Promise<monaco.languages.Location[] | mon
 }
 
 // MARK: - Monaco's providers
+
+/** Whether a file's server has a feature, and is ready. */
+export function offers(model: monaco.editor.ITextModel, capability: string): boolean {
+  return route(model, capability) !== null
+}
 
 /** The ready session for a model, if its server offers a feature. */
 function route(model: monaco.editor.ITextModel, capability: string): Session | null {
@@ -693,7 +767,7 @@ function ensureProviders(language: string) {
     releaseDocumentSemanticTokens() {},
   })
 
-  // Parameter names and inferred types, shown while ⌃⌥ is held.
+  // Parameter names and inferred types, shown always or while ⌃⌥ is held.
   L.registerInlayHintsProvider(language, {
     onDidChangeInlayHints: hintsChanged.event,
     async provideInlayHints(model, range, token) {
@@ -701,7 +775,10 @@ function ensureProviders(language: string) {
       if (!session) return { hints: [], dispose() {} }
       const result = await session.cancellable<any[] | null>('textDocument/inlayHint', { textDocument: doc(model), range: fromRange(range) }, token)
       return {
+        // Double-clicked, one with edits is written into the code.
         hints: (result ?? []).map((h) => ({
+          textEdits: (h.textEdits ?? []).map((e: LspTextEdit) => ({ range: toRange(e.range), text: e.newText })),
+          tooltip: h.textEdits?.length ? 'Double-click to write it in' : documentation(h.tooltip),
           position: toPosition(h.position),
           label: typeof h.label === 'string' ? h.label : h.label.map((part: any) => ({ label: part.value })),
           kind: h.kind,
@@ -731,7 +808,100 @@ function ensureProviders(language: string) {
     },
   })
 
-  L.registerCodeActionProvider(language, {
+}
+
+const shaping = new Set<string>()
+
+/** What folds, and what a selection grows to, as the server knows the code
+ * rather than as its lines look. Added once the server can say: Monaco asks
+ * again when there is someone new to ask. */
+function ensureShapes(language: string, caps: Capabilities) {
+  if (shaping.has(language) || (!caps.foldingRangeProvider && !caps.selectionRangeProvider)) return
+  shaping.add(language)
+  monaco.languages.registerFoldingRangeProvider(language, {
+    async provideFoldingRanges(model, _context, token) {
+      const session = route(model, 'foldingRangeProvider')
+      if (!session) return null
+      const result = await session.cancellable<any[] | null>('textDocument/foldingRange', { textDocument: doc(model) }, token)
+      return result && result.map((r) => ({
+        start: r.startLine + 1, end: r.endLine + 1, kind: r.kind ? monaco.languages.FoldingRangeKind.fromValue(r.kind) : undefined,
+      }))
+    },
+  })
+  monaco.languages.registerSelectionRangeProvider(language, {
+    async provideSelectionRanges(model, positions, token) {
+      const session = route(model, 'selectionRangeProvider')
+      if (!session) return []
+      const result = await session.cancellable<any[] | null>('textDocument/selectionRange', { textDocument: doc(model), positions: positions.map(fromPosition) }, token)
+      return (result ?? []).map((innermost) => {
+        const ranges: monaco.languages.SelectionRange[] = []
+        for (let at = innermost; at; at = at.parent) ranges.push({ range: toRange(at.range) })
+        return ranges
+      })
+    },
+  })
+}
+
+// MARK: - Finding code
+
+export interface Found {
+  name: string
+  /** As LSP numbers them. */
+  kind: number
+  /** What it is in: a type, a module. */
+  container: string
+  path: string
+  line: number
+  column: number
+}
+
+/** The names in the project that match, from every language with a file open;
+ * null with no server to ask. */
+export async function symbols(query: string): Promise<Found[] | null> {
+  const ready = [...sessions.values()].filter((session) => session.models.size && session.ready && session.caps?.workspaceSymbolProvider)
+  if (!ready.length) return null
+  const lists = await Promise.all(ready.map((session) => session.request<any[] | null>('workspace/symbol', { query }).catch(() => null)))
+  const seen = new Set<string>()
+  return lists.flatMap((list) => (list ?? []).slice(0, 200)).flatMap((s) => {
+    const uri = monaco.Uri.parse(s.location.uri), start = s.location.range?.start ?? { line: 0, character: 0 }
+    const place = `${uri.fsPath}:${start.line}:${start.character}:${s.name}`
+    if (uri.scheme !== 'file' || seen.has(place)) return []
+    seen.add(place)
+    return [{ name: s.name, kind: s.kind, container: s.containerName ?? '', path: uri.fsPath, line: start.line + 1, column: start.character + 1 }]
+  })
+}
+
+/** Shows who calls the function at the cursor, in Monaco's own peek. */
+export async function callers(editor: monaco.editor.IStandaloneCodeEditor) {
+  const model = editor.getModel(), position = editor.getPosition()
+  if (!model || !position) return
+  const say = (text: string) => (editor.getContribution('editor.contrib.messageController') as unknown as { showMessage(text: string, at: monaco.IPosition): void } | null)?.showMessage(text, position)
+  const session = route(model, 'callHierarchyProvider')
+  if (!session) return say('Its language server can’t find callers')
+  try {
+    const items = await session.request<any[] | null>('textDocument/prepareCallHierarchy', at(model, position))
+    if (!items?.length) return say('Put the cursor on a function’s name')
+    const calls = await session.request<any[] | null>('callHierarchy/incomingCalls', { item: items[0] })
+    const places = (calls ?? []).flatMap((call) => call.fromRanges.map((range: LspRange) => ({ uri: call.from.uri, range })))
+    if (!places.length) return say(`Nothing calls ${items[0].name}`)
+    const found = await locations(places)
+    if (editor.getModel() !== model) return
+    editor.setPosition(position)
+    list(editor, 'Callers', found)
+  } catch {
+    say('Its language server didn’t answer')
+  }
+}
+
+const acting = new Set<string>()
+
+/** Fixes and the like, once the server has said which kinds it has: Monaco
+ * offers Sort Imports only where one of them is that. */
+function ensureActions(language: string, caps: Capabilities) {
+  if (acting.has(language) || !caps.codeActionProvider) return
+  acting.add(language)
+  const kinds: string[] | undefined = caps.codeActionProvider.codeActionKinds
+  monaco.languages.registerCodeActionProvider(language, {
     async provideCodeActions(model, range, context, token) {
       const session = route(model, 'codeActionProvider')
       if (!session) return { actions: [], dispose() {} }
@@ -763,7 +933,7 @@ function ensureProviders(language: string) {
       })
       return { actions, dispose() {} }
     },
-  })
+  }, kinds ? { providedCodeActionKinds: kinds } : undefined)
 }
 
 function suggestion(session: Session, item: any, range: ReturnType<typeof completionRange>): monaco.languages.CompletionItem {

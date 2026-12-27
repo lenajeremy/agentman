@@ -113,24 +113,35 @@ test('what language servers say maps to roles the grammars use', () => {
   for (const role of Object.values(SEMANTIC)) assert.ok(ROLES.includes(role), role)
 })
 
-test('Kraken: declarations, types, calls, fields and arenas', async () => {
+test('Kraken: declarations, types, calls, fields and words of its own', async () => {
   const found = await roles('kraken', [
-    '// Adds up ages.',
-    'fn total(users: &[User]) -> int fails &str {',
-    '    let mut sum = 0',
-    '    arena { sum += users[0].age + users.len() }',
+    '/// Adds up ages.',
+    'import "std/json"',
+    'pub const LIMIT = 3',
+    'pub trait Shape { fn area(self: &Self) -> float }',
+    'impl Shape for Square {}',
+    'fn total(users: &[User]) -> int fails str {',
+    '    let mut sum = try load(LIMIT)',
+    '    for i, user in users { sum += user.age }',
     '    if sum == 0 { fail "nobody" }',
     '    return none else sum',
     '}',
+    'test "adds" { assert(true) }',
   ].join('\n'))
   assert.equal(found.get('Adds'), 'comment')
-  assert.equal(found.get('fn'), 'keyword')
-  assert.equal(found.get('total'), 'function')
-  assert.equal(found.get('User'), 'type')
+  for (const word of ['import', 'pub', 'const', 'trait', 'impl', 'fn', 'fails', 'let', 'mut', 'try', 'for', 'in', 'test', 'self']) assert.equal(found.get(word), 'keyword', word)
+  for (const name of ['area', 'total', 'load', 'assert']) assert.equal(found.get(name), 'function', name)
+  for (const type of ['Shape', 'Square', 'User']) assert.equal(found.get(type), 'type', type)
   assert.equal(found.get('int'), 'type.primitive')
-  assert.equal(found.get('fails'), 'keyword')
-  assert.equal(found.get('arena'), 'keyword')
+  assert.equal(found.get('age'), 'property')
   assert.equal(found.get('none'), 'constant')
+})
+
+test('Kraken: a value inside formatted text is code, and the words around it are text', async () => {
+  const [one, , two, end] = await lines('kraken', ['print(f"total {sum:03} of {{x}}")', 'let page = f"""', '  hello {user.name}', '"""'])
+  assert.match(one, /total ‹string›\{‹keyword›sum‹text›:03‹string.escape›\}‹keyword› of ‹string›\{\{‹string.escape›x‹string›/)
+  assert.match(two, /hello ‹string›\{‹keyword›user\.‹text›name‹property›/)
+  assert.match(end, /"""‹string›/)
 })
 
 const MARKDOWN = 'agentman-markdown'
