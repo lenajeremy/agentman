@@ -54,7 +54,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         self.title = title
         view = AgentmanTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 240))
         view.processDelegate = self
-        view.pane = TmuxPane(command)
+        view.pane = TmuxClient(command)
         view.onClear = { [weak self] in self?.clear() }
         if let run { view.onOutput = { [weak run] in run?.read($0) } }
         start()
@@ -268,8 +268,8 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// What the Mac's keys for a line send: ⌘← and Home for its start, ⌘→
-    /// and End for its end, ⌘⌫ to clear it. Nil for every other key.
+    /// What the Mac's keys for a line do: ⌘← and Home go to its start, ⌘→
+    /// and End to its end, ⌘⌫ clears it. Nil for every other key.
     ///
     /// SwiftTerm drops ⌘⌫ and takes ⌘← for a word back. Home and End it sends
     /// as xterm does, which a shell often has no binding for: zsh leaves them
@@ -277,7 +277,7 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
     /// prompt they go as ⌃A and ⌃E, which every line editor knows. A program
     /// that has the whole screen, or asked for its own key codes, gets the
     /// real keys: in vim, ⌃A would change a number.
-    func lineKey(_ event: NSEvent) -> [UInt8]? {
+    func lineKey(_ event: NSEvent) -> (() -> Void)? {
         enum Move { case start, end, clear }
         let home: UInt16 = 115, endKey: UInt16 = 119, left: UInt16 = 123, right: UInt16 = 124, delete: UInt16 = 51
         let move: Move
@@ -290,29 +290,31 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         let terminal = getTerminal()
         let application = terminal.applicationCursor
         // tmux has the whole screen, whatever runs in it: it is asked.
-        let atPrompt = pane.map { $0.showsShell(client: process.shellPid) }
-            ?? (!terminal.isCurrentBufferAlternate && !application && terminal.keyboardEnhancementFlags.isEmpty)
-        switch move {
-        case .start: return atPrompt ? [0x01] : application ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal
-        case .end: return atPrompt ? [0x05] : application ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal
+        let shell = pane?.shell(client: process.shellPid)
+        let atPrompt = pane == nil ? !terminal.isCurrentBufferAlternate && !application && terminal.keyboardEnhancementFlags.isEmpty : shell != nil
+        let keys: [UInt8] = switch move {
+        case .start: atPrompt ? [0x01] : application ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal
+        case .end: atPrompt ? [0x05] : application ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal
         // ⌃U clears the whole line in zsh, but in bash only what is before
         // the cursor, so the cursor goes to the end first.
-        case .clear: return atPrompt ? [0x05, 0x15] : [0x15]
+        case .clear: atPrompt ? [0x05, 0x15] : [0x15]
         }
+        if let shell, shell.tmuxTakes(keys) { return { shell.type(keys) } }
+        return { [self] in send(keys) }
     }
 
-    /// The tmux session shown here, in an agent's terminal.
-    var pane: TmuxPane?
+    /// The tmux shown here, in an agent's terminal.
+    var pane: TmuxClient?
 
-    /// Sends those keys as `lineKey` has them. SwiftTerm's own keyDown can't
+    /// Does with those keys as `lineKey` says. SwiftTerm's own keyDown can't
     /// be overridden, so the app's keys pass through here first. Once, for
     /// every terminal. Text still being composed keeps its keys.
     @MainActor static let watchKeys: Void = {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let terminal = event.window?.firstResponder as? AgentmanTerminalView,
-                  !terminal.hasMarkedText(), let bytes = terminal.lineKey(event) else { return event }
+                  !terminal.hasMarkedText(), let act = terminal.lineKey(event) else { return event }
             terminal.selectNone()
-            terminal.send(bytes)
+            act()
             return nil
         }
     }()
