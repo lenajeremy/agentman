@@ -135,7 +135,7 @@ extension SiteShotsTests {
         editor.showAgentPanel = false
         editor.open(open)
         try shoot(EditorWindow(folder: root.path, client: world.store.client), size: size, dark: dark, store: world.store, wait: 1.5, titled: false, prepare: { _ in
-            editor.monaco?.webView.callAsyncJavaScript("agentman.connect(url, token, folder)", arguments: ["url": parts[0], "token": parts[1], "folder": root.path], in: nil, in: .page)
+            editor.monaco?.connect(url: parts[0], token: parts[1], root: root)
             let end = Date().addingTimeInterval(15)
             while editor.active?.language?.state != "ready", Date() < end { self.settle(0.1) }
             XCTAssertEqual(editor.active?.language?.state, "ready")

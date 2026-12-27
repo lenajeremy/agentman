@@ -179,6 +179,8 @@ export async function attach(model: monaco.editor.ITextModel) {
   if (attached.has(model) || model.isDisposed()) return
   const language = lspLanguage(model.uri.path)
   attached.set(model, null)
+  // A settings file whose mistakes another file's server found (kraken.toml).
+  if (!language && diagnostics.has(model.uri.toString())) showDiagnostics(model)
   if (!language || !socket) return
   const id = nextFrame++
   const status = await new Promise<Status | null>((resolve) => {

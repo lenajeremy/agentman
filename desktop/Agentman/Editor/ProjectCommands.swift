@@ -227,11 +227,11 @@ enum CommandFinder {
     private static let names: Set<String> = [
         sharedFile, "package.json", "GNUmakefile", "Makefile", "makefile", "justfile", "Justfile", ".justfile", "Cargo.toml", "go.mod",
         "Package.swift", "pyproject.toml", "pytest.ini", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
-        "t3.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json", "main.go", "main.rs",
+        Kraken.projectFile, "t3.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json", "main.go", "main.rs",
     ]
 
     static let sources: [Source] = [
-        Source(read: shared), Source(read: package), Source(read: make), Source(read: just), Source(read: cargo),
+        Source(read: shared), Source(read: package), Source(read: make), Source(read: just), Source(read: cargo), Source(read: kraken),
         Source(read: go), Source(read: swift), Source(read: python), Source(read: compose), Source(read: tasks), Source(read: t3),
     ]
 
@@ -243,6 +243,17 @@ enum CommandFinder {
     @Sendable private static func shared(_ place: Place) -> Found {
         guard place.folder.isEmpty, let text = place.text(sharedFile) else { return Found() }
         return Found(file: sharedFile, list: SharedCommands.read(text))
+    }
+
+    // MARK: kraken.toml
+
+    /// What `kraken` does with a whole project, with no file named.
+    @Sendable private static func kraken(_ place: Place) -> Found {
+        guard place.text(Kraken.projectFile) != nil else { return Found() }
+        let compiler = Kraken.command(in: place.root, from: place.folder)
+        return Found(file: Kraken.projectFile, list: [("run", "run"), ("test", "test"), ("build", "build"), ("check", "check"), ("lint", "lint"), ("format", "fmt")].map {
+            place.command(Kraken.projectFile, $0.0, compiler + " " + $0.1)
+        })
     }
 
     // MARK: package.json

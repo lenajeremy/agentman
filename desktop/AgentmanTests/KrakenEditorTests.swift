@@ -26,7 +26,7 @@ final class KrakenEditorTests: EditorPageCase {
         let hold = try XCTUnwrap(ProcessInfo.processInfo.environment["AGENTMAN_LSP_HOLD"])
         let parts = try String(contentsOfFile: hold, encoding: .utf8).split(separator: "\n").map(String.init)
         let document = try show(name, text, runs: runs)
-        page("agentman.connect('\(parts[0])', '\(parts[1])', '\(root.path)')")
+        editor.monaco?.connect(url: parts[0], token: parts[1], root: editor.root)
         wait("the language server", 20) { document.language?.state == "ready" }
         settle(0.5)
         return document
@@ -130,6 +130,21 @@ final class KrakenEditorTests: EditorPageCase {
         wait("the warnings go") { document.problems.warnings == (document.text.contains("mut") ? 1 : 0) }
         page("agentman.front().trigger('t', 'undo')")
         wait("it can be undone") { document.text.contains("import") }
+    }
+
+    func testAMistakeInTheProjectFileShowsThereAndGoesOnceSaved() throws {
+        let project = root.appendingPathComponent("kraken.toml")
+        try Data("[package]\nname = \"shop\"\nversion = \"0.1.0\"\nentri = \"main.kr\"\n".utf8).write(to: project)
+        _ = try edit("fn main() {\n    print(1)\n}\n")
+        settle(1)
+        editor.open("kraken.toml")
+        let toml = try XCTUnwrap(editor.active)
+        XCTAssertEqual(toml.name, "kraken.toml")
+        wait("its mistake") { toml.problems.errors == 1 }
+        page("agentman.front().executeEdits('t', [{ range: { startLineNumber: 4, startColumn: 5, endLineNumber: 4, endColumn: 6 }, text: 'y' }])")
+        wait("the edit") { toml.isDirty && toml.text.contains("entry =") }
+        editor.saveActive()
+        wait("it goes") { toml.problems.errors == 0 }
     }
 
     func testNewLinesAreIndentedAndCommentsGoOn() throws {

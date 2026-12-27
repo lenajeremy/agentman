@@ -52,9 +52,11 @@ EXTRA_NAMES = {
     ".env.production": "tune", ".env.test": "tune", "package.swift": "swift",
 }
 
-# Icons of our own, for languages the theme doesn't have, by extension.
+# Icons of our own, for languages the theme doesn't have, by extension and
+# by name.
 OWN = Path(__file__).resolve().parent / "file-icons"
 OWN_EXTENSIONS = {"kr": "kraken"}
+OWN_NAMES = {"kraken.toml": "kraken"}
 
 
 def main(package: Path) -> None:
@@ -100,6 +102,7 @@ def main(package: Path) -> None:
 
     names = rules("fileNames")
     names.update(EXTRA_NAMES)
+    names.update(OWN_NAMES)
     extensions = rules("fileExtensions")
     extensions.update(OWN_EXTENSIONS)
     tables = {

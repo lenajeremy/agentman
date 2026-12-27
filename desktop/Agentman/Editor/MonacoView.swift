@@ -168,13 +168,19 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                 guard let self, let client = self.store?.client, let root = self.store?.root else { return }
                 if let reply = try? await client.request(DaemonRequest(.lspEndpoint), timeout: 10), let endpoint = reply.lsp {
                     guard !Task.isCancelled, self.ready else { return }
-                    self.call("agentman.connect(url, token, folder)", ["url": endpoint.url, "token": endpoint.token, "folder": root.path])
-                    self.watch(root)
+                    self.connect(url: endpoint.url, token: endpoint.token, root: root)
                     return
                 }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
+    }
+
+    /// Gives the page the language servers, and tells them of files that
+    /// change on disk.
+    func connect(url: String, token: String, root: URL) {
+        call("agentman.connect(url, token, folder)", ["url": url, "token": token, "folder": root.path])
+        watch(root)
     }
 
     private func watch(_ folder: URL) {

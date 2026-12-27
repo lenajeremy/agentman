@@ -135,7 +135,8 @@ var catalog = []*Server{
 		},
 	},
 	{
-		// Each .kr file stands alone, so the root is the folder that's open.
+		// It finds each file's kraken.toml itself, so the root is the folder
+		// that's open.
 		ID: "kraken", Name: "Kraken", Language: "Kraken",
 		Languages: []string{"kraken"},
 		Args:      []string{"lsp"},

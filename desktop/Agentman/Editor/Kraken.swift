@@ -17,6 +17,32 @@ enum Kraken {
         ["target/release/kraken", "target/debug/kraken"].first { FileManager.default.isExecutableFile(atPath: root.appendingPathComponent($0).path) }
     }
 
+    /// The compiler as a command in one of a project's folders has it.
+    static func command(in root: URL, from folder: String = "") -> String {
+        guard let own = built(in: root) else { return "kraken" }
+        let up = folder.split(separator: "/").map { _ in "../" }.joined()
+        return (up.isEmpty ? "./" : up) + own
+    }
+
+    // MARK: - kraken.toml
+
+    static let projectFile = "kraken.toml"
+
+    /// The file a project starts at, from its kraken.toml: `entry` under
+    /// `[package]`, or the one Kraken takes without it.
+    static func entry(_ toml: String) -> String {
+        var section = ""
+        for line in toml.split(whereSeparator: \.isNewline).prefix(2000) where line.utf8.count < 600 {
+            let line = line.drop { $0 == " " || $0 == "\t" }
+            if let match = line.prefixMatch(of: #/\[\s*([^\[\]]+?)\s*\]/#) { section = String(match.1) }
+            if section == "package", let match = line.prefixMatch(of: #/entry\s*=\s*(?:"([^"]+)"|'([^']+)')/#) {
+                let path = String(match.1 ?? match.2 ?? "")
+                return path.hasPrefix("./") ? String(path.dropFirst(2)) : path
+            }
+        }
+        return "src/main.kr"
+    }
+
     /// The compiler for a project: its own, the one a terminal there would
     /// run, or one where cargo and Homebrew put it.
     static func compiler(in root: URL, environment: [String: String]? = nil, home: String = NSHomeDirectory()) -> URL? {

@@ -15,9 +15,17 @@ final class FolderWatcher {
 
     private nonisolated(unsafe) var stream: FSEventStreamRef?
     private let changed: ([Change]) -> Void
+    /// The folder as it was opened, and as the system says where it is, which
+    /// are not the same for one opened through a link.
+    private let folder: String
+    private let real: String
 
     init(folder: URL, changed: @escaping ([Change]) -> Void) {
         self.changed = changed
+        self.folder = folder.path
+        let resolved = realpath(folder.path, nil)
+        real = resolved.map { String(cString: $0) } ?? folder.path
+        free(resolved)
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
         let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
             guard let info else { return }
@@ -45,13 +53,19 @@ final class FolderWatcher {
     private func received(_ events: [(String, FSEventStreamEventFlags)]) {
         var changes: [String: Int] = [:]
         var order: [String] = []
-        for (path, flags) in events {
+        for (found, flags) in events {
+            let path = Self.path(found, in: real, as: folder)
             guard let type = Self.type(path: path, flags: flags) else { continue }
             if changes[path] == nil { order.append(path) }
             changes[path] = type
         }
         let list = order.compactMap { path in changes[path].map { Change(path: path, type: $0) } }
         if !list.isEmpty { changed(list) }
+    }
+
+    /// A file's path as it is from the folder that was opened.
+    nonisolated static func path(_ path: String, in real: String, as folder: String) -> String {
+        real != folder && path.hasPrefix(real + "/") ? folder + path.dropFirst(real.count) : path
     }
 
     /// What happened to a file, or nil for what servers needn't hear: folders,
