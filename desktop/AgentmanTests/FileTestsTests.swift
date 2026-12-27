@@ -46,6 +46,10 @@ final class FileTestsTests: XCTestCase {
             CodeTest(name: "open", line: 24, end: 25),
         ])
         XCTAssertEqual(KrakenTestFinder.find(in: "test \"a\" {\r\n    assert(true)\r\n}\r\n"), [CodeTest(name: "a", line: 1, end: 3)])
+        // Each on one line, whatever comes after it or is in its texts.
+        let short = [#"test "a" { assert(true) } // smoke test"#, #"test "b" { assert(x == "}") }  "#, #"test "c" { assert(first("{") == '{') } // {"#, #"test "d" { if x { y() } }"#]
+        XCTAssertEqual(KrakenTestFinder.find(in: short.joined(separator: "\n") + "\nfn after() {\n}\n").map(\.end), [1, 2, 3, 4])
+        XCTAssertEqual(KrakenTestFinder.find(in: "test \"a {}\"\n{\n    assert(true)\n}\n"), [CodeTest(name: "a {}", line: 1, end: 4)])
         XCTAssertEqual(KrakenTestFinder.find(in: ""), [])
         XCTAssertEqual(KrakenTestFinder.find(in: "fn main() {\n    print(\"test\")\n}\n"), [])
     }

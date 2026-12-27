@@ -175,11 +175,11 @@ enum KrakenTestFinder {
             if !inBlock {
                 if let open = tests.last, open.test.end == 0, open.indent == indent, code.hasPrefix("}") { tests[tests.count - 1].test.end = number }
                 if code.hasPrefix("test"), let name = name(code) {
-                    let whole = code.hasSuffix("}") && code.contains("{")
+                    let whole = read(line).braces == 0
                     tests.append((CodeTest(name: name, line: number, end: whole ? number : 0), indent))
                 }
             }
-            if line.utf8.contains(UInt8(ascii: "\"")) { inBlock = leavesBlockOpen(line, inBlock) }
+            if line.utf8.contains(UInt8(ascii: "\"")) { inBlock = read(line, inBlock: inBlock).inBlock }
         }
         return tests.indices.map { index in
             var test = tests[index].test
@@ -221,10 +221,12 @@ enum KrakenTestFinder {
         return nil
     }
 
-    /// Whether a `"""` text goes on after a line.
-    private static func leavesBlockOpen(_ line: Substring, _ wasOpen: Bool) -> Bool {
+    /// Reads a line's code, past its texts and its comment: whether a `"""`
+    /// text goes on after it, and how many more braces it opens than it
+    /// closes, nil with none.
+    private static func read(_ line: Substring, inBlock wasOpen: Bool = false) -> (inBlock: Bool, braces: Int?) {
         let bytes = Array(line.utf8), quote = UInt8(ascii: "\"")
-        var inBlock = wasOpen, inString = false, at = 0
+        var inBlock = wasOpen, inString = false, braces: Int?, at = 0
         while at < bytes.count {
             let byte = bytes[at]
             if byte == quote {
@@ -238,12 +240,14 @@ enum KrakenTestFinder {
                 at += 1
             } else if !inString, !inBlock {
                 if byte == UInt8(ascii: "/"), at + 1 < bytes.count, bytes[at + 1] == byte { break }
-                // A quote as a character: '"'.
-                if byte == UInt8(ascii: "'"), at + 2 < bytes.count, bytes[at + 1] == quote, bytes[at + 2] == byte { at += 2 }
+                // A quote or a brace as a character: '"', '{'.
+                if byte == UInt8(ascii: "'"), at + 2 < bytes.count, bytes[at + 2] == byte { at += 2 }
+                if byte == UInt8(ascii: "{") { braces = (braces ?? 0) + 1 }
+                if byte == UInt8(ascii: "}") { braces = (braces ?? 0) - 1 }
             }
             at += 1
         }
-        return inBlock
+        return (inBlock, braces)
     }
 }
 
