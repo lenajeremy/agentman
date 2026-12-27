@@ -229,6 +229,7 @@ struct EditorWindow: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: store.showTerminal)
                     .overlay {
                         if store.quickOpen { GoToFile(store: store) }
+                        if let begun = store.quickSymbols { FindName(store: store, begun: begun) }
                     }
                     // Agentman beside the code: the folder's agent, or any
                     // other, and Agentman itself.
@@ -467,14 +468,14 @@ struct EditorWindow: View {
                 return nil
             }
             // Escape leaves a review, unless it's for something else.
-            if event.keyCode == 53, flags.isEmpty, store.reviewPath != nil, !store.quickOpen, !agents.showPalette,
+            if event.keyCode == 53, flags.isEmpty, store.reviewPath != nil, !store.quickOpen, store.quickSymbols == nil, !agents.showPalette,
                agents.lightbox == nil, !store.escapeIsElsewhere {
                 store.endReview()
                 return nil
             }
             // In a review: F7 and ⇧F7 go from change to change, ⌘] and ⌘[
             // from file to file.
-            if store.reviewPath != nil, !store.quickOpen, !agents.showPalette {
+            if store.reviewPath != nil, !store.quickOpen, store.quickSymbols == nil, !agents.showPalette {
                 if event.keyCode == 98, flags.isEmpty || flags == .shift {
                     store.stepInReview(flags == .shift ? -1 : 1)
                     return nil
@@ -977,6 +978,7 @@ private struct EditorPanes: View {
     let store: EditorStore
     @AppStorage("editorFontSize") private var fontSize = 14.0
     @AppStorage("editorVim") private var vim = false
+    @AppStorage("editorHints") private var hints = false
 
     var body: some View {
         if MonacoView.legacy {
@@ -988,7 +990,8 @@ private struct EditorPanes: View {
                 panes: store.panes,
                 focusedPane: store.focusedPane,
                 fontSize: fontSize,
-                vim: vim
+                vim: vim,
+                hints: hints
             )
             .background {
                 ForEach(store.documents.filter { document in store.panes.contains { $0 == document.id } }) {
@@ -1641,7 +1644,13 @@ struct GoToFile: View {
                 let (path, line) = Self.place(item.id)
                 if let line { store.open(path, line: line) } else { store.open(path) }
             },
-            dismiss: { store.quickOpen = false }
+            dismiss: { store.quickOpen = false },
+            typed: { typed in
+                // As in VS Code: # looks for names.
+                guard typed.hasPrefix("#") else { return }
+                store.quickOpen = false
+                store.quickSymbols = String(typed.dropFirst())
+            }
         )
         .task { await store.loadAllFiles() }
     }
@@ -1682,6 +1691,106 @@ struct GoToFile: View {
                                fileIcon: FileIcon.asset(path), section: section,
                                status: line.map { "line \($0)" })
         }
+    }
+}
+
+/// A name in the project's code: a function, a type.
+struct ProjectSymbol: Equatable {
+    var name: String
+    /// As the Language Server Protocol numbers them.
+    var kind: Int
+    var container: String
+    var path: String
+    var line: Int
+    var column: Int
+
+    var id: String { "\(path):\(line):\(column):\(name)" }
+
+    /// What it is, for its row's end.
+    var word: String {
+        switch kind {
+        case 2, 3, 4: "module"
+        case 5: "class"
+        case 6, 9: "method"
+        case 7, 8: "field"
+        case 10: "enum"
+        case 11: "interface"
+        case 12: "function"
+        case 13: "variable"
+        case 14: "constant"
+        case 22: "case"
+        case 23: "struct"
+        case 26: "type"
+        default: ""
+        }
+    }
+}
+
+extension ProjectSymbol {
+    init?(_ part: [String: Any]) {
+        guard let name = part["name"] as? String, let path = part["path"] as? String, let line = part["line"] as? Int else { return nil }
+        self.init(name: name, kind: part["kind"] as? Int ?? 0, container: part["container"] as? String ?? "", path: path, line: line,
+                  column: part["column"] as? Int ?? 1)
+    }
+}
+
+/// ⌘T, or # in Go to File: any function, type or constant in the project by
+/// a few of its letters, from the servers of the languages that are open.
+struct FindName: View {
+    let store: EditorStore
+    let begun: String
+    @State private var found: [ProjectSymbol] = []
+    @State private var status: String?
+    @State private var search: Task<Void, Never>?
+
+    var body: some View {
+        PaletteView(
+            placeholder: "Find a function, type or constant in the project",
+            results: { _ in found.map(row) },
+            choose: { item in
+                store.quickSymbols = nil
+                if let symbol = found.first(where: { $0.id == item.id }) { store.open(symbol) }
+            },
+            dismiss: { store.quickSymbols = nil },
+            typed: look,
+            status: found.isEmpty ? status : nil,
+            query: begun
+        )
+        .onDisappear { search?.cancel() }
+    }
+
+    private func row(_ symbol: ProjectSymbol) -> PaletteItem {
+        let inside = store.relativePath(of: URL(fileURLWithPath: symbol.path)) ?? (symbol.path as NSString).abbreviatingWithTildeInPath
+        return PaletteItem(id: symbol.id, title: symbol.name, detail: "\(inside):\(symbol.line)", icon: FileIcon.symbol(inside), tint: FileIcon.tint(inside),
+                           fileIcon: FileIcon.asset(inside), status: symbol.word)
+    }
+
+    private func look(_ typed: String) {
+        search?.cancel()
+        let query = typed.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else {
+            found = []
+            status = nil
+            return
+        }
+        if found.isEmpty { status = "Searching…" }
+        search = Task {
+            // Typing on, only the last is asked for.
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            let answer = await store.monaco?.symbols(query)
+            guard !Task.isCancelled else { return }
+            found = Self.ranked(answer ?? [], query)
+            status = answer == nil ? "Open a code file first: its language server finds the names" : "No name like “\(query)”"
+        }
+    }
+
+    /// The closest first, then as the servers have them.
+    static func ranked(_ symbols: [ProjectSymbol], _ query: String) -> [ProjectSymbol] {
+        symbols.enumerated()
+            .map { ($0.offset, $0.element, Fuzzy.score(query, $0.element.name)) }
+            .sorted { a, b in (a.2 ?? .init(Int.min / 2), -a.0) > (b.2 ?? .init(Int.min / 2), -b.0) }
+            .prefix(80).map(\.1)
     }
 }
 
@@ -1883,8 +1992,12 @@ struct EditorCommands: Commands {
             Button("Go to Definition") { perform("editor.action.revealDefinition") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF12FunctionKey)!)), modifiers: [])
                 .disabled(editor == nil)
+            Button("Go to Type") { perform("editor.action.goToTypeDefinition") { _ in } }
+                .disabled(editor == nil)
             Button("Find References") { perform("editor.action.goToReferences") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF12FunctionKey)!)), modifiers: .shift)
+                .disabled(editor == nil)
+            Button("Find Callers") { perform("agentman.callers") { _ in } }
                 .disabled(editor == nil)
             Button("Rename Symbol…") { perform("editor.action.rename") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!)), modifiers: [])
@@ -1896,6 +2009,15 @@ struct EditorCommands: Commands {
                 .disabled(editor == nil)
             Button("Fix Lint Warnings") { Task { await editor?.fixProblems() } }
                 .disabled(editor?.active.map { Kraken.isCode($0.path) && !$0.readOnly } != true)
+            Button("Expand Selection") { perform("editor.action.smartSelect.expand") { _ in } }
+                .keyboardShortcut(.rightArrow, modifiers: [.control, .shift, .command])
+                .disabled(editor == nil)
+            Button("Shrink Selection") { perform("editor.action.smartSelect.shrink") { _ in } }
+                .keyboardShortcut(.leftArrow, modifiers: [.control, .shift, .command])
+                .disabled(editor == nil)
+            Button("Find a Name in the Project…") { if let editor { editor.quickOpen = false; editor.quickSymbols = "" } }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(editor == nil)
             Button("Go to Symbol…") { perform("editor.action.quickOutline") { _ in } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(editor == nil)

@@ -402,7 +402,9 @@ window.addEventListener(
 /** What the right-click menu offers, in order; a missing title is a divider. */
 const menuActions: { id: string; title?: string }[] = [
   { id: 'editor.action.revealDefinition', title: 'Go to Definition' },
+  { id: 'editor.action.goToTypeDefinition', title: 'Go to Type' },
   { id: 'editor.action.goToReferences', title: 'Find References' },
+  { id: 'agentman.callers', title: 'Find Callers' },
   { id: 'editor.action.rename', title: 'Rename Symbol' },
   { id: '-' },
   { id: 'editor.action.changeAll', title: 'Change All Occurrences' },
@@ -422,7 +424,9 @@ const menuActions: { id: string; title?: string }[] = [
  * Monaco's own answer to whether they can be used is for others to ask. */
 const asked: Record<string, string> = {
   'editor.action.revealDefinition': 'definitionProvider',
+  'editor.action.goToTypeDefinition': 'typeDefinitionProvider',
   'editor.action.goToReferences': 'referencesProvider',
+  'agentman.callers': 'callHierarchyProvider',
 }
 
 document.addEventListener('contextmenu', (e) => e.preventDefault(), true)
@@ -435,6 +439,10 @@ function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
   const position = e.target.position
   const selections = editor.getSelections() ?? []
   if (position && !selections.some((s) => s.containsPosition(position))) editor.setPosition(position)
+  post({ type: 'menu', x: e.event.posx, y: e.event.posy, items: menuItems(model) })
+}
+
+function menuItems(model: monaco.editor.ITextModel) {
   const items: { id: string; title?: string; enabled?: boolean }[] = []
   for (const item of menuActions) {
     if (item.id === '-') {
@@ -461,7 +469,7 @@ function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
     if (action?.isSupported()) items.push({ ...item, enabled: true })
   }
   while (items.length && items[items.length - 1].id === '-') items.pop()
-  post({ type: 'menu', x: e.event.posx, y: e.event.posy, items })
+  return items
 }
 
 // MARK: - Calls from Swift
@@ -494,8 +502,12 @@ function revealPending(model: monaco.editor.ITextModel) {
   editor.revealRangeInCenter(range, monaco.editor.ScrollType.Immediate)
 }
 
+// Only in the code: elsewhere these keys type a letter.
+monaco.editor.registerCommand('agentman.callers', () => void lsp.callers(editor))
+monaco.editor.addKeybindingRule({ keybinding: monaco.KeyMod.Alt | monaco.KeyMod.Shift | monaco.KeyCode.KeyH, command: 'agentman.callers', when: 'editorTextFocus' })
+
 const agentman = {
-  configure(settings: { theme?: Theme; fontSize?: number; vim?: boolean }) {
+  configure(settings: { theme?: Theme; fontSize?: number; vim?: boolean; hints?: boolean }) {
     if (settings.theme) {
       const { dark, colors } = settings.theme
       monaco.editor.defineTheme('agentman', {
@@ -521,6 +533,10 @@ const agentman = {
       document.body.style.setProperty('--font-size', `${settings.fontSize}px`)
     }
     if (settings.vim !== undefined) vim.setOn(settings.vim, panes)
+    if (settings.hints !== undefined) {
+      options.inlayHints = { enabled: settings.hints ? 'on' : 'offUnlessPressed' }
+      for (const pane of panes) pane.editor.updateOptions({ inlayHints: options.inlayHints })
+    }
   },
 
   /** Opens a file's model; answers with its length, which is shorter than
@@ -718,10 +734,17 @@ const agentman = {
   run(action: string) {
     editor.focus()
     const own = editor.getAction(action)
-    if (own) void own.run()
+    if (action === 'agentman.callers') void lsp.callers(editor)
+    else if (own) void own.run()
     // Monaco keeps the ones that go somewhere apart from an editor's own.
     else editor.trigger('menu', action, null)
   },
+
+  /** Names in the project that match; null with no language server to ask. */
+  symbols: (query: string) => lsp.symbols(query),
+
+  /** What a right-click at the cursor would offer, for the app's tests. */
+  menuTitles: () => menuItems(editor.getModel()!).map((item) => item.title ?? '-'),
 
   /** The split with the keyboard, for the app's tests to type in. */
   front: () => editor,

@@ -161,6 +161,132 @@ final class KrakenEditorTests: EditorPageCase {
         wait("it can be undone") { document.text.contains("import") }
     }
 
+    private static let shop = """
+    import "prices"
+
+    struct Order {
+        count: int,
+    }
+
+    /// What an order costs.
+    /// In cents.
+    fn total(order: &Order) -> int {
+        let each = prices.each()
+        return order.count * each
+    }
+
+    fn main() {
+        let order = Order(count: 2)
+        print("{}", total(&order))
+        print("{}", total(&order) + 1)
+    }
+
+    """
+
+    private func shop() throws -> EditorDocument {
+        try Data("pub fn each() -> int {\n    return 5\n}\n\npub fn eachOther() -> int {\n    return 6\n}\n".utf8).write(to: root.appendingPathComponent("prices.kr"))
+        let document = try edit(Self.shop)
+        XCTAssertEqual(document.problems.errors, 0)
+        return document
+    }
+
+    /// The cursor put on a word, the last of them.
+    private func go(to word: String, _ occurrence: Int = 1) {
+        page("const e = agentman.front(), m = e.getModel(); let at = -1; for (let i = 0; i < \(occurrence); i++) at = m.getValue().indexOf('\(word)', at + 1); e.setPosition(m.getPositionAt(at + 1)); e.focus()")
+    }
+
+    func testFoldsAndSelectsByTheCodesOwnShape() throws {
+        _ = try shop()
+        page("await agentman.front().getAction('editor.foldAll').run()")
+        let left = page("return [...document.querySelectorAll('.view-line')].map(e => e.textContent.replace(/\\u00a0/g, ' ')).join('|')")
+        XCTAssertTrue(left.contains("/// What an order costs."), left)
+        XCTAssertFalse(left.contains("/// In cents."), "the comment folds as one: " + left)
+        XCTAssertFalse(left.contains("return order.count"), left)
+        page("await agentman.front().getAction('editor.unfoldAll').run()")
+        go(to: "count * each")
+        var picked: [String] = []
+        for _ in 0..<4 {
+            page("await agentman.front().getAction('editor.action.smartSelect.expand').run()")
+            picked.append(page("const e = agentman.front(); return e.getModel().getValueInRange(e.getSelection())"))
+        }
+        XCTAssertTrue(picked.contains("order.count"), picked.joined(separator: " / "))
+        XCTAssertTrue(picked.contains("order.count * each"), picked.joined(separator: " / "))
+    }
+
+    func testFindsCallersNamesTypesAndImports() throws {
+        let document = try shop()
+        go(to: "total(")
+        page("agentman.run('agentman.callers')")
+        wait("its two callers") { self.page("return document.querySelectorAll('.peekview-widget .monaco-list-row .referenceMatch').length") == "2" }
+        settle(0.3)
+        XCTAssertEqual(text(".peekview-widget .meta").trimmingCharacters(in: .whitespaces), "Callers (2)")
+        // Asked for again it is still there, and a file is named as the project has it.
+        page("agentman.run('agentman.callers')")
+        settle(0.6)
+        XCTAssertEqual(page("return document.querySelectorAll('.peekview-widget .monaco-list-row .referenceMatch').length"), "2")
+        XCTAssertEqual(page("return document.querySelector('.peekview-widget .filename').textContent + '|' + document.querySelector('.peekview-widget .dirname').textContent"), "main.kr|")
+        page("agentman.front().trigger('t', 'closeReferenceSearch')")
+        go(to: "main()")
+        page("agentman.run('agentman.callers')")
+        wait("nobody calls it") { self.text(".monaco-editor-overlaymessage .message") == "Nothing calls main" }
+
+        var found: [ProjectSymbol]?
+        Task { found = await editor.monaco?.symbols("each") }
+        wait("the names") { found != nil }
+        let names = FindName.ranked(try XCTUnwrap(found), "each")
+        XCTAssertEqual(names.map(\.name), ["each", "eachOther"])
+        XCTAssertEqual(names.first?.word, "function")
+        editor.open(try XCTUnwrap(names.last))
+        XCTAssertEqual(editor.active?.path, "prices.kr")
+        wait("its line") { self.editor.active?.line == 5 }
+
+        editor.activate(document)
+        settle(0.5)
+        go(to: "order.count")
+        page("agentman.run('editor.action.goToTypeDefinition')")
+        wait("its type") { document.line == 3 }
+        go(to: "prices\"")
+        page("agentman.run('editor.action.revealDefinition')")
+        wait("the import's file") { self.editor.active?.path == "prices.kr" }
+
+        editor.activate(document)
+        settle(0.5)
+        go(to: "total(")
+        page("agentman.run('editor.action.goToReferences')")
+        wait("the three places") { self.page("return document.querySelectorAll('.peekview-widget .monaco-list-row .referenceMatch').length") == "3" }
+    }
+
+    /// Every command in the app's menus is one the page can run: Monaco has
+    /// moved some before, and theirs did nothing.
+    func testEveryMenuCommandIsThere() throws {
+        _ = try shop()
+        let source = try ["EditorWindow.swift", "MonacoView.swift"].map {
+            try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Agentman/Editor/" + $0), encoding: .utf8)
+        }.joined()
+        let ids = Set(source.matches(of: #/perform\("(editor\.[\w.]+)"/#).map { String($0.1) })
+        XCTAssertGreaterThan(ids.count, 12)
+        let elsewhere: Set = ["editor.action.revealDefinition", "editor.action.goToReferences", "editor.action.goToTypeDefinition"]
+        for id in ids.sorted() {
+            XCTAssertEqual(page("return !!agentman.front().getAction('\(id)')"), elsewhere.contains(id) ? "false" : "true", id)
+        }
+        // And the right-click menu has them.
+        go(to: "total(")
+        let menu = page("return agentman.menuTitles().join()")
+        for title in ["Go to Definition", "Go to Type", "Find References", "Find Callers", "Rename Symbol"] { XCTAssertTrue(menu.contains(title), menu) }
+    }
+
+    func testShowsTheTypesWhenAskedTo() throws {
+        let document = try shop()
+        let shown = "return [...document.querySelectorAll('.view-line')].map(e => e.textContent.replace(/\\u00a0/g, ' ')).join('|')"
+        settle(0.5)
+        XCTAssertFalse(page(shown).contains("each: int"))
+        page("agentman.configure({ hints: true })")
+        wait("the type") { self.page(shown).contains("each: int =") }
+        page("agentman.configure({ hints: false })")
+        wait("it goes") { !self.page(shown).contains("each: int") }
+        XCTAssertFalse(document.isDirty)
+    }
+
     func testAMistakeInTheProjectFileShowsThereAndGoesOnceSaved() throws {
         let project = root.appendingPathComponent("kraken.toml")
         try Data("[package]\nname = \"shop\"\nversion = \"0.1.0\"\nentri = \"main.kr\"\n".utf8).write(to: project)

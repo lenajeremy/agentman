@@ -158,6 +158,8 @@ final class EditorStore {
     private(set) var branch: String?
     private(set) var isRepository = false
     var quickOpen = false
+    /// Find a Name is open, begun with this.
+    var quickSymbols: String?
     /// The sidebar's search: kept while it shows something else, as VS Code
     /// keeps it. See EditorSearch.swift.
     var searchQuery = ""
@@ -1220,6 +1222,13 @@ final class EditorStore {
         // One whose file was closed or renamed has nowhere to show.
         for id in fileRuns.keys where !documents.contains(where: { FileRun.id($0.path) == id }) { endRun(id) }
         if changed { monaco?.showRun(of: document) }
+    }
+
+    /// Opens the file a name is in, at the name.
+    func open(_ symbol: ProjectSymbol) {
+        open(fileAt: URL(fileURLWithPath: symbol.path))
+        if let active, active.previewing { active.previewing = false }
+        if let active { monaco?.reveal(active.id, line: symbol.line, column: symbol.column, length: symbol.name.utf16.count) }
     }
 
     /// Opens a place a program named in its output: "main.go:12:3".

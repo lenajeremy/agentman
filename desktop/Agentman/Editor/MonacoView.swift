@@ -20,6 +20,8 @@ struct MonacoView: NSViewRepresentable {
     var fontSize: Double
     /// Vim's keys in the editor, as the setting says.
     var vim = false
+    /// Types and argument names shown in the code, as the setting says.
+    var hints = false
 
     struct Tab: Equatable {
         let id: UUID
@@ -55,7 +57,7 @@ struct MonacoView: NSViewRepresentable {
     }
 
     func updateNSView(_ host: MonacoHost, context: Context) {
-        host.controller?.sync(tabs: tabs, panes: panes, focused: focusedPane, fontSize: fontSize, vim: vim)
+        host.controller?.sync(tabs: tabs, panes: panes, focused: focusedPane, fontSize: fontSize, vim: vim, hints: hints)
     }
 
     static func dismantleNSView(_ host: MonacoHost, coordinator: ()) {
@@ -113,7 +115,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     private var pendingReveal: (id: UUID, line: Int, column: Int, length: Int)?
     private var fontSize = 0.0
     private var vim: Bool?
-    private var wanted: (tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool) = ([], [nil], 0, 13, false)
+    private var hints: Bool?
+    private var wanted: (tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool, hints: Bool) = ([], [nil], 0, 13, false, false)
     private var release: Task<Void, Never>?
     /// Finding am serve's language servers, until it answers.
     private var languages: Task<Void, Never>?
@@ -268,8 +271,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     // MARK: - Keeping the page in step
 
-    func sync(tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool) {
-        wanted = (tabs, panes, focused, fontSize, vim)
+    func sync(tabs: [MonacoView.Tab], panes: [UUID?], focused: Int, fontSize: Double, vim: Bool, hints: Bool) {
+        wanted = (tabs, panes, focused, fontSize, vim, hints)
         guard ready, let store else { return }
         if fontSize != self.fontSize {
             self.fontSize = fontSize
@@ -278,6 +281,10 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
         if vim != self.vim {
             self.vim = vim
             call("agentman.configure({ vim })", ["vim": vim])
+        }
+        if hints != self.hints {
+            self.hints = hints
+            call("agentman.configure({ hints })", ["hints": hints])
         }
         let ids = Set(tabs.map(\.id))
         for id in opened.keys where !ids.contains(id) {
@@ -522,8 +529,9 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             layoutFront = 0
             fontSize = 0
             vim = nil
+            hints = nil
             sendTheme()
-            sync(tabs: wanted.tabs, panes: wanted.panes, focused: wanted.focused, fontSize: wanted.fontSize, vim: wanted.vim)
+            sync(tabs: wanted.tabs, panes: wanted.panes, focused: wanted.focused, fontSize: wanted.fontSize, vim: wanted.vim, hints: wanted.hints)
             connectLanguages()
         case "changes":
             guard let document = document(body["id"]), let gen = body["gen"] as? Int,
@@ -746,6 +754,17 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
         call("agentman.selectLines(id, first, last)", ["id": id.uuidString, "first": lines.lowerBound, "last": lines.upperBound])
     }
 
+    /// The names in the project that match, best first as each language's
+    /// server has them; nil with no server to ask.
+    func symbols(_ query: String) async -> [ProjectSymbol]? {
+        guard ready else { return nil }
+        return await withCheckedContinuation { done in
+            call("return await agentman.symbols(query)", ["query": query]) { answer in
+                done.resume(returning: (answer as? [[String: Any]])?.compactMap(ProjectSymbol.init))
+            }
+        }
+    }
+
     /// The text picked in the file in front.
     func selectionText(then done: @escaping (String) -> Void) {
         call("return agentman.selection()") { done($0 as? String ?? "") }
@@ -927,10 +946,10 @@ enum EditorTheme {
                 "scrollbarSlider.hoverBackground": hex(Palette.text, 0.2),
                 "scrollbarSlider.activeBackground": hex(Palette.text, 0.28),
                 "peekView.border": hex(Palette.working, 0.6),
-                "peekViewTitle.background": hex(Palette.paper),
-                "peekViewEditor.background": hex(Palette.paper),
-                "peekViewEditorGutter.background": hex(Palette.paper),
-                "peekViewResult.background": hex(Palette.surface),
+                "peekViewTitle.background": hex(EditorInk.side),
+                "peekViewEditor.background": hex(EditorInk.code),
+                "peekViewEditorGutter.background": hex(EditorInk.code),
+                "peekViewResult.background": hex(EditorInk.side),
                 "peekViewEditor.matchHighlightBackground": hex(Palette.needsYou, 0.3),
                 "peekViewResult.matchHighlightBackground": hex(Palette.needsYou, 0.3),
                 "peekViewResult.selectionBackground": hex(Palette.working, 0.14),

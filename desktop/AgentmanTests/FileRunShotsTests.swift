@@ -121,20 +121,28 @@ extension SiteShotsTests {
 extension SiteShotsTests {
     /// Opens a file of a Kraken project with the server connected, and calls
     /// back once it knows the file.
-    fileprivate func krakenShot(_ files: [String: String], open: String, size: CGSize = CGSize(width: 1000, height: 560), dark: Bool = true, to name: String,
+    fileprivate func krakenShot(_ files: [String: String], open: String, size: CGSize = CGSize(width: 1000, height: 560), dark: Bool = true, only: Bool = false, webPages: Bool = true, to name: String,
                                 then: @escaping (EditorStore) -> Void) throws {
         guard let hold = ProcessInfo.processInfo.environment["AGENTMAN_LSP_HOLD"] else { throw XCTSkip("needs the language server") }
         let parts = try String(contentsOfFile: hold, encoding: .utf8).split(separator: "\n").map(String.init)
         let world = try world(fresh: true), root = world.folders["storefront"]!
+        if only {
+            // A Kraken project, and nothing of the shop's.
+            for name in try FileManager.default.contentsOfDirectory(atPath: root.path) where name != ".git" { try FileManager.default.removeItem(at: root.appendingPathComponent(name)) }
+        }
         for (path, text) in files {
             let url = root.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url)
         }
+        if let compiler = Kraken.compiler(in: root) {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("target/debug"), withIntermediateDirectories: true)
+            try? FileManager.default.createSymbolicLink(at: root.appendingPathComponent("target/debug/kraken"), withDestinationURL: compiler)
+        }
         let editor = EditorRegistry.shared.store(for: root.path)
         editor.showAgentPanel = false
         editor.open(open)
-        try shoot(EditorWindow(folder: root.path, client: world.store.client), size: size, dark: dark, store: world.store, wait: 1.5, titled: false, prepare: { _ in
+        try shoot(EditorWindow(folder: root.path, client: world.store.client), size: size, dark: dark, store: world.store, wait: 1.5, titled: false, webPages: webPages, prepare: { _ in
             editor.monaco?.connect(url: parts[0], token: parts[1], root: root)
             let end = Date().addingTimeInterval(15)
             while editor.active?.language?.state != "ready", Date() < end { self.settle(0.1) }
@@ -209,6 +217,138 @@ extension SiteShotsTests {
             self.settle(0.9)
         }
         try krakenShot(["src/main.kr": Self.untidy], open: "src/main.kr", size: size, dark: false, to: "kraken-fix-light") { _ in }
+    }
+
+    private static let cart = [
+        "kraken.toml": "[package]\nname = \"cart\"\nversion = \"0.1.0\"\nentry = \"src/main.kr\"\n",
+        "src/main.kr": """
+        import "price"
+
+        struct Item { cents: int, count: int }
+
+        /// What the items cost together, in cents.
+        fn total(items: &[Item]) -> int {
+            let mut sum = 0
+            for item in items { sum += item.cents * item.count }
+            return sum
+        }
+
+        fn main() {
+            let items = [Item(cents: 1200, count: 2), Item(cents: 350, count: 1)]
+            print(price.show(total(&items)))
+        }
+
+        test "adds up the items" {
+            assert(total(&[Item(cents: 1200, count: 2)]) == 2400)
+        }
+
+        test "takes ten percent off" {
+            let sum = total(&[Item(cents: 1000, count: 3)])
+            print(f"before: {sum}")
+            print(f"after: {price.off(sum, 10)}")
+            assert(price.off(sum, 10) == 2700, "3000 less ten percent is 2700")
+        }
+
+        test "shows whole dollars" {
+            assert(price.show(500) == "$5.00")
+        }
+
+        """,
+        "src/price.kr": """
+        /// "$24.00"
+        pub fn show(cents: int) -> str {
+            let rest = cents % 100
+            return f"${cents / 100}.{rest:02}"
+        }
+
+        pub fn off(cents: int, percent: int) -> int {
+            return cents - percent
+        }
+
+        pub const CURRENCY = "USD"
+
+        """,
+    ]
+
+    private func untilTested(_ editor: EditorStore) {
+        self.settle(0.3)
+        let end = Date().addingTimeInterval(20)
+        while editor.active?.tests.isRunning == true, Date() < end { settle(0.05) }
+        settle(0.8)
+    }
+
+    private func inPage(_ editor: EditorStore, _ code: String) {
+        editor.monaco?.webView.evaluateJavaScript(code + "; null") { _, _ in }
+        settle(0.8)
+    }
+
+    func testRenderKrakenTests() throws {
+        let size = CGSize(width: 1180, height: 820), file = "src/main.kr"
+        try krakenShot(Self.cart, open: file, size: size, to: "kraken-tests-before") { _ in }
+        for dark in [true, false] {
+            try krakenShot(Self.cart, open: file, size: size, dark: dark, to: "kraken-tests-\(dark ? "dark" : "light")") { editor in
+                editor.agentHere = "claude"
+                editor.runTests(editor.active!)
+                self.untilTested(editor)
+            }
+        }
+        try krakenShot(Self.cart, open: file, size: size, to: "kraken-tests-output") { editor in
+            editor.agentHere = "claude"
+            editor.runTests(editor.active!)
+            self.untilTested(editor)
+            self.inPage(editor, "document.querySelector('.test-opens').click()")
+        }
+        try krakenShot(Self.cart, open: file, size: CGSize(width: 700, height: 820), to: "kraken-tests-narrow") { editor in
+            editor.agentHere = "claude"
+            editor.runTests(editor.active!)
+            self.untilTested(editor)
+        }
+        var broken = Self.cart
+        broken[file] = broken[file]!.replacingOccurrences(of: "price.show(500)", with: "price.shows(500)")
+        try krakenShot(broken, open: file, size: size, to: "kraken-tests-broken") { editor in
+            editor.agentHere = "claude"
+            editor.runTests(editor.active!)
+            self.untilTested(editor)
+        }
+    }
+
+    func testRenderKrakenNames() throws {
+        let size = CGSize(width: 1180, height: 700), file = "src/main.kr"
+        for dark in [true, false] {
+            try krakenShot(Self.cart, open: file, size: size, dark: dark, webPages: false, to: "kraken-find-name-\(dark ? "dark" : "light")") { editor in
+                editor.quickSymbols = "o"
+                self.settle(1.2)
+            }
+        }
+    }
+
+    func testRenderKrakenFinding() throws {
+        let size = CGSize(width: 1180, height: 700), file = "src/main.kr"
+        try krakenShot(Self.cart, open: file, size: size, to: "kraken-callers") { editor in
+            self.inPage(editor, "agentman.front().setPosition({ lineNumber: 6, column: 5 }); agentman.run('agentman.callers')")
+            self.settle(1)
+        }
+        for dark in [true, false] {
+            try krakenShot(Self.cart, open: file, size: size, dark: dark, to: "kraken-types-\(dark ? "dark" : "light")") { editor in
+                self.inPage(editor, "agentman.configure({ hints: true })")
+                self.settle(0.6)
+            }
+        }
+        var wrong = Self.cart
+        wrong["kraken.toml"] = wrong["kraken.toml"]!.replacingOccurrences(of: "entry", with: "entri")
+        try krakenShot(wrong, open: file, size: size, only: true, to: "kraken-project") { editor in
+            editor.open("kraken.toml")
+            self.settle(1)
+            self.inPage(editor, "agentman.front().setPosition({ lineNumber: 4, column: 3 }); agentman.run('editor.action.marker.next')")
+        }
+    }
+
+    func testRenderEditorSettings() throws {
+        let world = try world(fresh: true)
+        for dark in [true, false] {
+            _ = try shoot(SettingsPageView(title: "General") { EditorSection() }.background(Palette.surface), size: CGSize(width: 640, height: 520), dark: dark, store: world.store, titled: false,
+                          to: try out.appendingPathComponent("editor-settings-\(dark ? "dark" : "light").png"))
+        }
     }
 
     func testRenderKrakenSettings() throws {

@@ -1209,6 +1209,7 @@ struct VoiceSection: View {
 struct EditorSection: View {
     @AppStorage("editorVim") private var vim = false
     @AppStorage(Autosave.key) private var autosaves = true
+    @AppStorage("editorHints") private var hints = false
     /// Which kinds of file Agentman opens, as macOS says: Finder can change
     /// it too, so it is read again whenever the page shows.
     @State private var opens: Set<FileHandlers.Kind> = []
@@ -1220,6 +1221,10 @@ struct EditorSection: View {
             SettingsRow(title: "Save automatically",
                         detail: "A second after you stop typing, and when you leave the file or the window.") {
                 Toggle("", isOn: $autosaves).toggleStyle(.appSwitch).labelsHidden()
+            }
+            SettingsRow(title: "Show types in the code",
+                        detail: "Types and argument names you didn’t write, in grey. Double-click a type to add it. When this is off, hold ⌃⌥ to see them.") {
+                Toggle("", isOn: $hints).toggleStyle(.appSwitch).labelsHidden()
             }
             SettingsRow(title: "Vim mode",
                         detail: "Enable Vim keybindings in the editor and file tree. Press ? in the tree for shortcuts.") {

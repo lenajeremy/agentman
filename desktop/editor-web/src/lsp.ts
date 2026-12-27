@@ -26,6 +26,7 @@ import {
   toRange,
 } from './convert'
 import { smaller } from './edits'
+import { list, nameFilesBy } from './places'
 import { languageFor } from './syntax'
 
 /** What the page around the client does for it. */
@@ -108,6 +109,7 @@ export function setup(page: Host) {
 /** Connects to `am serve`; files open already are resolved again. */
 export function connect(url: string, token: string, root: string) {
   folder = root
+  nameFilesBy(root)
   socket?.close()
   const ws = new WebSocket(`${url}?token=${encodeURIComponent(token)}`)
   socket = ws
@@ -198,6 +200,7 @@ export async function attach(model: monaco.editor.ITextModel) {
   const legend = session.caps?.semanticTokensProvider?.legend
   if (legend) legends.set(model.getLanguageId(), legend)
   if (session.caps) ensureActions(model.getLanguageId(), session.caps)
+  if (session.caps) ensureShapes(model.getLanguageId(), session.caps)
   session.open(model)
   session.report(model)
   showDiagnostics(model)
@@ -278,6 +281,7 @@ class Session {
       if (legend) for (const model of this.models) legends.set(model.getLanguageId(), legend)
       for (const model of this.models) {
         if (this.caps) ensureActions(model.getLanguageId(), this.caps)
+        if (this.caps) ensureShapes(model.getLanguageId(), this.caps)
         this.open(model)
       }
       tokensChanged.fire()
@@ -759,7 +763,7 @@ function ensureProviders(language: string) {
     releaseDocumentSemanticTokens() {},
   })
 
-  // Parameter names and inferred types, shown while ⌃⌥ is held.
+  // Parameter names and inferred types, shown always or while ⌃⌥ is held.
   L.registerInlayHintsProvider(language, {
     onDidChangeInlayHints: hintsChanged.event,
     async provideInlayHints(model, range, token) {
@@ -767,7 +771,10 @@ function ensureProviders(language: string) {
       if (!session) return { hints: [], dispose() {} }
       const result = await session.cancellable<any[] | null>('textDocument/inlayHint', { textDocument: doc(model), range: fromRange(range) }, token)
       return {
+        // Double-clicked, one with edits is written into the code.
         hints: (result ?? []).map((h) => ({
+          textEdits: (h.textEdits ?? []).map((e: LspTextEdit) => ({ range: toRange(e.range), text: e.newText })),
+          tooltip: h.textEdits?.length ? 'Double-click to write it in' : documentation(h.tooltip),
           position: toPosition(h.position),
           label: typeof h.label === 'string' ? h.label : h.label.map((part: any) => ({ label: part.value })),
           kind: h.kind,
@@ -797,6 +804,89 @@ function ensureProviders(language: string) {
     },
   })
 
+}
+
+const shaping = new Set<string>()
+
+/** What folds, and what a selection grows to, as the server knows the code
+ * rather than as its lines look. Added once the server can say: Monaco asks
+ * again when there is someone new to ask. */
+function ensureShapes(language: string, caps: Capabilities) {
+  if (shaping.has(language) || (!caps.foldingRangeProvider && !caps.selectionRangeProvider)) return
+  shaping.add(language)
+  monaco.languages.registerFoldingRangeProvider(language, {
+    async provideFoldingRanges(model, _context, token) {
+      const session = route(model, 'foldingRangeProvider')
+      if (!session) return null
+      const result = await session.cancellable<any[] | null>('textDocument/foldingRange', { textDocument: doc(model) }, token)
+      return result && result.map((r) => ({
+        start: r.startLine + 1, end: r.endLine + 1, kind: r.kind ? monaco.languages.FoldingRangeKind.fromValue(r.kind) : undefined,
+      }))
+    },
+  })
+  monaco.languages.registerSelectionRangeProvider(language, {
+    async provideSelectionRanges(model, positions, token) {
+      const session = route(model, 'selectionRangeProvider')
+      if (!session) return []
+      const result = await session.cancellable<any[] | null>('textDocument/selectionRange', { textDocument: doc(model), positions: positions.map(fromPosition) }, token)
+      return (result ?? []).map((innermost) => {
+        const ranges: monaco.languages.SelectionRange[] = []
+        for (let at = innermost; at; at = at.parent) ranges.push({ range: toRange(at.range) })
+        return ranges
+      })
+    },
+  })
+}
+
+// MARK: - Finding code
+
+export interface Found {
+  name: string
+  /** As LSP numbers them. */
+  kind: number
+  /** What it is in: a type, a module. */
+  container: string
+  path: string
+  line: number
+  column: number
+}
+
+/** The names in the project that match, from every language with a file open;
+ * null with no server to ask. */
+export async function symbols(query: string): Promise<Found[] | null> {
+  const ready = [...sessions.values()].filter((session) => session.ready && session.caps?.workspaceSymbolProvider)
+  if (!ready.length) return null
+  const lists = await Promise.all(ready.map((session) => session.request<any[] | null>('workspace/symbol', { query }).catch(() => null)))
+  const seen = new Set<string>()
+  return lists.flatMap((list) => (list ?? []).slice(0, 200)).flatMap((s) => {
+    const uri = monaco.Uri.parse(s.location.uri), start = s.location.range?.start ?? { line: 0, character: 0 }
+    const place = `${uri.fsPath}:${start.line}:${start.character}:${s.name}`
+    if (uri.scheme !== 'file' || seen.has(place)) return []
+    seen.add(place)
+    return [{ name: s.name, kind: s.kind, container: s.containerName ?? '', path: uri.fsPath, line: start.line + 1, column: start.character + 1 }]
+  })
+}
+
+/** Shows who calls the function at the cursor, in Monaco's own peek. */
+export async function callers(editor: monaco.editor.IStandaloneCodeEditor) {
+  const model = editor.getModel(), position = editor.getPosition()
+  if (!model || !position) return
+  const say = (text: string) => (editor.getContribution('editor.contrib.messageController') as unknown as { showMessage(text: string, at: monaco.IPosition): void } | null)?.showMessage(text, position)
+  const session = route(model, 'callHierarchyProvider')
+  if (!session) return say('Its language server can’t find callers')
+  try {
+    const items = await session.request<any[] | null>('textDocument/prepareCallHierarchy', at(model, position))
+    if (!items?.length) return say('Put the cursor on a function’s name')
+    const calls = await session.request<any[] | null>('callHierarchy/incomingCalls', { item: items[0] })
+    const places = (calls ?? []).flatMap((call) => call.fromRanges.map((range: LspRange) => ({ uri: call.from.uri, range })))
+    if (!places.length) return say(`Nothing calls ${items[0].name}`)
+    const found = await locations(places)
+    if (editor.getModel() !== model) return
+    editor.setPosition(position)
+    list(editor, 'Callers', found)
+  } catch {
+    say('Its language server didn’t answer')
+  }
 }
 
 const acting = new Set<string>()
