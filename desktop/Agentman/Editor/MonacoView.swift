@@ -103,6 +103,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     private var ready = false
     /// What the page has open, as it was last sent.
     private var opened: [UUID: MonacoView.Tab] = [:]
+    /// The files whose tests the page has marks for, or had.
+    private var marked: Set<UUID> = []
     /// The splits as the page last laid them out, and the one in front.
     private var layout: [UUID?] = []
     private var layoutFront = 0
@@ -281,6 +283,7 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
         for id in opened.keys where !ids.contains(id) {
             call("agentman.close(id)", ["id": id.uuidString])
             opened[id] = nil
+            marked.remove(id)
             layout = layout.map { $0 == id ? nil : $0 }
         }
         for tab in tabs {
@@ -303,7 +306,11 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                     call("agentman.saved(id)", ["id": tab.id.uuidString])
                 }
                 if was.base != tab.base { sendBase(document) }
-                if was.path != tab.path { opened[tab.id] = tab; showRun(of: document) }
+                if was.path != tab.path {
+                    opened[tab.id] = tab
+                    showRun(of: document)
+                    showTests(of: document)
+                }
             } else {
                 let doc: [String: Any] = [
                     "id": tab.id.uuidString, "uri": document.url.absoluteString, "text": document.text,
@@ -317,7 +324,10 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             }
             let isNew = opened[tab.id] == nil
             opened[tab.id] = tab
-            if isNew { showRun(of: document) }
+            if isNew {
+                showRun(of: document)
+                showTests(of: document)
+            }
         }
         defer { revealPending() }
         let wantedLayout = panes.map { pane in pane.flatMap { id in tabs.contains { $0.id == id } ? id : nil } }
@@ -352,6 +362,60 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
             "id": document.id.uuidString, "line": line ?? NSNull() as Any,
             "running": run?.isRunning == true, "output": run.flatMap(Self.output) ?? NSNull() as Any,
         ])
+    }
+
+    /// The tests in a file: a mark beside each, and why one failed.
+    func showTests(of document: EditorDocument) {
+        guard ready, opened[document.id] != nil, let store else { return }
+        let tests = document.tests
+        if tests.found.isEmpty, tests.problem == nil, !marked.contains(document.id) { return }
+        marked.insert(document.id)
+        call("agentman.setTests(id, shown)", ["id": document.id.uuidString, "shown": Self.shown(tests, agent: store.agentHere, dark: webView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)])
+    }
+
+    static func shown(_ tests: FileTests, agent: String?, dark: Bool) -> [String: Any] {
+        let list = tests.found.map { test -> [String: Any] in
+            let result = tests.results[test.name], waits = tests.waiting.contains(test.name)
+            return ["name": test.name, "line": test.line, "outdated": result?.outdated == true && !waits,
+                    "state": waits ? "waiting" : result.map { $0.passed ? "passed" : "failed" } ?? "new",
+                    "time": waits ? "" : result.map { FileTests.time($0.seconds) } ?? ""]
+        }
+        func place(_ place: TestResult.Place?) -> Any {
+            place.map { ["path": $0.path, "line": $0.line, "column": $0.column] as [String: Any] } ?? NSNull()
+        }
+        var failures = tests.failed.compactMap { test -> [String: Any]? in
+            guard let result = tests.results[test.name], !tests.closed.contains(result.id) else { return nil }
+            let line = tests.line(of: result) ?? test.line, first = result.places.first
+            // Its own line is the one above the card.
+            let isHere = first?.path == tests.path && result.places.count == 1
+            return ["id": result.id.uuidString, "key": test.name, "line": line, "washes": first != nil, "outdated": result.outdated,
+                    "message": result.message, "place": place(isHere ? nil : first), "output": result.output]
+        }
+        if let problem = tests.problem, !tests.closed.contains(problem.id) {
+            let isHere = problem.place?.path == tests.path
+            let line = isHere ? problem.place?.line : tests.found.first { $0.name == problem.name }?.line ?? tests.found.first?.line
+            failures.append(["id": problem.id.uuidString, "key": "", "line": line ?? 1, "washes": isHere, "outdated": problem.outdated,
+                             "message": problem.message, "place": place(isHere ? nil : problem.place), "output": problem.output])
+        }
+        return ["tests": list, "failures": failures, "stopping": tests.run?.stopping == true,
+                "agent": agent.map { ["name": AgentName.of($0), "icon": agentIcon($0, dark: dark)] } ?? NSNull() as Any]
+    }
+
+    private static var agentIcons: [String: String] = [:]
+
+    /// An agent's mark as the page can show it.
+    private static func agentIcon(_ kind: String, dark: Bool) -> String {
+        let key = "\(kind) \(dark)"
+        if let made = agentIcons[key] { return made }
+        var data: Data?
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            let renderer = ImageRenderer(content: AgentMark(kind: kind, size: 13).environment(\.colorScheme, dark ? .dark : .light))
+            renderer.scale = 3
+            data = renderer.cgImage.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        }
+        let made = data.map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
+        agentIcons[key] = made
+        return made
     }
 
     /// A run as the page shows it; nil once its output was cleared.
@@ -453,6 +517,7 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
         case "ready":
             ready = true
             opened = [:]
+            marked = []
             layout = []
             layoutFront = 0
             fontSize = 0
@@ -549,6 +614,23 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
                 }
                 guard let path = body["path"] as? String, let line = body["line"] as? Int else { return }
                 store.open(place: path, line: line, column: body["column"] as? Int ?? 1, from: document)
+            default: break
+            }
+        case "tests":
+            // A mark beside a test, or a button on a failure's card.
+            guard let document = document(body["id"]), let store else { return }
+            let card = (body["card"] as? String).flatMap(UUID.init(uuidString:))
+            switch body["action"] as? String {
+            case "run": store.runTests(document, only: body["name"] as? String)
+            case "stop": store.stopTests(document)
+            case "fix": if let card { store.fixTest(card, in: document) }
+            case "close":
+                guard let card else { return }
+                document.tests.close(card: card)
+                showTests(of: document)
+            case "open":
+                guard let path = body["path"] as? String, let line = body["line"] as? Int else { return }
+                store.open(place: path, line: line, column: body["column"] as? Int ?? 1, from: document, folder: document.tests.folder)
             default: break
             }
         case "log":
@@ -653,6 +735,8 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     private func sendTheme() {
         guard ready else { return }
         call("agentman.configure({ theme })", ["theme": EditorTheme.make(for: webView.effectiveAppearance)])
+        // An agent's mark is drawn in the theme's colours.
+        for document in store?.documents ?? [] where marked.contains(document.id) { showTests(of: document) }
     }
 
     // MARK: - The web view
@@ -892,6 +976,7 @@ enum EditorTheme {
                 "muted": hex(Color(light: 0x6E6E6E, dark: 0x8A8A8A)),
                 "error": hex(Palette.error),
                 "errorText": hex(Palette.errorText),
+                "passed": hex(Palette.ok),
             ]
             let ansi = (dark ? AgentmanTerminalView.dark : AgentmanTerminalView.light).map { String(format: "#%06X", $0) }
             theme = ["dark": dark, "colors": colors, "syntax": syntax, "run": run, "ansi": ansi]

@@ -212,6 +212,14 @@ enum FileRunner {
         return compiled(file.type == "c" ? "cc -Wall" : "c++ -std=c++20 -Wall", file, others: beside, line: main)
     }
 
+    /// How a Kraken file's tests are run: the command, without which of them,
+    /// the folder it is run in, and the file as it names it.
+    static func krakenTests(_ path: String, in root: URL) -> (command: String, folder: String, path: String) {
+        let folder = File(path: path, text: "", root: root).nearest([Kraken.projectFile]) ?? ""
+        let inside = File.inside(folder, path)
+        return ("\(Kraken.command(in: root, from: folder)) test \(word(inside))", folder, inside)
+    }
+
     private static func kraken(_ file: File) -> Found? {
         guard let main = file.line(#/^(pub\s+)?fn\s+main\s*\(/#) else { return nil }
         guard let project = file.nearest([Kraken.projectFile]) else {

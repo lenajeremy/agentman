@@ -190,8 +190,15 @@ final class EditorStore {
         /// What the agent reads: where the lines are, and the lines.
         let text: String
         let edit: Bool
+        /// The start of the message, when it isn't the usual one.
+        var ask: String?
     }
     var linesForAgent: LinesForAgent?
+    /// The kind of agent they would go to: the one shown beside the code, or
+    /// the one working in the folder.
+    var agentHere: String? {
+        didSet { if agentHere != oldValue { for document in documents where !document.tests.found.isEmpty { monaco?.showTests(of: document) } } }
+    }
     /// A file to ask the agent beside the code about, on its way there.
     var fileForAgent: String?
 
@@ -711,6 +718,7 @@ final class EditorStore {
         // Its edits were saved, or dropped by the user.
         document.onEdit = nil
         document.autosave?.cancel()
+        document.tests.end()
         if !document.readOnly {
             closedTabs.removeAll { $0 == document.path }
             closedTabs.append(document.path)
@@ -1137,6 +1145,9 @@ final class EditorStore {
 
     // MARK: - Running a file
 
+    /// The tests that wait for the last ones to be gone, by their file.
+    @ObservationIgnored var startingTests: [UUID: UUID] = [:]
+
     /// The runs of files, whose output shows under their code. The terminal
     /// panel has one only once it is asked for there.
     private(set) var fileRuns: [String: TerminalSession] = [:]
@@ -1146,7 +1157,8 @@ final class EditorStore {
 
     /// The file ▶ and ⌘R run: the one in front, while its code is.
     var runnableFile: EditorDocument? {
-        guard reviewPath == nil, workspaceTab == nil, let active, active.kind == .text, active.runnable != nil else { return nil }
+        guard reviewPath == nil, workspaceTab == nil, let active, active.kind == .text,
+              active.runnable != nil || !active.tests.found.isEmpty else { return nil }
         return active
     }
 
@@ -1156,7 +1168,9 @@ final class EditorStore {
     func runFile(_ document: EditorDocument) async -> Bool {
         // As it is now: `main` may have been typed a moment ago.
         await updateRunnable(document)
-        guard let found = document.runnable, documents.contains(where: { $0.id == document.id }) else { return false }
+        guard documents.contains(where: { $0.id == document.id }) else { return false }
+        // With no `main`, its tests are what there is to run.
+        guard let found = document.runnable else { return runTests(document) }
         if document.previewing { document.previewing = false }
         run(found.command)
         return true
@@ -1196,8 +1210,11 @@ final class EditorStore {
     func updateRunnable(_ document: EditorDocument) async {
         let (path, text, root) = (document.path, document.text, root)
         let can = document.kind == .text && !document.readOnly
-        let found = can ? await Task.detached(priority: .userInitiated) { FileRunner.find(path, text: text, in: root) }.value : nil
+        let (found, tests) = can ? await Task.detached(priority: .userInitiated) {
+            (FileRunner.find(path, text: text, in: root), Kraken.isCode(path) ? KrakenTestFinder.find(in: text) : [])
+        }.value : (nil, [])
         guard document.path == path else { return }
+        if document.text == text, document.tests.look(at: tests) { monaco?.showTests(of: document) }
         let changed = document.runnable != found
         if changed { document.runnable = found }
         // One whose file was closed or renamed has nowhere to show.
@@ -1206,8 +1223,8 @@ final class EditorStore {
     }
 
     /// Opens a place a program named in its output: "main.go:12:3".
-    func open(place path: String, line: Int, column: Int, from document: EditorDocument) {
-        let folder = run(of: document)?.command.folder ?? ""
+    func open(place path: String, line: Int, column: Int, from document: EditorDocument, folder: String? = nil) {
+        let folder = folder ?? run(of: document)?.command.folder ?? ""
         let places = path.hasPrefix("/") ? [URL(fileURLWithPath: path)] : [
             root.appendingPathComponent(folder), root, document.url.deletingLastPathComponent(),
         ].map { $0.appendingPathComponent(path).standardizedFileURL }
@@ -1240,7 +1257,7 @@ final class EditorStore {
 
     /// Saves what a command is about to read. A file that also changed on
     /// disk is left for the user to settle: saving would lose the other's.
-    private func saveForRunning() {
+    func saveForRunning() {
         for document in documents where document.isDirty && !document.readOnly && !document.changedOnDisk && !document.deletedOnDisk {
             document.save()
         }
@@ -1250,6 +1267,7 @@ final class EditorStore {
     /// crosses go.
     func codeChanged() {
         for session in terminals + Array(fileRuns.values) { session.run?.codeChanged() }
+        for document in documents where document.tests.codeChanged() { monaco?.showTests(of: document) }
     }
 
     func closeTerminal(_ session: TerminalSession) {
@@ -1386,9 +1404,15 @@ final class EditorStore {
                 if names.contains(where: CommandFinder.reads) { Task { await commands.refresh() } }
                 changeStamps = stamps
                 changeRevision += 1
-                if edited { ended.filter(\.settled).forEach { $0.codeChanged() } }
+                if edited {
+                    ended.filter(\.settled).forEach { $0.codeChanged() }
+                    for document in documents where document.tests.run?.settled == true {
+                        if document.tests.codeChanged() { monaco?.showTests(of: document) }
+                    }
+                }
             }
             ended.forEach { $0.settled = true }
+            for document in documents where !document.tests.isRunning { document.tests.run?.settled = true }
             if parsed.untrackedFolders != untrackedFolders { untrackedFolders = parsed.untrackedFolders }
             let folders = parsed.changedFolders
             if folders != changedFolders { changedFolders = folders }

@@ -10,6 +10,7 @@
 import * as monaco from 'monaco-core'
 import * as gitdiff from './gitdiff'
 import * as output from './output'
+import * as tests from './tests'
 import { closeBlocks } from './quotes'
 import * as lsp from './lsp'
 import * as syntax from './syntax'
@@ -160,6 +161,7 @@ function makePane(): Pane {
   created.onContextMenu((e) => contextMenu(pane, e))
   gitdiff.install(created)
   output.install(created, post)
+  tests.install(created, post)
   closeBlocks(created)
   title.addEventListener('mousedown', (e) => {
     e.preventDefault()
@@ -564,6 +566,7 @@ const agentman = {
     lsp.detach(open.model)
     gitdiff.detach(open.model)
     output.detach(open.model)
+    tests.detach(open.model)
     open.model.dispose()
     docs.delete(id)
   },
@@ -612,6 +615,12 @@ const agentman = {
   setRun(id: string, line: number | null, running: boolean, shown: output.Output | null) {
     const open = docs.get(id)
     if (open) output.set(open.model, id, line, running, shown)
+  },
+
+  /** The tests in a file, how each went, and what went wrong. */
+  setTests(id: string, shown: tests.Shown) {
+    const open = docs.get(id)
+    if (open) tests.set(open.model, id, shown)
   },
 
   setOptions(id: string, tabSize: number, insertSpaces: boolean) {

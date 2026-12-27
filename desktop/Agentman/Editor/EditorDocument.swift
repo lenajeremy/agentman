@@ -35,6 +35,8 @@ final class EditorDocument: Identifiable {
     /// Counts changes to the text, however they came.
     private(set) var edits = 0
     private(set) var saved = ""
+    /// The tests in it, and how they went.
+    let tests = FileTests()
     /// How to run it by itself, when it can be.
     var runnable: FileRun?
     /// Bumped whenever the text is replaced from outside the text view, by a

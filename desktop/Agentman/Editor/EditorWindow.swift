@@ -629,16 +629,18 @@ private struct RunFileButton: View {
     @State private var stops: UUID?
 
     var body: some View {
-        let run = store.run(of: document)
+        // With no `main`, it runs the tests.
+        let tests = document.runnable == nil
+        let run = tests ? document.tests.run : store.run(of: document)
         let running = run?.isRunning == true ? run?.id : nil
         Group {
             if let running, stops == running {
-                Button { store.stopFile(document) } label: { StopSquare(size: 10).opacity(run?.stopping == false ? 1 : 0.45) }
+                Button { if tests { store.stopTests(document) } else { store.stopFile(document) } } label: { StopSquare(size: 10).opacity(run?.stopping == false ? 1 : 0.45) }
                     .buttonStyle(SideButtonStyle(width: 28))
                     .help("Stop \(document.name)")
                     .accessibilityLabel("Stop \(document.name)")
             } else {
-                SideButton(.play, help: "Run \(document.name) (⌘R)", width: 28) { Task { await store.runFile(document) } }
+                SideButton(.play, help: tests ? "Run the tests in \(document.name) (⌘R)" : "Run \(document.name) (⌘R)", width: 28) { Task { await store.runFile(document) } }
             }
         }
         .task(id: running) {
@@ -807,6 +809,60 @@ private struct OpenTabEdge: Shape {
     }
 }
 
+/// How the tests in a file stand, and the button that runs them all.
+struct TestsBar: View {
+    let store: EditorStore
+    let document: EditorDocument
+    let tight: Bool
+
+    var body: some View {
+        let tests = document.tests, failed = tests.failed.count, passed = tests.passed
+        HStack(spacing: 10) {
+            if tests.isRunning {
+                let count = tests.waiting.count
+                Text(tests.run?.stopping == true ? "Stopping…" : count == 1 ? "Running 1 test…" : "Running \(count) tests…")
+                    .foregroundStyle(Palette.muted)
+                    .monospacedDigit()
+            } else {
+                if failed > 0 {
+                    Button("\(failed) failed") { store.showFailure(in: document) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Palette.errorText)
+                        .help("Go to the test that failed")
+                }
+                if passed > 0, failed == 0 || !tight { Text("\(passed) passed").foregroundStyle(failed > 0 ? Palette.muted : Palette.textSecondary) }
+            }
+            if tests.isRunning {
+                Button("Stop") { store.stopTests(document) }
+                    .buttonStyle(EditorButtonStyle())
+                    .disabled(tests.run?.stopping == true)
+                    .help("Stop the tests")
+            } else {
+                Button("Run Tests") { store.runTests(document) }
+                    .buttonStyle(EditorButtonStyle())
+                    .help("Run the tests in \(document.name) (⌘U)")
+            }
+        }
+        .font(Fonts.sans(12))
+        .padding(.leading, 4)
+    }
+}
+
+/// Keeps up with which agent a failed test would go to, apart from the views
+/// so that an agent at work redraws none of them.
+private struct AgentHereWatch: View {
+    @Environment(AgentsStore.self) private var agents
+    let store: EditorStore
+
+    var body: some View {
+        var here: Session?
+        if store.showAgentPanel, case .agent(let id) = store.panelRoute { here = agents.session(id) }
+        let kind = (here ?? AgentPanel.agent(for: store.root.path, in: agents.sessions))?.kind
+        return Color.clear.frame(width: 0, height: 0)
+            .onChange(of: kind, initial: true) { _, kind in store.agentHere = kind }
+    }
+}
+
 /// The bar above the code: who changed the file last, a Markdown file's
 /// preview, and Save and Revert while it has edits.
 private struct PathBar: View {
@@ -839,6 +895,7 @@ private struct PathBar: View {
                     .buttonStyle(EditorButtonStyle())
                     .help(who)
             }
+            if !document.tests.found.isEmpty { TestsBar(store: store, document: document, tight: tight) }
             if document.readOnly {
                 Text("Read only")
                     .font(Fonts.sans(12))
@@ -937,6 +994,7 @@ private struct EditorPanes: View {
                 ForEach(store.documents.filter { document in store.panes.contains { $0 == document.id } }) {
                     RunnableWatch(store: store, document: $0)
                 }
+                AgentHereWatch(store: store)
             }
         }
     }
@@ -1786,6 +1844,18 @@ struct EditorCommands: Commands {
                 }
             }
             .keyboardShortcut("r", modifiers: .command)
+            .disabled(editor == nil)
+            Button("Run Tests in This File") {
+                guard let editor, NSApp.currentEvent?.isRepeat != true else { return }
+                guard let file = editor.runnableFile, editor.runTests(file) else { return NSSound.beep() }
+            }
+            .keyboardShortcut("u", modifiers: .command)
+            .disabled(editor == nil)
+            Button("Run Test at Cursor") {
+                guard let editor, NSApp.currentEvent?.isRepeat != true else { return }
+                guard let file = editor.runnableFile, let test = editor.testAtCursor(file), editor.runTests(file, only: test.name) else { return NSSound.beep() }
+            }
+            .keyboardShortcut("u", modifiers: [.command, .option])
             .disabled(editor == nil)
             Divider()
             Button("Toggle Markdown Preview") { editor?.togglePreview() }
