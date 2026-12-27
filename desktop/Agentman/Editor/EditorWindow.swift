@@ -1742,6 +1742,8 @@ struct FindName: View {
     @State private var found: [ProjectSymbol] = []
     @State private var status: String?
     @State private var search: Task<Void, Never>?
+    /// What the names found are for.
+    @State private var answered = ""
 
     var body: some View {
         PaletteView(
@@ -1754,6 +1756,7 @@ struct FindName: View {
             dismiss: { store.quickSymbols = nil },
             typed: look,
             status: found.isEmpty ? status : nil,
+            found: { Self.words($0) == answered },
             query: begun
         )
         .onDisappear { search?.cancel() }
@@ -1765,11 +1768,14 @@ struct FindName: View {
                            fileIcon: FileIcon.asset(inside), status: symbol.word)
     }
 
+    private static func words(_ typed: String) -> String { typed.trimmingCharacters(in: .whitespaces) }
+
     private func look(_ typed: String) {
         search?.cancel()
-        let query = typed.trimmingCharacters(in: .whitespaces)
+        let query = Self.words(typed)
         guard !query.isEmpty else {
             found = []
+            answered = ""
             status = nil
             return
         }
@@ -1781,6 +1787,7 @@ struct FindName: View {
             let answer = await store.monaco?.symbols(query)
             guard !Task.isCancelled else { return }
             found = Self.ranked(answer ?? [], query)
+            answered = query
             status = answer == nil ? "Open a code file first: its language server finds the names" : "No name like “\(query)”"
         }
     }

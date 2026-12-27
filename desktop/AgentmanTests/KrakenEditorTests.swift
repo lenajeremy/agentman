@@ -300,6 +300,23 @@ final class KrakenEditorTests: EditorPageCase {
         XCTAssertEqual(try search()?.count, 2, "open again, it answers again")
     }
 
+    /// Return pressed before the names for what was typed are in waits for
+    /// them: it used to open the last search's.
+    func testReturnWaitsForTheNamesOfWhatWasTyped() throws {
+        _ = try shop()
+        editor.quickSymbols = "total"
+        settle(1.5)
+        var field: NSTextView?
+        wait("the box") { field = self.window.firstResponder as? NSTextView; return field?.isFieldEditor == true }
+        field?.selectAll(nil)
+        field?.insertText("eachOther", replacementRange: field?.selectedRange() ?? NSRange())
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                          context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        XCTAssertNotNil(editor.quickSymbols, "it waits")
+        wait("the name typed, not the last") { self.editor.active?.path == "prices.kr" && self.editor.active?.line == 5 }
+        XCTAssertNil(editor.quickSymbols)
+    }
+
     /// Every command in the app's menus is one the page can run: Monaco has
     /// moved some before, and theirs did nothing.
     func testEveryMenuCommandIsThere() throws {
