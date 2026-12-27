@@ -286,7 +286,9 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
         switch (event.keyCode, event.modifierFlags.intersection([.command, .option, .control, .shift])) {
         case (left, .command): return start
         case (right, .command): return end
-        case (delete, .command): return [0x15]
+        // ⌃U clears the whole line in zsh, but in bash only what is before
+        // the cursor, so the cursor goes to the end first.
+        case (delete, .command): return atPrompt ? [0x05, 0x15] : [0x15]
         case (home, []) where atPrompt: return start
         case (endKey, []) where atPrompt: return end
         default: return nil

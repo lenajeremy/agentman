@@ -91,6 +91,18 @@ final class TerminalKeysTests: XCTestCase {
         shows("> new")
     }
 
+    // bash's ⌃U clears only what is before the cursor.
+    func testClearingALineInBashTakesAllOfIt() throws {
+        open(["/usr/bin/env", "PS1=> ", "/bin/bash", "--norc", "--noprofile", "-i"])
+        shows(">")
+        session.view.send(txt: "one two")
+        shows("> one two")
+        try press(.home)
+        try press(.delete, .command)
+        session.view.send(txt: "new")
+        shows("> new")
+    }
+
     // `cat` stands in for a program with the whole screen: the pty shows
     // what reaches it. It gets the keys themselves.
     func testAProgramWithTheWholeScreenGetsTheRealKeys() throws {
