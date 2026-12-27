@@ -436,7 +436,7 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     @objc private func runMenuAction(_ item: NSMenuItem) {
         guard let action = item.representedObject as? String else { return }
-        run(action)
+        if action == "agentman.fixProblems" { Task { await store?.fixProblems() } } else { run(action) }
     }
 
     // MARK: - The page's messages

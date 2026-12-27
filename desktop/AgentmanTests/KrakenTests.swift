@@ -31,6 +31,33 @@ final class KrakenTests: XCTestCase {
         XCTAssertEqual(Kraken.compiler(in: root, environment: nil, home: home)?.path, root.path + "/target/release/kraken")
     }
 
+    func testWhatTheLinterSaidIsRead() {
+        XCTAssertEqual(Kraken.read("src/main.kr:1:1 …\n\nfixed 1 problem\n0 errors, 1 warning\n", status: 0), .fixed(1))
+        XCTAssertEqual(Kraken.read("fixed 12 problems\n2 errors, 0 warnings", status: 1), .fixed(12))
+        XCTAssertEqual(Kraken.read("0 errors, 2 warnings", status: 0), .nothing(errors: false))
+        XCTAssertEqual(Kraken.read("", status: 0), .nothing(errors: false))
+        XCTAssertEqual(Kraken.read("error: …\n1 error, 0 warnings", status: 1), .nothing(errors: true))
+        XCTAssertEqual(Kraken.read("print(\"fixed 3 problems\")\n0 errors, 1 warning", status: 0), .nothing(errors: false), "the code it shows is not what it says")
+        XCTAssertEqual(Kraken.read("\nerror: unknown flag --fix\nusage", status: 2), .failed("error: unknown flag --fix"))
+        XCTAssertEqual(Kraken.Fixed.fixed(1).words, "Fixed 1 problem")
+        XCTAssertEqual(Kraken.Fixed.fixed(3).words, "Fixed 3 problems")
+    }
+
+    func testTheRealLinterRepairsTheFileOnly() async throws {
+        guard let compiler = Kraken.compiler(in: root) else { throw XCTSkip("No Kraken here") }
+        let file = root.appendingPathComponent("it's a file.kr")
+        try Data("import \"std/fs\"\n\nfn main() {\n    print(1)\n}\n".utf8).write(to: file)
+        let first = await Kraken.fix(file, in: root, environment: ["PATH": compiler.deletingLastPathComponent().path])
+        XCTAssertEqual(first, .fixed(1))
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("import"))
+        let again = await Kraken.fix(file, in: root, environment: nil)
+        XCTAssertEqual(again, .nothing(errors: false))
+        try Data("fn main( {\n".utf8).write(to: file)
+        let broken = await Kraken.fix(file, in: root, environment: nil)
+        XCTAssertEqual(broken, .nothing(errors: true))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "fn main( {\n")
+    }
+
     func testFormattingIsOnUntilTurnedOffAndSortingIsOffUntilTurnedOn() {
         let kept = [Kraken.formatKey, Kraken.importsKey].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         defer { for (key, value) in kept { UserDefaults.standard.set(value, forKey: key) } }

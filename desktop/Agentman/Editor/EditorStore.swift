@@ -799,6 +799,23 @@ final class EditorStore {
         }
     }
 
+    /// Repairs what Kraken's linter can repair safely in the file in front:
+    /// saved first, as the compiler reads it from disk.
+    func fixProblems() async {
+        guard let document = active, Kraken.isCode(document.path), !document.readOnly, !fixing else { return }
+        guard !document.changedOnDisk, !document.deletedOnDisk, document.save() else {
+            document.sayNotFixed()
+            return
+        }
+        fixing = true
+        defer { fixing = false }
+        let root = root
+        let environment = await UserEnvironment.values(in: root, shell: TerminalSession.shell)
+        let outcome = await Kraken.fix(document.url, in: root, environment: environment)
+        document.checkDisk()
+        flash(outcome.words)
+    }
+
     /// Vim's `:` commands that are the editor's: `:w`, `:q`, `:wq`, `:q!`,
     /// `:wa`, `:qa`, `:e path` and `:Ex`.
     func vimCommand(_ name: String, path: String? = nil) {
@@ -1282,6 +1299,9 @@ final class EditorStore {
         Clipboard.copy(text)
         flash("Copied \(what)")
     }
+
+    /// While Kraken's linter is repairing a file.
+    private(set) var fixing = false
 
     func flash(_ text: String) {
         notice = text

@@ -407,6 +407,7 @@ const menuActions: { id: string; title?: string }[] = [
   { id: 'editor.action.formatDocument', title: 'Format Document' },
   { id: 'editor.action.organizeImports', title: 'Sort Imports' },
   { id: 'editor.action.quickFix', title: 'Quick Fix…' },
+  { id: 'agentman.fixProblems', title: 'Fix Lint Warnings' },
   { id: '-' },
   { id: 'cut', title: 'Cut' },
   { id: 'copy', title: 'Copy' },
@@ -435,6 +436,11 @@ function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
       const empty = (editor.getSelection()?.isEmpty() ?? true)
       const readOnly = editor.getOption(monaco.editor.EditorOption.readOnly)
       items.push({ ...item, enabled: item.id === 'copy' ? !empty : !readOnly && (item.id === 'paste' || !empty) })
+      continue
+    }
+    if (item.id === 'agentman.fixProblems') {
+      // Kraken's own linter does it, from Swift.
+      if (model.getLanguageId() === 'kraken' && !editor.getOption(monaco.editor.EditorOption.readOnly)) items.push({ ...item, enabled: true })
       continue
     }
     const action = editor.getAction(item.id)

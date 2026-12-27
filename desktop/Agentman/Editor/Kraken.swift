@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the editor does for Kraken beyond what its language server gives any
-/// editor: a file put in order when it is saved.
+/// editor: a file put in order when it is saved, and `kraken lint --fix`.
 enum Kraken {
     static let formatKey = "krakenFormatOnSave"
     static let importsKey = "krakenSortImportsOnSave"
@@ -33,5 +33,42 @@ enum Kraken {
         if compiler(in: home) != nil { return true }
         let environment = await UserEnvironment.values(in: home, shell: TerminalSession.shell)
         return compiler(in: home, environment: environment) != nil
+    }
+
+    // MARK: - Fixing what the linter can
+
+    /// How `kraken lint --fix` went for a file.
+    enum Fixed: Equatable, Sendable {
+        case fixed(Int)
+        /// It ran, and left the file as it was: with mistakes, or not.
+        case nothing(errors: Bool)
+        case failed(String)
+
+        var words: String {
+            switch self {
+            case .fixed(1): "Fixed 1 problem"
+            case .fixed(let count): "Fixed \(count) problems"
+            case .nothing(errors: true): "Nothing Kraken can fix by itself. Fix the errors first."
+            case .nothing(errors: false): "Nothing Kraken can fix by itself"
+            case .failed(let why): why
+            }
+        }
+    }
+
+    /// Repairs what is safe to repair in a file, on disk.
+    static func fix(_ file: URL, in root: URL, environment: [String: String]?) async -> Fixed {
+        guard let compiler = compiler(in: root, environment: environment) else { return .failed("The kraken compiler isn’t on this Mac") }
+        let output = Subprocess.Collected()
+        let exit = await Subprocess.run(compiler.path, ["lint", "--fix", file.path], timeout: 60) { output.add($0) }
+        return read(output.text + "\n" + exit.error, status: exit.status)
+    }
+
+    /// Reads what `kraken lint --fix` said: "fixed 2 problems", and the count
+    /// of what is left.
+    static func read(_ said: String, status: Int32) -> Fixed {
+        if let match = said.firstMatch(of: #/(?m)^fixed (\d+) problems?$/#), let count = Int(match.1), count > 0 { return .fixed(count) }
+        if said.firstMatch(of: #/(?m)^(\d+) errors?, \d+ warnings?$/#) != nil || status == 0 { return .nothing(errors: status != 0) }
+        let first = said.split(separator: "\n").first.map(String.init) ?? "kraken lint stopped"
+        return .failed(first)
     }
 }

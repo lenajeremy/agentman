@@ -249,6 +249,14 @@ final class EditorDocument: Identifiable {
             : "\(name) wasn't run. It changed on disk while you were editing it: choose which version to keep, then run it."
     }
 
+    /// Asked to be repaired, but what is on disk is not what is here.
+    func sayNotFixed() {
+        guard problem == nil else { return }
+        problem = deletedOnDisk
+            ? "Nothing in \(name) was fixed. It was deleted on disk: save it to put it back, then try again."
+            : "Nothing in \(name) was fixed. It changed on disk while you were editing it: choose which version to keep, then try again."
+    }
+
     /// Looks at the file on disk: one without unsaved edits follows it,
     /// one with them says it changed.
     func checkDisk() {

@@ -118,6 +118,20 @@ final class KrakenEditorTests: EditorPageCase {
         XCTAssertTrue(onDisk(document).contains("let a = 1"), onDisk(document))
     }
 
+    func testFixRepairsWhatTheLinterCan() throws {
+        let document = try edit("import \"std/fs\"\n\nfn main() {\n    let mut count = 2\n    print(count)\n}\n")
+        wait("its warnings") { document.problems.warnings > 0 }
+        insert("// a\n")
+        Task { await editor.fixProblems() }
+        wait("the fix") { !document.text.contains("import") && self.editor.notice?.hasPrefix("Fixed") == true }
+        XCTAssertTrue(document.text.hasPrefix("// a\n"), "what was typed is saved first")
+        XCTAssertEqual(document.text, onDisk(document))
+        XCTAssertFalse(document.isDirty)
+        wait("the warnings go") { document.problems.warnings == (document.text.contains("mut") ? 1 : 0) }
+        page("agentman.front().trigger('t', 'undo')")
+        wait("it can be undone") { document.text.contains("import") }
+    }
+
     func testNewLinesAreIndentedAndCommentsGoOn() throws {
         UserDefaults.standard.set(false, forKey: Kraken.formatKey)
         let document = try edit("\n", runs: false)

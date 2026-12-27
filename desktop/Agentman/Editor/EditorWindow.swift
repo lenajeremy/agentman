@@ -1309,6 +1309,12 @@ private struct StatusBar: View {
             }
             if let code {
                 ProblemCount(store: store, problems: code.problems)
+                if Kraken.isCode(code.path), !code.readOnly, code.problems.warnings > 0 || store.fixing {
+                    Button(store.fixing ? "Fixing…" : "Fix") { Task { await store.fixProblems() } }
+                        .buttonStyle(StatusButtonStyle(filled: true))
+                        .disabled(store.fixing)
+                        .help("Fix the warnings Kraken can repair safely (kraken lint --fix)")
+                }
             }
             if let notice = store.notice {
                 Text(notice)
@@ -1360,20 +1366,30 @@ private struct StatusBar: View {
 
 /// Something in the status bar that can be clicked: lit under the pointer.
 private struct StatusButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    /// Something to do, rather than something to know: seen as a button.
+    var filled = false
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, filled: filled) }
 
     private struct Face: View {
         let configuration: Configuration
+        let filled: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .foregroundStyle(hovering && enabled ? Palette.text : Palette.muted)
+                .foregroundStyle((hovering || filled) && enabled ? Palette.text : Palette.muted)
                 .lineLimit(1)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, filled ? 8 : 5)
                 .frame(height: 18)
-                .background(hovering && enabled ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(hovering && enabled || filled ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay {
+                    if filled {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(hovering && enabled ? Palette.muted.opacity(0.5) : EditorInk.line, lineWidth: 1)
+                    }
+                }
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
         }
@@ -1805,6 +1821,8 @@ struct EditorCommands: Commands {
                 .disabled(editor == nil)
             Button("Sort Imports") { perform("editor.action.organizeImports") { _ in } }
                 .disabled(editor == nil)
+            Button("Fix Lint Warnings") { Task { await editor?.fixProblems() } }
+                .disabled(editor?.active.map { Kraken.isCode($0.path) && !$0.readOnly } != true)
             Button("Go to Symbol…") { perform("editor.action.quickOutline") { _ in } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 .disabled(editor == nil)
