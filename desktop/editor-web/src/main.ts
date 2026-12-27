@@ -416,6 +416,13 @@ const menuActions: { id: string; title?: string }[] = [
   { id: 'editor.action.commentLine', title: 'Comment Lines' },
 ]
 
+/** The ones only a language server can answer, and what it has to offer.
+ * Monaco's own answer to whether they can be used is for others to ask. */
+const asked: Record<string, string> = {
+  'editor.action.revealDefinition': 'definitionProvider',
+  'editor.action.goToReferences': 'referencesProvider',
+}
+
 document.addEventListener('contextmenu', (e) => e.preventDefault(), true)
 
 function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
@@ -441,6 +448,11 @@ function contextMenu(pane: Pane, e: monaco.editor.IEditorMouseEvent) {
     if (item.id === 'agentman.fixProblems') {
       // Kraken's own linter does it, from Swift.
       if (model.getLanguageId() === 'kraken' && !editor.getOption(monaco.editor.EditorOption.readOnly)) items.push({ ...item, enabled: true })
+      continue
+    }
+    const needs = asked[item.id]
+    if (needs) {
+      if (lsp.offers(model, needs)) items.push({ ...item, enabled: true })
       continue
     }
     const action = editor.getAction(item.id)
@@ -696,7 +708,10 @@ const agentman = {
 
   run(action: string) {
     editor.focus()
-    void editor.getAction(action)?.run()
+    const own = editor.getAction(action)
+    if (own) void own.run()
+    // Monaco keeps the ones that go somewhere apart from an editor's own.
+    else editor.trigger('menu', action, null)
   },
 
   /** The split with the keyboard, for the app's tests to type in. */

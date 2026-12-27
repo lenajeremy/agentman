@@ -556,6 +556,11 @@ async function locations(result: any): Promise<monaco.languages.Location[] | mon
 
 // MARK: - Monaco's providers
 
+/** Whether a file's server has a feature, and is ready. */
+export function offers(model: monaco.editor.ITextModel, capability: string): boolean {
+  return route(model, capability) !== null
+}
+
 /** The ready session for a model, if its server offers a feature. */
 function route(model: monaco.editor.ITextModel, capability: string): Session | null {
   const session = attached.get(model)
