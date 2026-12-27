@@ -39,10 +39,15 @@ struct PaletteView: View {
     var typed: ((String) -> Void)? = nil
     /// Under the rows, or instead of them: "Searching…", "12 results".
     var status: String? = nil
+    /// Whether the rows are for this yet, or still for what was typed
+    /// before. Return waits for the new ones, and takes the first.
+    var found: (String) -> Bool = { _ in true }
     /// ⌘Return: what was typed, used another way (a new task with it).
     var commandSubmit: ((String) -> Void)? = nil
     @State var query = ""
     @State private var selection = PaletteSelection()
+    /// What was typed when Return was pressed, while its rows are looked for.
+    @State private var returned: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -61,6 +66,7 @@ struct PaletteView: View {
                         .font(Fonts.sans(15))
                         .focused($focused)
                         .onSubmit {
+                            guard found(query) else { return returned = query }
                             if items.indices.contains(selection.index) { choose(items[selection.index]) }
                         }
                         .onKeyPress(.downArrow) {
@@ -164,6 +170,11 @@ struct PaletteView: View {
             selection.index = 0
             selection.scrollTick += 1
             typed?(query)
+        }
+        .onChange(of: found(query)) { _, found in
+            guard found, let asked = returned else { return }
+            returned = nil
+            if asked == query, let first = items.first { choose(first) }
         }
     }
 

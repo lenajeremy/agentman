@@ -213,7 +213,7 @@ final class MarkdownTextTests: XCTestCase {
     }
 
     func testKrakenCodeInAReplyIsColoured() throws {
-        let code = "// Adds up ages.\nfn total(users: &[User]) -> int fails &str {\n    arena { sum += users[0].age }\n    fail \"nobody\"\n}"
+        let code = "// Adds up ages.\npub fn total(users: &[User]) -> int fails str {\n    for user in users { sum += user.age }\n    fail \"nobody\"\n}\ntest \"adds\" { print(f\"is {limit(3)} {{x}}\") }\nlet test = from.trait"
         for language in ["kraken", "kr", "Kraken title=main.kr"] {
             let text = MarkdownCodeText.coloured(code, language: language)
             let plain = text.string as NSString
@@ -221,7 +221,7 @@ final class MarkdownTextTests: XCTestCase {
                 try Self.rgb(XCTUnwrap(text.attribute(.foregroundColor, at: plain.range(of: word).location, effectiveRange: nil) as? NSColor))
             }
             XCTAssertEqual(try colour(of: "// Adds"), Self.rgb(CodeHighlighter.color(.comment)), language)
-            for keyword in ["fn", "fails", "arena", "fail \""] {
+            for keyword in ["pub", "fn", "fails", "for", "fail \"", "test \"", "{limit", "let"] {
                 XCTAssertEqual(try colour(of: keyword), Self.rgb(CodeHighlighter.color(.keyword)), "\(language): \(keyword)")
             }
             XCTAssertEqual(try colour(of: "total"), Self.rgb(CodeHighlighter.color(.function)), language)
@@ -229,7 +229,14 @@ final class MarkdownTextTests: XCTestCase {
                 XCTAssertEqual(try colour(of: type), Self.rgb(CodeHighlighter.color(.type)), "\(language): \(type)")
             }
             XCTAssertEqual(try colour(of: "age }"), Self.rgb(CodeHighlighter.color(.property)), language)
-            XCTAssertEqual(try colour(of: "\"nobody\""), Self.rgb(CodeHighlighter.color(.string)), language)
+            for string in ["\"nobody\"", "\"adds\"", "f\"is", " {{x}}"] {
+                XCTAssertEqual(try colour(of: string), Self.rgb(CodeHighlighter.color(.string)), "\(language): \(string)")
+            }
+            XCTAssertEqual(try colour(of: "limit"), Self.rgb(CodeHighlighter.color(.function)), "\(language): a call inside text")
+            XCTAssertEqual(try colour(of: "3)"), Self.rgb(CodeHighlighter.color(.number)), language)
+            for name in ["test =", "from."] {
+                XCTAssertEqual(try colour(of: name), Self.rgb(NSColor(Palette.text)), "\(language): \(name) is a name here")
+            }
         }
     }
 

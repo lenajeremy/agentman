@@ -649,6 +649,7 @@ enum FileIconMap {
         "jest.setup.ts": "jest",
         "jest.teardown.js": "jest",
         "kbuild": "makefile",
+        "kraken.toml": "kraken",
         "licence": "license",
         "licence-agpl": "license",
         "licence-apache": "license",

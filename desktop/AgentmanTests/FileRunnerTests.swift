@@ -12,6 +12,11 @@ final class FileRunnerTests: XCTestCase {
 
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
+    private func program(_ path: String) throws {
+        try write(path, "#!/bin/sh\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent(path).path)
+    }
+
     private func write(_ path: String, _ text: String = "") throws {
         let url = root.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -132,8 +137,23 @@ final class FileRunnerTests: XCTestCase {
 
         XCTAssertEqual(found("hello.kr", "struct A {}\n\nfn main() {\n}\n"), "kraken run hello.kr @3")
         XCTAssertNil(found("lib.kr", "fn add(a: int) -> int { a }\n"))
-        try write("target/release/kraken")
+        try program("target/release/kraken")
         XCTAssertEqual(found("examples/hello.kr", "fn main() {\n}\n"), "./target/release/kraken run examples/hello.kr @1")
+    }
+
+    func testAKrakenProjectIsRunAsOne() throws {
+        let main = "fn main() {\n}\n"
+        try write("shop/kraken.toml", "[package]\nname = \"shop\"\n")
+        XCTAssertEqual(found("shop/src/main.kr", main), "shop: kraken run @1")
+        XCTAssertEqual(found("shop/src/tool.kr", main), "shop: kraken run src/tool.kr @1", "another program in it")
+        XCTAssertNil(found("shop/src/cart.kr", "pub fn total() -> int { 1 }\n"))
+        try write("shop/kraken.toml", "[build]\nentry = \"no.kr\"\n[ package ] # ours\nname = \"shop\"\nentry = './app.kr' # here\n")
+        XCTAssertEqual(found("shop/app.kr", main), "shop: kraken run @1")
+        XCTAssertEqual(found("shop/src/main.kr", main), "shop: kraken run src/main.kr @1")
+        try program("target/debug/kraken")
+        XCTAssertEqual(found("shop/app.kr", main), "shop: ../target/debug/kraken run @1", "the compiler built here, from the project's folder")
+        try write("kraken.toml", "")
+        XCTAssertEqual(found("src/main.kr", main), "./target/debug/kraken run @1")
     }
 
     func testScriptsAndTheRest() throws {

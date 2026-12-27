@@ -1020,6 +1020,7 @@ var clientCapabilities = map[string]any{
 		"executeCommand":         map[string]any{},
 		"semanticTokens":         map[string]any{"refreshSupport": true},
 		"inlayHint":              map[string]any{"refreshSupport": true},
+		"symbol":                 map[string]any{},
 	},
 	// rust-analyzer says how it is (a workspace it couldn't load) when asked.
 	"experimental": map[string]any{"serverStatusNotification": true},
@@ -1076,7 +1077,11 @@ var clientCapabilities = map[string]any{
 			"overlappingTokenSupport": false,
 		},
 		"inlayHint": map[string]any{},
-		"rename":    map[string]any{"prepareSupport": true},
+		// Whole lines: a fold leaves the line with its closing brace.
+		"foldingRange":   map[string]any{"lineFoldingOnly": true},
+		"selectionRange": map[string]any{},
+		"callHierarchy":  map[string]any{},
+		"rename":         map[string]any{"prepareSupport": true},
 		"publishDiagnostics": map[string]any{
 			"relatedInformation":     true,
 			"tagSupport":             map[string]any{"valueSet": []int{1, 2}},

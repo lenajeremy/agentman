@@ -15,6 +15,11 @@ enum CodeHighlighter {
         var hashComment = false
         var backtick = false
         var codeExpressions = true
+        /// Words that are only the language's own in their place, as patterns.
+        var phrases: [String] = []
+        /// Text written f"…{value}…", with code inside its braces, and text
+        /// over several lines in three quotes.
+        var formattedText = false
         /// Stable key for regex caching so tokens(in:language:) skips sorting
         /// keywords and rebuilding the pattern string on every call.
         var cacheKey: String = ""
@@ -30,6 +35,8 @@ enum CodeHighlighter {
                 && lhs.hashComment == rhs.hashComment
                 && lhs.backtick == rhs.backtick
                 && lhs.codeExpressions == rhs.codeExpressions
+                && lhs.phrases == rhs.phrases
+                && lhs.formattedText == rhs.formattedText
         }
     }
 
@@ -66,10 +73,14 @@ enum CodeHighlighter {
             break continue move ref as where async await dyn unsafe true false type
             """), cacheKey: "rs"))
         add(["kr"], Language(keywords: words("""
-            fn struct enum let mut arena new as in if else when for while break continue return fails fail try true false none
+            fn struct enum let mut pub const import as in if else when for while break continue return fails fail try self
+            true false none
             """), types: words("""
             int i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize float f32 f64 char bool str void
-            """), cacheKey: "kr"))
+            """), phrases: [
+                #"test(?=\s*")"#, #"from(?=\s*"|\s+(?!(?:as|in|else)\b)[A-Za-z_])"#, #"auto(?=\s+fn\b)"#,
+                #"trait(?=\s+[A-Z])"#, #"impl(?=\s+[A-Za-z_][^:=(\n]*\bfor\b)"#,
+            ], formattedText: true, cacheKey: "kr"))
         add(["java", "kt", "kts", "scala"], Language(keywords: words("""
             class interface object fun val var public private protected internal static final abstract override return if else when
             for while do switch case default break continue new this super import package try catch finally throw null true false
@@ -130,7 +141,13 @@ enum CodeHighlighter {
         if language.blockComment { comment.append("/\\*[\\s\\S]*?\\*/") }
         var strings = [#""(?:\\.|[^"\\\n])*""#, #"'(?:\\.|[^'\\\n])*'"#]
         if language.backtick { strings.append("`[^`]*`") }
-        let keywords = language.keywords.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        if language.formattedText {
+            // A value can have text of its own: f"{ages["Ada"]}".
+            strings = [#"(?:\bf)?"""[\s\S]*?(?:"""|\z)"#,
+                       #"\bf"(?>\\.|\{\{|\{(?>[^{}"\n]|"(?:\\.|[^"\\\n])*+")*+\}|[^"\\\n])*+""#] + strings
+        }
+        let keywords = (language.keywords.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)) + language.phrases)
+            .joined(separator: "|")
         let builtinTypes = language.types.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
         var pattern = ""
         if !comment.isEmpty { pattern += "(?<comment>" + comment.joined(separator: "|") + ")|" }
@@ -163,18 +180,68 @@ enum CodeHighlighter {
 
     /// Where each kind of token is in text.
     static func tokens(in text: String, language: Language) -> [(NSRange, Token)] {
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        return tokens(in: text, range: whole, language: language)
+    }
+
+    private static func tokens(in text: String, range whole: NSRange, language: Language) -> [(NSRange, Token)] {
         guard let expression = expression(for: language) else { return [] }
         var found: [(NSRange, Token)] = []
-        let whole = NSRange(location: 0, length: (text as NSString).length)
         for match in expression.matches(in: text, range: whole) {
             for (name, token) in tokenGroups {
                 let range = match.range(withName: name)
                 if range.location != NSNotFound {
-                    found.append((range, token))
+                    if token == .string, language.formattedText, (text as NSString).character(at: range.location) == 0x66 {
+                        found += formatted(text, range, language)
+                    } else {
+                        found.append((range, token))
+                    }
                     break
                 }
             }
         }
+        return found
+    }
+
+    /// f"total {sum:03}": the words as text, and what is in braces as code.
+    private static func formatted(_ text: String, _ range: NSRange, _ language: Language) -> [(NSRange, Token)] {
+        let units = text as NSString
+        let (open, close, quote, slash): (unichar, unichar, unichar, unichar) = (0x7B, 0x7D, 0x22, 0x5C)
+        var found: [(NSRange, Token)] = []
+        var start = range.location, at = start
+        let end = NSMaxRange(range)
+        func next(_ index: Int) -> unichar { index + 1 < end ? units.character(at: index + 1) : 0 }
+        while at < end {
+            let unit = units.character(at: at)
+            if unit == slash || unit == open && next(at) == open || unit == close && next(at) == close {
+                at += 2
+                continue
+            }
+            guard unit == open else {
+                at += 1
+                continue
+            }
+            // To the brace that closes it, over text and braces inside it.
+            var depth = 0, quoted = false, stop = at
+            while stop < end {
+                let unit = units.character(at: stop)
+                if quoted, unit == slash { stop += 1 } else if unit == quote { quoted.toggle() }
+                else if !quoted, unit == open { depth += 1 }
+                else if !quoted, unit == close {
+                    depth -= 1
+                    if depth == 0 { break }
+                }
+                stop += 1
+            }
+            guard stop < end else { break }
+            found.append((NSRange(location: start, length: at - start), .string))
+            found.append((NSRange(location: at, length: 1), .keyword))
+            found += tokens(in: text, range: NSRange(location: at + 1, length: stop - at - 1), language: language)
+            found.append((NSRange(location: stop, length: 1), .keyword))
+            start = stop + 1
+            at = start
+        }
+        found.append((NSRange(location: start, length: end - start), .string))
         return found
     }
 

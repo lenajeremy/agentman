@@ -18,10 +18,25 @@ final class EditorDocument: Identifiable {
     private(set) var url: URL
     private(set) var kind: Kind = .text
     /// The text as edited; the text view writes it on every change.
-    var text = "" { didSet { edits &+= 1 } }
+    var text = "" {
+        didSet {
+            edits &+= 1
+            onEdit?()
+        }
+    }
+    /// Told of every change to the text: see Autosave.
+    @ObservationIgnored var onEdit: (() -> Void)?
+    /// The save waiting for the typing to stop.
+    @ObservationIgnored var autosave: Task<Void, Never>?
+    /// Edited since it was last put in order (EditorStore.putInOrder).
+    @ObservationIgnored var touched = false
+    /// The last try to save it failed.
+    private(set) var couldNotSave = false
     /// Counts changes to the text, however they came.
     private(set) var edits = 0
     private(set) var saved = ""
+    /// The tests in it, and how they went.
+    let tests = FileTests()
     /// How to run it by itself, when it can be.
     var runnable: FileRun?
     /// Bumped whenever the text is replaced from outside the text view, by a
@@ -67,6 +82,9 @@ final class EditorDocument: Identifiable {
     static let imageTypes: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "tif", "bmp", "ico", "icns"]
 
     var isDirty: Bool { kind == .text && text != saved }
+    /// Unsaved until the user does something about it: not for the second
+    /// before it saves itself, or its marks would blink with the typing.
+    var staysUnsaved: Bool { isDirty && (!Autosave.isOn || couldNotSave || changedOnDisk || deletedOnDisk) }
     var name: String { url.lastPathComponent }
     /// A Markdown file, which can be read rendered as well as edited.
     var isMarkdown: Bool { kind == .text && ["md", "markdown", "mdown", "mkd", "mdx"].contains(url.pathExtension.lowercased()) }
@@ -121,6 +139,8 @@ final class EditorDocument: Identifiable {
         kind = .text
         text = string
         saved = string
+        touched = false
+        couldNotSave = false
         crlf = string.contains("\r\n")
         indent = chosenIndent ?? Self.indentUnit(of: string, path: url.path)
         revision += 1
@@ -143,9 +163,11 @@ final class EditorDocument: Identifiable {
             changedOnDisk = false
             deletedOnDisk = false
             problem = nil
+            couldNotSave = false
             saves += 1
             return true
         } catch {
+            couldNotSave = true
             problem = "Couldn't save \(name): \(error.localizedDescription)"
             return false
         }
@@ -174,6 +196,7 @@ final class EditorDocument: Identifiable {
             edited.replaceSubrange(start..<end, with: change.text)
         }
         guard edited.utf16.count == length else { return false }
+        touched = true
         text = edited
         return true
     }
@@ -247,6 +270,14 @@ final class EditorDocument: Identifiable {
         problem = deletedOnDisk
             ? "\(name) wasn't run. It was deleted on disk: save it to put it back, then run it."
             : "\(name) wasn't run. It changed on disk while you were editing it: choose which version to keep, then run it."
+    }
+
+    /// Asked to be repaired, but what is on disk is not what is here.
+    func sayNotFixed() {
+        guard problem == nil else { return }
+        problem = deletedOnDisk
+            ? "Nothing in \(name) was fixed. It was deleted on disk: save it to put it back, then try again."
+            : "Nothing in \(name) was fixed. It changed on disk while you were editing it: choose which version to keep, then try again."
     }
 
     /// Looks at the file on disk: one without unsaved edits follows it,

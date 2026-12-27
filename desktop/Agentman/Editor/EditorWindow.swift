@@ -229,6 +229,7 @@ struct EditorWindow: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: store.showTerminal)
                     .overlay {
                         if store.quickOpen { GoToFile(store: store) }
+                        if let begun = store.quickSymbols { FindName(store: store, begun: begun) }
                     }
                     // Agentman beside the code: the folder's agent, or any
                     // other, and Agentman itself.
@@ -334,13 +335,16 @@ struct EditorWindow: View {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let window = store.window, note.object as? NSWindow === window { store.saveThemselves() }
+        }
         .confirmationDialog(
             store.closing.map { "Save the changes to \($0.name)?" } ?? "",
             isPresented: Binding(get: { store.closing != nil }, set: { if !$0 { store.closing = nil } })
         ) {
             if let document = store.closing {
                 Button("Save") {
-                    if document.save() { store.close(document) }
+                    store.save(document) { store.close(document) }
                     store.closing = nil
                 }
                 Button("Don't Save", role: .destructive) { store.close(document) }
@@ -464,14 +468,14 @@ struct EditorWindow: View {
                 return nil
             }
             // Escape leaves a review, unless it's for something else.
-            if event.keyCode == 53, flags.isEmpty, store.reviewPath != nil, !store.quickOpen, !agents.showPalette,
+            if event.keyCode == 53, flags.isEmpty, store.reviewPath != nil, !store.quickOpen, store.quickSymbols == nil, !agents.showPalette,
                agents.lightbox == nil, !store.escapeIsElsewhere {
                 store.endReview()
                 return nil
             }
             // In a review: F7 and ⇧F7 go from change to change, ⌘] and ⌘[
             // from file to file.
-            if store.reviewPath != nil, !store.quickOpen, !agents.showPalette {
+            if store.reviewPath != nil, !store.quickOpen, store.quickSymbols == nil, !agents.showPalette {
                 if event.keyCode == 98, flags.isEmpty || flags == .shift {
                     store.stepInReview(flags == .shift ? -1 : 1)
                     return nil
@@ -626,16 +630,18 @@ private struct RunFileButton: View {
     @State private var stops: UUID?
 
     var body: some View {
-        let run = store.run(of: document)
+        // With no `main`, it runs the tests.
+        let tests = document.runnable == nil
+        let run = tests ? document.tests.run : store.run(of: document)
         let running = run?.isRunning == true ? run?.id : nil
         Group {
             if let running, stops == running {
-                Button { store.stopFile(document) } label: { StopSquare(size: 10).opacity(run?.stopping == false ? 1 : 0.45) }
+                Button { if tests { store.stopTests(document) } else { store.stopFile(document) } } label: { StopSquare(size: 10).opacity(run?.stopping == false ? 1 : 0.45) }
                     .buttonStyle(SideButtonStyle(width: 28))
                     .help("Stop \(document.name)")
                     .accessibilityLabel("Stop \(document.name)")
             } else {
-                SideButton(.play, help: "Run \(document.name) (⌘R)", width: 28) { Task { await store.runFile(document) } }
+                SideButton(.play, help: tests ? "Run the tests in \(document.name) (⌘R)" : "Run \(document.name) (⌘R)", width: 28) { Task { await store.runFile(document) } }
             }
         }
         .task(id: running) {
@@ -708,11 +714,11 @@ private struct EditorTab: View {
         Button { store.activate(document) } label: { face }
             .buttonStyle(AsDrawnButtonStyle())
             .focusable(false)
-            .accessibilityLabel(document.isDirty ? "\(document.name), unsaved" : document.name)
+            .accessibilityLabel(document.staysUnsaved ? "\(document.name), unsaved" : document.name)
             .accessibilityAddTraits(active ? .isSelected : [])
             .overlay(alignment: .trailing) {
                 ZStack {
-                    if document.isDirty && !hovering {
+                    if document.staysUnsaved && !hovering {
                         Circle().fill(Palette.textSecondary).frame(width: 7, height: 7)
                             .allowsHitTesting(false)
                     } else if hovering || active {
@@ -804,6 +810,60 @@ private struct OpenTabEdge: Shape {
     }
 }
 
+/// How the tests in a file stand, and the button that runs them all.
+struct TestsBar: View {
+    let store: EditorStore
+    let document: EditorDocument
+    let tight: Bool
+
+    var body: some View {
+        let tests = document.tests, failed = tests.failed.count, passed = tests.passed
+        HStack(spacing: 10) {
+            if tests.isRunning {
+                let count = tests.waiting.count
+                Text(tests.run?.stopping == true ? "Stopping…" : count == 1 ? "Running 1 test…" : "Running \(count) tests…")
+                    .foregroundStyle(Palette.muted)
+                    .monospacedDigit()
+            } else {
+                if failed > 0 {
+                    Button("\(failed) failed") { store.showFailure(in: document) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Palette.errorText)
+                        .help("Go to the test that failed")
+                }
+                if passed > 0, failed == 0 || !tight { Text("\(passed) passed").foregroundStyle(failed > 0 ? Palette.muted : Palette.textSecondary) }
+            }
+            if tests.isRunning {
+                Button("Stop") { store.stopTests(document) }
+                    .buttonStyle(EditorButtonStyle())
+                    .disabled(tests.run?.stopping == true)
+                    .help("Stop the tests")
+            } else {
+                Button("Run Tests") { store.runTests(document) }
+                    .buttonStyle(EditorButtonStyle())
+                    .help("Run the tests in \(document.name) (⌘U)")
+            }
+        }
+        .font(Fonts.sans(12))
+        .padding(.leading, 4)
+    }
+}
+
+/// Keeps up with which agent a failed test would go to, apart from the views
+/// so that an agent at work redraws none of them.
+private struct AgentHereWatch: View {
+    @Environment(AgentsStore.self) private var agents
+    let store: EditorStore
+
+    var body: some View {
+        var here: Session?
+        if store.showAgentPanel, case .agent(let id) = store.panelRoute { here = agents.session(id) }
+        let kind = (here ?? AgentPanel.agent(for: store.root.path, in: agents.sessions))?.kind
+        return Color.clear.frame(width: 0, height: 0)
+            .onChange(of: kind, initial: true) { _, kind in store.agentHere = kind }
+    }
+}
+
 /// The bar above the code: who changed the file last, a Markdown file's
 /// preview, and Save and Revert while it has edits.
 private struct PathBar: View {
@@ -818,7 +878,7 @@ private struct PathBar: View {
             outside: document.readOnly
                 ? (document.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath : nil
         ) { tight in
-            if !document.readOnly, !document.isDirty, store.mark(for: document.path) != nil,
+            if !document.readOnly, !document.staysUnsaved, store.mark(for: document.path) != nil,
                let change = EditorChanger.find(path: document.path, root: store.root.path, sessions: agents.sessions,
                                                briefs: agents.manager.briefs, now: Date()) {
                 let who = "Changed by \(AgentName.of(change.session.kind)), \(change.when)"
@@ -836,6 +896,7 @@ private struct PathBar: View {
                     .buttonStyle(EditorButtonStyle())
                     .help(who)
             }
+            if !document.tests.found.isEmpty { TestsBar(store: store, document: document, tight: tight) }
             if document.readOnly {
                 Text("Read only")
                     .font(Fonts.sans(12))
@@ -857,11 +918,11 @@ private struct PathBar: View {
                 .buttonStyle(EditorButtonStyle())
                 .help(document.previewing ? "Show Markdown source (⇧⌘V)" : "Preview Markdown (⇧⌘V)")
             }
-            if document.isDirty {
+            if document.staysUnsaved {
                 Button("Revert") { document.revert() }
                     .buttonStyle(EditorButtonStyle())
                     .help("Revert to saved version")
-                Button("Save") { document.save() }
+                Button("Save") { store.save(document) }
                     .buttonStyle(EditorButtonStyle(kind: .main))
                     .help("Save (⌘S)")
             }
@@ -917,6 +978,7 @@ private struct EditorPanes: View {
     let store: EditorStore
     @AppStorage("editorFontSize") private var fontSize = 14.0
     @AppStorage("editorVim") private var vim = false
+    @AppStorage("editorHints") private var hints = false
 
     var body: some View {
         if MonacoView.legacy {
@@ -928,12 +990,14 @@ private struct EditorPanes: View {
                 panes: store.panes,
                 focusedPane: store.focusedPane,
                 fontSize: fontSize,
-                vim: vim
+                vim: vim,
+                hints: hints
             )
             .background {
                 ForEach(store.documents.filter { document in store.panes.contains { $0 == document.id } }) {
                     RunnableWatch(store: store, document: $0)
                 }
+                AgentHereWatch(store: store)
             }
         }
     }
@@ -1309,6 +1373,12 @@ private struct StatusBar: View {
             }
             if let code {
                 ProblemCount(store: store, problems: code.problems)
+                if Kraken.isCode(code.path), !code.readOnly, code.problems.warnings > 0 || store.fixing {
+                    Button(store.fixing ? "Fixing…" : "Fix") { Task { await store.fixProblems() } }
+                        .buttonStyle(StatusButtonStyle(filled: true))
+                        .disabled(store.fixing)
+                        .help("Fix the warnings Kraken can repair safely (kraken lint --fix)")
+                }
             }
             if let notice = store.notice {
                 Text(notice)
@@ -1360,20 +1430,30 @@ private struct StatusBar: View {
 
 /// Something in the status bar that can be clicked: lit under the pointer.
 private struct StatusButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+    /// Something to do, rather than something to know: seen as a button.
+    var filled = false
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, filled: filled) }
 
     private struct Face: View {
         let configuration: Configuration
+        let filled: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
 
         var body: some View {
             configuration.label
-                .foregroundStyle(hovering && enabled ? Palette.text : Palette.muted)
+                .foregroundStyle((hovering || filled) && enabled ? Palette.text : Palette.muted)
                 .lineLimit(1)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, filled ? 8 : 5)
                 .frame(height: 18)
-                .background(hovering && enabled ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .background(hovering && enabled || filled ? EditorInk.row : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay {
+                    if filled {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(hovering && enabled ? Palette.muted.opacity(0.5) : EditorInk.line, lineWidth: 1)
+                    }
+                }
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
         }
@@ -1564,7 +1644,13 @@ struct GoToFile: View {
                 let (path, line) = Self.place(item.id)
                 if let line { store.open(path, line: line) } else { store.open(path) }
             },
-            dismiss: { store.quickOpen = false }
+            dismiss: { store.quickOpen = false },
+            typed: { typed in
+                // As in VS Code: # looks for names.
+                guard typed.hasPrefix("#") else { return }
+                store.quickOpen = false
+                store.quickSymbols = String(typed.dropFirst())
+            }
         )
         .task { await store.loadAllFiles() }
     }
@@ -1605,6 +1691,113 @@ struct GoToFile: View {
                                fileIcon: FileIcon.asset(path), section: section,
                                status: line.map { "line \($0)" })
         }
+    }
+}
+
+/// A name in the project's code: a function, a type.
+struct ProjectSymbol: Equatable {
+    var name: String
+    /// As the Language Server Protocol numbers them.
+    var kind: Int
+    var container: String
+    var path: String
+    var line: Int
+    var column: Int
+
+    var id: String { "\(path):\(line):\(column):\(name)" }
+
+    /// What it is, for its row's end.
+    var word: String {
+        switch kind {
+        case 2, 3, 4: "module"
+        case 5: "class"
+        case 6, 9: "method"
+        case 7, 8: "field"
+        case 10: "enum"
+        case 11: "interface"
+        case 12: "function"
+        case 13: "variable"
+        case 14: "constant"
+        case 22: "case"
+        case 23: "struct"
+        case 26: "type"
+        default: ""
+        }
+    }
+}
+
+extension ProjectSymbol {
+    init?(_ part: [String: Any]) {
+        guard let name = part["name"] as? String, let path = part["path"] as? String, let line = part["line"] as? Int else { return nil }
+        self.init(name: name, kind: part["kind"] as? Int ?? 0, container: part["container"] as? String ?? "", path: path, line: line,
+                  column: part["column"] as? Int ?? 1)
+    }
+}
+
+/// ⌘T, or # in Go to File: any function, type or constant in the project by
+/// a few of its letters, from the servers of the languages that are open.
+struct FindName: View {
+    let store: EditorStore
+    let begun: String
+    @State private var found: [ProjectSymbol] = []
+    @State private var status: String?
+    @State private var search: Task<Void, Never>?
+    /// What the names found are for.
+    @State private var answered = ""
+
+    var body: some View {
+        PaletteView(
+            placeholder: "Find a function, type or constant in the project",
+            results: { _ in found.map(row) },
+            choose: { item in
+                store.quickSymbols = nil
+                if let symbol = found.first(where: { $0.id == item.id }) { store.open(symbol) }
+            },
+            dismiss: { store.quickSymbols = nil },
+            typed: look,
+            status: found.isEmpty ? status : nil,
+            found: { Self.words($0) == answered },
+            query: begun
+        )
+        .onDisappear { search?.cancel() }
+    }
+
+    private func row(_ symbol: ProjectSymbol) -> PaletteItem {
+        let inside = store.relativePath(of: URL(fileURLWithPath: symbol.path)) ?? (symbol.path as NSString).abbreviatingWithTildeInPath
+        return PaletteItem(id: symbol.id, title: symbol.name, detail: "\(inside):\(symbol.line)", icon: FileIcon.symbol(inside), tint: FileIcon.tint(inside),
+                           fileIcon: FileIcon.asset(inside), status: symbol.word)
+    }
+
+    private static func words(_ typed: String) -> String { typed.trimmingCharacters(in: .whitespaces) }
+
+    private func look(_ typed: String) {
+        search?.cancel()
+        let query = Self.words(typed)
+        guard !query.isEmpty else {
+            found = []
+            answered = ""
+            status = nil
+            return
+        }
+        if found.isEmpty { status = "Searching…" }
+        search = Task {
+            // Typing on, only the last is asked for.
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            let answer = await store.monaco?.symbols(query)
+            guard !Task.isCancelled else { return }
+            found = Self.ranked(answer ?? [], query)
+            answered = query
+            status = answer == nil ? "Open a code file first: its language server finds the names" : "No name like “\(query)”"
+        }
+    }
+
+    /// The closest first, then as the servers have them.
+    static func ranked(_ symbols: [ProjectSymbol], _ query: String) -> [ProjectSymbol] {
+        symbols.enumerated()
+            .map { ($0.offset, $0.element, Fuzzy.score(query, $0.element.name)) }
+            .sorted { a, b in (a.2 ?? .init(Int.min / 2), -a.0) > (b.2 ?? .init(Int.min / 2), -b.0) }
+            .prefix(80).map(\.1)
     }
 }
 
@@ -1768,6 +1961,18 @@ struct EditorCommands: Commands {
             }
             .keyboardShortcut("r", modifiers: .command)
             .disabled(editor == nil)
+            Button("Run Tests in This File") {
+                guard let editor, NSApp.currentEvent?.isRepeat != true else { return }
+                guard let file = editor.runnableFile, editor.runTests(file) else { return NSSound.beep() }
+            }
+            .keyboardShortcut("u", modifiers: .command)
+            .disabled(editor == nil)
+            Button("Run Test at Cursor") {
+                guard let editor, NSApp.currentEvent?.isRepeat != true else { return }
+                guard let file = editor.runnableFile, let test = editor.testAtCursor(file), editor.runTests(file, only: test.name) else { return NSSound.beep() }
+            }
+            .keyboardShortcut("u", modifiers: [.command, .option])
+            .disabled(editor == nil)
             Divider()
             Button("Toggle Markdown Preview") { editor?.togglePreview() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
@@ -1794,14 +1999,31 @@ struct EditorCommands: Commands {
             Button("Go to Definition") { perform("editor.action.revealDefinition") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF12FunctionKey)!)), modifiers: [])
                 .disabled(editor == nil)
+            Button("Go to Type") { perform("editor.action.goToTypeDefinition") { _ in } }
+                .disabled(editor == nil)
             Button("Find References") { perform("editor.action.goToReferences") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF12FunctionKey)!)), modifiers: .shift)
+                .disabled(editor == nil)
+            Button("Find Callers") { perform("agentman.callers") { _ in } }
                 .disabled(editor == nil)
             Button("Rename Symbol…") { perform("editor.action.rename") { _ in } }
                 .keyboardShortcut(KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!)), modifiers: [])
                 .disabled(editor == nil)
             Button("Format Document") { perform("editor.action.formatDocument") { _ in } }
                 .keyboardShortcut("f", modifiers: [.option, .shift])
+                .disabled(editor == nil)
+            Button("Sort Imports") { perform("editor.action.organizeImports") { _ in } }
+                .disabled(editor == nil)
+            Button("Fix Lint Warnings") { Task { await editor?.fixProblems() } }
+                .disabled(editor?.active.map { Kraken.isCode($0.path) && !$0.readOnly } != true)
+            Button("Expand Selection") { perform("editor.action.smartSelect.expand") { _ in } }
+                .keyboardShortcut(.rightArrow, modifiers: [.control, .shift, .command])
+                .disabled(editor == nil)
+            Button("Shrink Selection") { perform("editor.action.smartSelect.shrink") { _ in } }
+                .keyboardShortcut(.leftArrow, modifiers: [.control, .shift, .command])
+                .disabled(editor == nil)
+            Button("Find a Name in the Project…") { if let editor { editor.quickOpen = false; editor.quickSymbols = "" } }
+                .keyboardShortcut("t", modifiers: .command)
                 .disabled(editor == nil)
             Button("Go to Symbol…") { perform("editor.action.quickOutline") { _ in } }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

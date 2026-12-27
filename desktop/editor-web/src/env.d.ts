@@ -9,6 +9,22 @@ declare module 'monaco-editor/esm/vs/languages/definitions/*' {
   export const conf: import('monaco-editor').languages.LanguageConfiguration
 }
 
+// The list of places Monaco opens between the lines (places.ts).
+declare module 'monaco-editor/editor/standalone/browser/standaloneServices' {
+  export const StandaloneServices: { get<T>(id: { service: T }): T }
+}
+declare module 'monaco-editor/platform/label/common/label' {
+  interface LabelService {
+    getUriLabel(uri: import('monaco-editor').Uri, options?: unknown): string
+  }
+  export const ILabelService: { service: LabelService }
+}
+declare module 'monaco-editor/editor/contrib/gotoSymbol/browser/referencesModel' {
+  export class ReferencesModel {
+    constructor(places: import('monaco-editor').languages.Location[], title: string)
+  }
+}
+
 // The line diff VS Code shows changes with, from inside Monaco (gitdiff.ts).
 declare module 'monaco-editor/editor/common/diff/linesDiffComputers' {
   interface LineRange {
@@ -22,6 +38,7 @@ declare module 'monaco-editor/editor/common/diff/linesDiffComputers' {
       readonly modified: LineRange
       /** Where, within the lines, the characters changed. */
       readonly innerChanges?: readonly {
+        readonly originalRange: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
         readonly modifiedRange: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number }
       }[]
     }[]

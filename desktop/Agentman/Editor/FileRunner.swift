@@ -212,11 +212,23 @@ enum FileRunner {
         return compiled(file.type == "c" ? "cc -Wall" : "c++ -std=c++20 -Wall", file, others: beside, line: main)
     }
 
+    /// How a Kraken file's tests are run: the command, without which of them,
+    /// the folder it is run in, and the file as it names it.
+    static func krakenTests(_ path: String, in root: URL) -> (command: String, folder: String, path: String) {
+        let folder = File(path: path, text: "", root: root).nearest([Kraken.projectFile]) ?? ""
+        let inside = File.inside(folder, path)
+        return ("\(Kraken.command(in: root, from: folder)) test \(word(inside))", folder, inside)
+    }
+
     private static func kraken(_ file: File) -> Found? {
         guard let main = file.line(#/^(pub\s+)?fn\s+main\s*\(/#) else { return nil }
-        // In the compiler's own project, the compiler built there.
-        let built = ["target/release/kraken", "target/debug/kraken"].first { file.exists($0) }
-        return Found(command: "\(built.map { "./" + $0 } ?? "kraken") run \(word(file.path))", line: main)
+        guard let project = file.nearest([Kraken.projectFile]) else {
+            return Found(command: "\(Kraken.command(in: file.root)) run \(word(file.path))", line: main)
+        }
+        // The file the project starts at is run as the project.
+        let compiler = Kraken.command(in: file.root, from: project), path = File.inside(project, file.path)
+        let entry = file.read(File.join(project, Kraken.projectFile)).map { Kraken.entry($0.text) }
+        return Found(command: "\(compiler) run" + (path == entry ? "" : " " + word(path)), folder: project, line: main)
     }
 
     /// A script that says itself what runs it, or a shell's.
