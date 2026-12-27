@@ -10,6 +10,7 @@
 import * as monaco from 'monaco-core'
 import * as gitdiff from './gitdiff'
 import * as output from './output'
+import { closeBlocks } from './quotes'
 import * as lsp from './lsp'
 import * as syntax from './syntax'
 import * as vim from './vim'
@@ -159,6 +160,7 @@ function makePane(): Pane {
   created.onContextMenu((e) => contextMenu(pane, e))
   gitdiff.install(created)
   output.install(created, post)
+  closeBlocks(created)
   title.addEventListener('mousedown', (e) => {
     e.preventDefault()
     if (e.target === close) {

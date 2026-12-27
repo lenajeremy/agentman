@@ -37,6 +37,10 @@ const kraken = {
     "comments": {
       "patterns": [
         {
+          "name": "comment.line.documentation.kraken",
+          "match": "///.*$"
+        },
+        {
           "name": "comment.line.double-slash.kraken",
           "match": "//.*$"
         },
@@ -67,8 +71,101 @@ const kraken = {
         }
       ]
     },
+    "formatted-value": {
+      "contentName": "meta.embedded.line.kraken",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.kraken"
+        }
+      },
+      "end": "\\}|$",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.kraken"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.other.placeholder.kraken",
+          "match": ":(?:\\.\\d+|0\\d+[xX]?|[xX])(?=\\})"
+        },
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "#line-strings"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}|$",
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
     "strings": {
       "patterns": [
+        {
+          "name": "string.quoted.triple.formatted.kraken",
+          "begin": "\\bf\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "name": "constant.character.escape.kraken",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#formatted-value"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.triple.kraken",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "include": "#line-strings"
+        }
+      ]
+    },
+    "line-strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.formatted.kraken",
+          "begin": "\\bf\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "name": "constant.character.escape.kraken",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#formatted-value"
+            }
+          ]
+        },
         {
           "name": "string.quoted.double.kraken",
           "begin": "\"",
@@ -88,15 +185,12 @@ const kraken = {
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(?:(arena)\\s+)?(fn)\\s+([A-Za-z_]\\w*)",
+          "match": "\\b(fn)\\s+([A-Za-z_]\\w*)",
           "captures": {
             "1": {
-              "name": "storage.modifier.kraken"
-            },
-            "2": {
               "name": "storage.type.function.kraken"
             },
-            "3": {
+            "2": {
               "name": "entity.name.function.kraken"
             }
           }
@@ -109,6 +203,47 @@ const kraken = {
             },
             "2": {
               "name": "entity.name.type.kraken"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(?:(pub)\\s+)?(trait)\\s+([A-Za-z_]\\w*)(?=\\s*(?:[\\[{]|$))",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.kraken"
+            },
+            "2": {
+              "name": "storage.type.kraken"
+            },
+            "3": {
+              "name": "entity.name.type.kraken"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(impl)(?=\\s+[A-Za-z_][^:=(]*\\bfor\\b)",
+          "captures": {
+            "1": {
+              "name": "storage.type.kraken"
+            }
+          }
+        },
+        {
+          "match": "\\b(const)\\s+([A-Za-z_]\\w*)(?=\\s*(?::|=(?!=)))",
+          "captures": {
+            "1": {
+              "name": "storage.type.kraken"
+            },
+            "2": {
+              "name": "variable.other.constant.kraken"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(test)(?=\\s*\")",
+          "captures": {
+            "1": {
+              "name": "storage.type.kraken"
             }
           }
         }
@@ -134,7 +269,7 @@ const kraken = {
       "patterns": [
         {
           "name": "keyword.control.kraken",
-          "match": "\\b(?:if|else|when|for|while|break|continue|return|fail|try|in)\\b"
+          "match": "\\b(?:if|else|when|for|while|break|continue|return|fail|try|in|import|from(?=\\s*\"))\\b"
         },
         {
           "name": "storage.type.kraken",
@@ -142,11 +277,15 @@ const kraken = {
         },
         {
           "name": "storage.modifier.kraken",
-          "match": "\\b(?:mut|arena|fails)\\b"
+          "match": "\\b(?:pub|mut|fails|auto(?=\\s+fn\\b)|from(?=\\s+(?!(?:as|in|else)\\b)[A-Za-z_]))\\b"
+        },
+        {
+          "name": "variable.language.self.kraken",
+          "match": "(?<!\\w)(?:(?<!\\.)|(?<=\\.\\.))self\\b"
         },
         {
           "name": "keyword.operator.word.kraken",
-          "match": "\\b(?:new|as)\\b"
+          "match": "\\b(?:as)\\b"
         },
         {
           "name": "constant.language.kraken",
@@ -161,6 +300,10 @@ const kraken = {
           "match": "\\b(?:int|i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|float|f32|f64|char|bool|str|void)\\b(?!\\s*\\()"
         },
         {
+          "name": "variable.other.constant.kraken",
+          "match": "\\b[A-Z][A-Z_][A-Z0-9_]*\\b(?!\\s*\\()"
+        },
+        {
           "name": "entity.name.type.kraken",
           "match": "\\b[A-Z]\\w*\\b"
         }
@@ -170,18 +313,18 @@ const kraken = {
       "patterns": [
         {
           "name": "support.function.builtin.kraken",
-          "match": "(?<!\\.)\\b(?:print|read_file|str)(?=\\s*\\()"
+          "match": "(?<!\\.)\\b(?:assert|print|read_file|replace|str)(?=\\s*\\()"
         },
         {
           "name": "entity.name.function.call.kraken",
-          "match": "\\b[a-z_]\\w*(?=\\s*\\()"
+          "match": "\\b[a-z_]\\w*(?=(?:\\[(?:[^\\[\\]()]|\\[(?:[^\\[\\]()]|\\[[^\\[\\]()]*\\])*\\])*\\])?\\s*\\()"
         }
       ]
     },
     "fields": {
       "patterns": [
         {
-          "match": "(?<!\\.)\\.\\s*([a-z_]\\w*)(?=\\s*\\()",
+          "match": "(?<!\\.)\\.\\s*([a-z_]\\w*)(?=(?:\\[(?:[^\\[\\]()]|\\[(?:[^\\[\\]()]|\\[[^\\[\\]()]*\\])*\\])*\\])?\\s*\\()",
           "captures": {
             "1": {
               "name": "entity.name.function.member.kraken"
