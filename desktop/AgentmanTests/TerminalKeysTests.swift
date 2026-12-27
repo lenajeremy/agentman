@@ -29,7 +29,8 @@ final class TerminalKeysTests: XCTestCase {
     private var screen: String {
         let terminal = session.view.getTerminal()
         return (0..<terminal.rows).compactMap { terminal.getLine(row: $0)?.translateToString(trimRight: true) }
-            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            // A cell nothing was ever put in, which tmux jumps over.
+            .joined(separator: "\n").replacingOccurrences(of: "\0", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Waits for the screen to show it: a program takes a moment to draw.
@@ -101,6 +102,58 @@ final class TerminalKeysTests: XCTestCase {
         try press(.delete, .command)
         session.view.send(txt: "new")
         shows("> new")
+    }
+
+    // An agent's terminal is tmux: a shell in it, once the agent has ended,
+    // gets the keys a shell knows, and any other program the real ones.
+    func testTheKeysInAShellAndAProgramInTmux() throws {
+        guard let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"].first(where: FileManager.default.isExecutableFile) else {
+            throw XCTSkip("tmux isn't installed")
+        }
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("am-keys-\(UUID().uuidString.prefix(8)).sock").path
+        func run(_ arguments: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tmux)
+            process.arguments = ["-S", socket, "-f", "/dev/null"] + arguments
+            process.environment = ProcessInfo.processInfo.environment.filter { $0.key != "TMUX" }
+            try process.run()
+            process.waitUntilExit()
+        }
+        try run(["new-session", "-d", "-s", "the keys", "-x", "80", "-y", "20", "/usr/bin/env", "PS1=> ", "/bin/zsh", "-f", "-i"])
+        defer {
+            try? run(["kill-server"])
+            try? FileManager.default.removeItem(atPath: socket)
+        }
+        try run(["set-option", "-g", "status", "off"])
+        open([tmux, "-S", socket, "attach-session", "-t", "=the keys"])
+        shows(">")
+        session.view.send(txt: "one two")
+        shows("> one two")
+        try press(.home)
+        session.view.send(txt: "a")
+        shows("> aone two")
+        try press(.right, .command)
+        session.view.send(txt: "b")
+        shows("> aone twob")
+        try press(.home)
+        try press(.delete, .command)
+        session.view.send(txt: "cat -v")
+        shows("> cat -v")
+        session.view.send(txt: "\r")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        try press(.home)
+        try press(.right, .command)
+        // As tmux names Home and End to the programs in it.
+        shows("^[[1~^[[4~")
+    }
+
+    func testReadsTheTmuxSessionFromItsCommand() {
+        let pane = TmuxPane(["tmux", "-L", "agentman", "attach-session", "-t", "=claude 1"])
+        XCTAssertEqual(pane?.server, ["-L", "agentman"])
+        XCTAssertEqual(pane?.session, "=claude 1")
+        XCTAssertNil(TmuxPane(nil))
+        XCTAssertNil(TmuxPane(["/bin/zsh"]))
+        XCTAssertNil(TmuxPane(["tmux", "new-session"]))
     }
 
     // `cat` stands in for a program with the whole screen: the pty shows

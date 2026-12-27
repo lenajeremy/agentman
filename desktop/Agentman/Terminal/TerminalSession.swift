@@ -54,6 +54,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         self.title = title
         view = AgentmanTerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 240))
         view.processDelegate = self
+        view.pane = TmuxPane(command)
         view.onClear = { [weak self] in self?.clear() }
         if let run { view.onOutput = { [weak run] in run?.read($0) } }
         start()
@@ -277,23 +278,31 @@ final class AgentmanTerminalView: LocalProcessTerminalView {
     /// that has the whole screen, or asked for its own key codes, gets the
     /// real keys: in vim, ⌃A would change a number.
     func lineKey(_ event: NSEvent) -> [UInt8]? {
-        let terminal = getTerminal()
-        let atPrompt = !terminal.isCurrentBufferAlternate && !terminal.applicationCursor && terminal.keyboardEnhancementFlags.isEmpty
-        let application = terminal.applicationCursor
-        let start: [UInt8] = atPrompt ? [0x01] : application ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal
-        let end: [UInt8] = atPrompt ? [0x05] : application ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal
+        enum Move { case start, end, clear }
         let home: UInt16 = 115, endKey: UInt16 = 119, left: UInt16 = 123, right: UInt16 = 124, delete: UInt16 = 51
+        let move: Move
         switch (event.keyCode, event.modifierFlags.intersection([.command, .option, .control, .shift])) {
-        case (left, .command): return start
-        case (right, .command): return end
-        // ⌃U clears the whole line in zsh, but in bash only what is before
-        // the cursor, so the cursor goes to the end first.
-        case (delete, .command): return atPrompt ? [0x05, 0x15] : [0x15]
-        case (home, []) where atPrompt: return start
-        case (endKey, []) where atPrompt: return end
+        case (left, .command), (home, []): move = .start
+        case (right, .command), (endKey, []): move = .end
+        case (delete, .command): move = .clear
         default: return nil
         }
+        let terminal = getTerminal()
+        let application = terminal.applicationCursor
+        // tmux has the whole screen, whatever runs in it: it is asked.
+        let atPrompt = pane.map { $0.showsShell(client: process.shellPid) }
+            ?? (!terminal.isCurrentBufferAlternate && !application && terminal.keyboardEnhancementFlags.isEmpty)
+        switch move {
+        case .start: return atPrompt ? [0x01] : application ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal
+        case .end: return atPrompt ? [0x05] : application ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal
+        // ⌃U clears the whole line in zsh, but in bash only what is before
+        // the cursor, so the cursor goes to the end first.
+        case .clear: return atPrompt ? [0x05, 0x15] : [0x15]
+        }
     }
+
+    /// The tmux session shown here, in an agent's terminal.
+    var pane: TmuxPane?
 
     /// Sends those keys as `lineKey` has them. SwiftTerm's own keyDown can't
     /// be overridden, so the app's keys pass through here first. Once, for
