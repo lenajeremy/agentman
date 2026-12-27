@@ -152,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // would end the run; the test runner ends the app itself.
         if AgentmanApp.underTests { return .terminateCancel }
         return MainActor.assumeIsolated {
+            for store in EditorRegistry.shared.stores.values { store.saveThemselves() }
             let unsaved = EditorRegistry.shared.unsaved
             guard !unsaved.isEmpty else { return .terminateNow }
             let alert = NSAlert()

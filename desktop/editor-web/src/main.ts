@@ -658,9 +658,9 @@ const agentman = {
 
   /** Puts a file just saved in order. Answers with its length if that
    * changed it, for Swift to save it once more, and null if not. */
-  async tidy(id: string, imports: boolean, format: boolean): Promise<number | null> {
+  async tidy(id: string, imports: boolean, format: boolean, patience: number): Promise<number | null> {
     const open = docs.get(id)
-    if (!open || open.readOnly || !(await lsp.tidy(open.model, { imports, format }))) return null
+    if (!open || open.readOnly || !(await lsp.tidy(open.model, { imports, format, patience }))) return null
     return open.model.getValueLength()
   },
 

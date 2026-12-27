@@ -12,7 +12,7 @@ final class KrakenEditorTests: EditorPageCase {
     override func setUp() async throws {
         try await super.setUp()
         guard ProcessInfo.processInfo.environment["AGENTMAN_LSP_HOLD"] != nil else { throw XCTSkip("needs the language server") }
-        kept = [Kraken.formatKey, Kraken.importsKey].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        kept = [Kraken.formatKey, Kraken.importsKey, Autosave.key].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for (key, _) in kept { UserDefaults.standard.removeObject(forKey: key) }
     }
 
@@ -116,6 +116,35 @@ final class KrakenEditorTests: EditorPageCase {
         editor.vimCommand("saveClose")
         wait("it closes") { self.editor.documents.isEmpty }
         XCTAssertTrue(onDisk(document).contains("let a = 1"), onDisk(document))
+    }
+
+    func testSavingItselfLeavesTheCodeAsTypedUntilTheFileIsLeft() throws {
+        UserDefaults.standard.set(true, forKey: Autosave.key)
+        let document = try edit(Self.untidy)
+        insert("// a\n")
+        wait("it is saved") { self.onDisk(document) == "// a\n" + Self.untidy }
+        settle(1.5)
+        XCTAssertEqual(onDisk(document), "// a\n" + Self.untidy, "not formatted under the user's hands")
+        try Data("hi\n".utf8).write(to: root.appendingPathComponent("notes.txt"))
+        editor.open("notes.txt")
+        wait("it is formatted") { self.onDisk(document).contains("let a = 1") }
+        XCTAssertFalse(document.isDirty)
+        // Only looked at, it is left as it is.
+        editor.activate(document)
+        settle(0.5)
+        let saves = document.saves
+        editor.open("notes.txt")
+        settle(1)
+        XCTAssertEqual(document.saves, saves)
+        // Closed right after typing, it is formatted too.
+        editor.activate(document)
+        settle(0.5)
+        insert("let z=1\n")
+        wait("the edit") { document.isDirty }
+        editor.requestClose(document)
+        wait("it closes") { !self.editor.documents.contains { $0.id == document.id } }
+        XCTAssertNil(editor.closing)
+        XCTAssertTrue(onDisk(document).contains("let z"))
     }
 
     func testFixRepairsWhatTheLinterCan() throws {

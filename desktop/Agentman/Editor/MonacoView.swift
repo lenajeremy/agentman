@@ -200,10 +200,10 @@ final class MonacoController: NSObject, WKScriptMessageHandler, WKScriptMessageH
     /// Has a file's language server put it in order: its imports sorted, its
     /// code formatted. Says whether that changed it, once the change is in
     /// its text here too.
-    func tidy(_ document: EditorDocument, imports: Bool, format: Bool, then done: @escaping (Bool) -> Void) {
+    func tidy(_ document: EditorDocument, imports: Bool, format: Bool, patience: TimeInterval, then done: @escaping (Bool) -> Void) {
         guard ready, opened[document.id] != nil, document.language?.state == "ready" else { return done(false) }
-        call("return await agentman.tidy(id, imports, format)",
-             ["id": document.id.uuidString, "imports": imports, "format": format]) { length in
+        call("return await agentman.tidy(id, imports, format, patience)",
+             ["id": document.id.uuidString, "imports": imports, "format": format, "patience": patience * 1000]) { length in
             guard let length = length as? Int else { return done(false) }
             // Its edits come first, and the answer after them. Should one
             // have been lost, the next look at its text puts that right.

@@ -476,20 +476,18 @@ function change(model: monaco.editor.ITextModel, edits: LspTextEdit[]): boolean 
   return true
 }
 
-/** How long a save waits for the server, busy with a large program say,
- * before it stays as it was typed. */
-const patience = 3000
-
 /** Puts a file in order as it is saved: its imports sorted, its code
  * formatted. True if that changed it. A server that can't, or that takes too
- * long, and a file typed in meanwhile, leave it as it is. */
-export async function tidy(model: monaco.editor.ITextModel, how: { imports: boolean; format: boolean }): Promise<boolean> {
+ * long (in milliseconds: it may be busy with a large program), and a file typed
+ * in meanwhile, leave it as it is. */
+export async function tidy(model: monaco.editor.ITextModel, how: { imports: boolean; format: boolean; patience: number }): Promise<boolean> {
   let changed = false
+  const until = performance.now() + how.patience
   const ask = async <T>(capability: string, method: string, params: object): Promise<T | null> => {
     const session = route(model, capability)
     if (!session) return null
     const stop = new monaco.CancellationTokenSource()
-    const late = setTimeout(() => stop.cancel(), patience)
+    const late = setTimeout(() => stop.cancel(), until - performance.now())
     const version = model.getVersionId()
     try {
       const answer = await Promise.race([

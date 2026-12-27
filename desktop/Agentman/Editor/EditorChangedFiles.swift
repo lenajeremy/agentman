@@ -428,6 +428,7 @@ private struct CommitBox: View {
     }
 
     private func checkUnsaved(push: Bool) {
+        store.saveThemselves()
         let dirty = store.documents.filter { $0.isDirty && !$0.readOnly }.map(\.name)
         if dirty.isEmpty { commit(push: push) } else { unsaved = Unsaved(names: dirty, push: push) }
     }

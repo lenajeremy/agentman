@@ -1206,8 +1206,9 @@ struct VoiceSection: View {
 }
 
 /// How the code editor takes keys.
-private struct EditorSection: View {
+struct EditorSection: View {
     @AppStorage("editorVim") private var vim = false
+    @AppStorage(Autosave.key) private var autosaves = true
     /// Which kinds of file Agentman opens, as macOS says: Finder can change
     /// it too, so it is read again whenever the page shows.
     @State private var opens: Set<FileHandlers.Kind> = []
@@ -1216,6 +1217,10 @@ private struct EditorSection: View {
     var body: some View {
         SettingsSection(title: "Editor",
                         footer: problem ?? "macOS will ask you to confirm each change. For other file types, set Agentman in Finder › Get Info › Open with › Change All.") {
+            SettingsRow(title: "Save automatically",
+                        detail: "A second after you stop typing, and when you leave the file or the window.") {
+                Toggle("", isOn: $autosaves).toggleStyle(.appSwitch).labelsHidden()
+            }
             SettingsRow(title: "Vim mode",
                         detail: "Enable Vim keybindings in the editor and file tree. Press ? in the tree for shortcuts.") {
                 Toggle("", isOn: $vim).toggleStyle(.appSwitch).labelsHidden()
@@ -1260,7 +1265,7 @@ struct KrakenSection: View {
     @AppStorage(Kraken.importsKey) private var sortsImports = false
 
     var body: some View {
-        SettingsSection(title: "Kraken", footer: "For .kr files in the editor, when you save with ⌘S, Save All or :w.") {
+        SettingsSection(title: "Kraken", footer: "For .kr files. Runs when you press ⌘S, or leave a file that saves automatically. Never while you type.") {
             SettingsRow(title: "Format when saving",
                         detail: "Gives the code Kraken’s own style, as kraken fmt does.") {
                 Toggle("", isOn: $formats).toggleStyle(.appSwitch).labelsHidden()

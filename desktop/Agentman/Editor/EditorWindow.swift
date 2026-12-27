@@ -334,13 +334,16 @@ struct EditorWindow: View {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if let window = store.window, note.object as? NSWindow === window { store.saveThemselves() }
+        }
         .confirmationDialog(
             store.closing.map { "Save the changes to \($0.name)?" } ?? "",
             isPresented: Binding(get: { store.closing != nil }, set: { if !$0 { store.closing = nil } })
         ) {
             if let document = store.closing {
                 Button("Save") {
-                    if document.save() { store.close(document) }
+                    store.save(document) { store.close(document) }
                     store.closing = nil
                 }
                 Button("Don't Save", role: .destructive) { store.close(document) }
@@ -708,11 +711,11 @@ private struct EditorTab: View {
         Button { store.activate(document) } label: { face }
             .buttonStyle(AsDrawnButtonStyle())
             .focusable(false)
-            .accessibilityLabel(document.isDirty ? "\(document.name), unsaved" : document.name)
+            .accessibilityLabel(document.staysUnsaved ? "\(document.name), unsaved" : document.name)
             .accessibilityAddTraits(active ? .isSelected : [])
             .overlay(alignment: .trailing) {
                 ZStack {
-                    if document.isDirty && !hovering {
+                    if document.staysUnsaved && !hovering {
                         Circle().fill(Palette.textSecondary).frame(width: 7, height: 7)
                             .allowsHitTesting(false)
                     } else if hovering || active {
@@ -818,7 +821,7 @@ private struct PathBar: View {
             outside: document.readOnly
                 ? (document.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath : nil
         ) { tight in
-            if !document.readOnly, !document.isDirty, store.mark(for: document.path) != nil,
+            if !document.readOnly, !document.staysUnsaved, store.mark(for: document.path) != nil,
                let change = EditorChanger.find(path: document.path, root: store.root.path, sessions: agents.sessions,
                                                briefs: agents.manager.briefs, now: Date()) {
                 let who = "Changed by \(AgentName.of(change.session.kind)), \(change.when)"
@@ -857,11 +860,11 @@ private struct PathBar: View {
                 .buttonStyle(EditorButtonStyle())
                 .help(document.previewing ? "Show Markdown source (⇧⌘V)" : "Preview Markdown (⇧⌘V)")
             }
-            if document.isDirty {
+            if document.staysUnsaved {
                 Button("Revert") { document.revert() }
                     .buttonStyle(EditorButtonStyle())
                     .help("Revert to saved version")
-                Button("Save") { document.save() }
+                Button("Save") { store.save(document) }
                     .buttonStyle(EditorButtonStyle(kind: .main))
                     .help("Save (⌘S)")
             }

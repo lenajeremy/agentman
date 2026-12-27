@@ -82,7 +82,13 @@ final class EditorStore {
     private(set) var documents: [EditorDocument] = []
     /// The splits, left to right, and the file each shows: one, unless the
     /// window is split (⌘\\). See Splits below.
-    var panes: [UUID?] = [nil]
+    var panes: [UUID?] = [nil] {
+        didSet {
+            for id in Set(oldValue.compactMap(\.self)).subtracting(panes.compactMap(\.self)) {
+                if let document = documents.first(where: { $0.id == id }) { left(document) }
+            }
+        }
+    }
     /// The split with the keyboard.
     var focusedPane = 0
     /// Where the splits are across the editor, as the page measured them,
@@ -396,7 +402,7 @@ final class EditorStore {
     /// replaced. Refused while the file has unsaved edits, or once its lines
     /// are no longer the change's.
     func undo(_ change: ReviewChange, in path: String) -> String? {
-        if documents.first(where: { $0.path == path })?.isDirty == true {
+        if let document = documents.first(where: { $0.path == path && !$0.readOnly }), !saveByItself(document) {
             return "Save or revert your edits to \((path as NSString).lastPathComponent) first."
         }
         let url = root.appendingPathComponent(path)
@@ -546,7 +552,6 @@ final class EditorStore {
 
     var name: String { root.lastPathComponent }
     var active: EditorDocument? { documents.first { $0.id == activeID } }
-    var hasUnsaved: Bool { documents.contains(where: \.isDirty) }
 
     func entries(in folder: String) -> [FileEntry] { children[folder] ?? [] }
 
@@ -590,6 +595,7 @@ final class EditorStore {
     func openInBackground(_ path: String) -> EditorDocument {
         if let document = documents.first(where: { $0.path == path && !$0.readOnly }) { return document }
         let document = EditorDocument(root: root, path: path)
+        document.onEdit = { [weak self, weak document] in if let document { self?.edited(document) } }
         documents.append(document)
         if activeID == nil {
             // Opened behind whatever is showing, an agent's diff included.
@@ -652,10 +658,15 @@ final class EditorStore {
 
     /// Closes a tab, asking first when it has unsaved edits.
     func requestClose(_ document: EditorDocument) {
-        if document.isDirty {
+        guard saveByItself(document) else {
             closing = document
-        } else {
-            close(document)
+            return
+        }
+        guard Autosave.isOn, document.touched else { return close(document) }
+        // Left for good: put in order first, unless that keeps the user
+        // waiting.
+        putInOrder(document, patience: 0.4) { [weak self] in
+            if document.isDirty { self?.closing = document } else { self?.close(document) }
         }
     }
 
@@ -697,6 +708,9 @@ final class EditorStore {
     func close(_ document: EditorDocument) {
         guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
         documents.remove(at: index)
+        // Its edits were saved, or dropped by the user.
+        document.onEdit = nil
+        document.autosave?.cancel()
         if !document.readOnly {
             closedTabs.removeAll { $0 == document.path }
             closedTabs.append(document.path)
@@ -748,11 +762,13 @@ final class EditorStore {
     }
 
     func closeOthers(than document: EditorDocument) {
+        saveThemselves()
         for other in documents where other.id != document.id && !other.isDirty { close(other) }
         activeID = document.id
     }
 
     func closeSaved() {
+        saveThemselves()
         for document in documents where !document.isDirty { close(document) }
     }
 
@@ -786,15 +802,23 @@ final class EditorStore {
     /// Saves a file as the user asked. A Kraken one is put in order as well,
     /// as Settings says: it is on disk at once, and written again if that
     /// changed it, so nothing waits for its language server.
-    private func save(_ document: EditorDocument, then done: (() -> Void)? = nil) {
+    func save(_ document: EditorDocument, then done: (() -> Void)? = nil) {
         guard document.save() else { return }
+        putInOrder(document, then: done)
+    }
+
+    /// Has a file just saved put in order, and saves it again if that
+    /// changed it.
+    func putInOrder(_ document: EditorDocument, patience: TimeInterval = 3, then done: (() -> Void)? = nil) {
         let (imports, format) = (Kraken.sortsImports, Kraken.formats)
         guard Kraken.isCode(document.path), imports || format, let monaco else {
+            document.touched = false
             done?()
             return
         }
-        monaco.tidy(document, imports: imports, format: format) { changed in
+        monaco.tidy(document, imports: imports, format: format, patience: patience) { changed in
             if changed { document.save() }
+            document.touched = false
             done?()
         }
     }
@@ -1383,7 +1407,7 @@ final class EditorStore {
         }
 
         for document in documents { document.checkDisk() }
-        window?.isDocumentEdited = hasUnsaved
+        window?.isDocumentEdited = documents.contains(where: \.staysUnsaved)
         await updateGitBases()
     }
 
