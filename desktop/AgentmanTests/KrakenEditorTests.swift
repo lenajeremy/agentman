@@ -281,6 +281,25 @@ final class KrakenEditorTests: EditorPageCase {
         wait("the three places") { self.page("return document.querySelectorAll('.peekview-widget .monaco-list-row .referenceMatch').length") == "3" }
     }
 
+    /// With a language's last file closed, its server is asked nothing: it
+    /// would never answer, and the search would go on for ever.
+    func testFindingNamesOnceTheLastFileIsClosed() throws {
+        let document = try shop()
+        func search() throws -> [ProjectSymbol]? {
+            var answer: [ProjectSymbol]??
+            Task { answer = .some(await editor.monaco?.symbols("each")) }
+            wait("an answer", 5) { answer != nil }
+            return try XCTUnwrap(answer)
+        }
+        XCTAssertEqual(try search()?.count, 2)
+        editor.close(document)
+        settle(0.5)
+        XCTAssertNil(try search())
+        editor.open("prices.kr")
+        settle(1)
+        XCTAssertEqual(try search()?.count, 2, "open again, it answers again")
+    }
+
     /// Every command in the app's menus is one the page can run: Monaco has
     /// moved some before, and theirs did nothing.
     func testEveryMenuCommandIsThere() throws {

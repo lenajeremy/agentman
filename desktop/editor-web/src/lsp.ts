@@ -366,8 +366,12 @@ class Session {
   close(model: monaco.editor.ITextModel) {
     this.models.delete(model)
     if (this.opened.delete(model)) this.notify('textDocument/didClose', { textDocument: { uri: model.uri.toString() } })
-    // No file of this project open in the window: the server may go idle.
-    if (this.models.size === 0) send({ t: 'release', session: this.key })
+    // No file of this project open in the window: the server may go idle,
+    // and answers nothing more until one is.
+    if (this.models.size === 0) {
+      send({ t: 'release', session: this.key })
+      this.failAll('its last file closed')
+    }
   }
 
   received(msg: RpcMessage) {
@@ -854,7 +858,7 @@ export interface Found {
 /** The names in the project that match, from every language with a file open;
  * null with no server to ask. */
 export async function symbols(query: string): Promise<Found[] | null> {
-  const ready = [...sessions.values()].filter((session) => session.ready && session.caps?.workspaceSymbolProvider)
+  const ready = [...sessions.values()].filter((session) => session.models.size && session.ready && session.caps?.workspaceSymbolProvider)
   if (!ready.length) return null
   const lists = await Promise.all(ready.map((session) => session.request<any[] | null>('workspace/symbol', { query }).catch(() => null)))
   const seen = new Set<string>()
