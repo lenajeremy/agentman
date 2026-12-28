@@ -409,10 +409,15 @@ struct UsagePage: View {
             Text(title)
                 .font(Fonts.sans(12))
                 .foregroundStyle(saved ? Palette.ok : Palette.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            // Six figures of dollars, in a narrow window.
             Text(value)
                 .font(Fonts.sans(18, .medium))
                 .monospacedDigit()
                 .foregroundStyle(saved ? Palette.ok : Palette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
