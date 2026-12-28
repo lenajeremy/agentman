@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/lenajeremy/agentman/internal/protocol"
 )
 
@@ -468,11 +470,19 @@ func (l *logs) readRoots(roots []string, since time.Time, catalog Catalog, loc *
 				return nil
 			}
 			present[path] = true
+			// A log still there beside its compressed copy is read once. The
+			// folder is walked in order: the log comes before its copy.
+			if plain, packed := strings.CutSuffix(path, packedSuffix); packed && present[plain] {
+				delete(present, path)
+				return nil
+			}
 			if info.ModTime().Before(since) {
 				return nil
 			}
 			state := l.files[path]
-			if state == nil || info.Size() < state.size {
+			// A compressed log can't be read on from where the last read
+			// stopped: one that changed is read again.
+			if state == nil || info.Size() < state.size || strings.HasSuffix(path, packedSuffix) && info.Size() != state.size {
 				if state != nil {
 					l.dropKeys(state)
 				}
@@ -628,10 +638,20 @@ func (l *logs) readFrom(path string, state *fileState, reader *bufio.Reader, scr
 		return
 	}
 	defer f.Close()
-	if _, err := f.Seek(state.offset, io.SeekStart); err != nil {
-		return
+	if strings.HasSuffix(path, packedSuffix) {
+		unpacked, err := zstd.NewReader(f, zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			state.skipped++
+			return
+		}
+		defer unpacked.Close()
+		reader.Reset(unpacked)
+	} else {
+		if _, err := f.Seek(state.offset, io.SeekStart); err != nil {
+			return
+		}
+		reader.Reset(f)
 	}
-	reader.Reset(f)
 	add := func(r Record) { l.take(state, r) }
 	for {
 		frag, err := reader.ReadSlice('\n')
@@ -651,7 +671,11 @@ func (l *logs) readFrom(path string, state *fileState, reader *bufio.Reader, scr
 			}
 			line = buf
 		} else {
-			// A last line still being written is read next time, whole.
+			// A last line still being written is read next time, whole. A
+			// compressed log that breaks off is damaged.
+			if err != io.EOF {
+				state.skipped++
+			}
 			return
 		}
 		state.offset += int64(len(line))
@@ -887,7 +911,7 @@ func parseCodex(line []byte, path string, state *fileState, add func(Record)) er
 	if last := l.Payload.Info.Last; last != nil {
 		context = last.Input
 	}
-	session := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	session := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), packedSuffix), ".jsonl")
 	add(Record{
 		Agent: protocol.KindCodex, Session: session, Model: state.model, Provider: "openai", At: at,
 		Tokens: call, Context: context,
@@ -897,6 +921,10 @@ func parseCodex(line []byte, path string, state *fileState, add func(Record)) er
 
 func isClaudeLog(path string) bool { return strings.HasSuffix(path, ".jsonl") }
 
+// packedSuffix ends the name of a log Codex compressed: it does so with
+// conversations nobody has gone back to for a while, and deletes the original.
+const packedSuffix = ".zst"
+
 func isCodexLog(path string) bool {
-	return strings.HasSuffix(path, ".jsonl") && strings.HasPrefix(filepath.Base(path), "rollout-")
+	return strings.HasSuffix(strings.TrimSuffix(path, packedSuffix), ".jsonl") && strings.HasPrefix(filepath.Base(path), "rollout-")
 }

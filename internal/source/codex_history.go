@@ -201,7 +201,13 @@ func (s *CodexSource) allRollouts() []historyEntry {
 				continue
 			}
 			name := entry.Name()
-			if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
+			plain := strings.TrimSuffix(name, packedSuffix)
+			if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(plain, ".jsonl") {
+				continue
+			}
+			// While Codex swaps a rollout for its compressed copy, or back,
+			// both are there. ReadDir sorts by name: the plain one is next.
+			if plain != name && i > 0 && entries[i-1].Name() == plain {
 				continue
 			}
 			info, err := entry.Info()

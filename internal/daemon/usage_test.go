@@ -44,3 +44,52 @@ func TestUsageIsSummedFromTheAgentsRecords(t *testing.T) {
 		t.Errorf("3 days = %+v", bad)
 	}
 }
+
+// A conversation deleted after it was counted stays in Usage, also for a
+// daemon started later.
+func TestUsageOutlastsTheAgentsRecords(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	at := time.Now().Add(-50 * time.Hour).UTC().Format(time.RFC3339Nano)
+	line := `{"type":"assistant","timestamp":"` + at + `","sessionId":"s1","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5",` +
+		`"usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100}}}`
+	path := filepath.Join(home, ".claude", "projects", "p", "s1.jsonl")
+	catalog := filepath.Join(home, ".agentman", "models-dev.json")
+	for name, text := range map[string]string{
+		path:    line + "\n",
+		catalog: `{"anthropic":{"models":{"claude-opus-5-5":{"cost":{"input":4,"output":20}}}}}`,
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(d *Daemon, days int) *protocol.Usage {
+		t.Helper()
+		event := d.Handle(context.Background(), protocol.Request{Type: protocol.ReqUsage, Days: days})
+		if event.Usage == nil {
+			t.Fatalf("event = %+v", event)
+		}
+		return event.Usage
+	}
+	history := filepath.Join(home, ".agentman", "usage-history.db")
+	first, _ := agentWithSource(t, &streamingSource{})
+	first.SetUsageHistoryFile(history)
+	before := ask(first, 0)
+	if before.Tokens.Total() != 1100 || before.Kept != nil {
+		t.Fatalf("before: %+v", before)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := agentWithSource(t, &streamingSource{})
+	second.SetUsageHistoryFile(history)
+	for _, days := range []int{0, 7} {
+		u := ask(second, days)
+		if u.Tokens != before.Tokens || u.Cost != before.Cost || u.Sessions != 1 || u.Kept == nil || u.Kept.Tokens.Total() != 1100 {
+			t.Errorf("%d days: %+v", days, u)
+		}
+	}
+}

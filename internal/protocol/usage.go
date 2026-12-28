@@ -103,6 +103,9 @@ type Usage struct {
 	Agents       []AgentUsage  `json:"agents"`
 	Buckets      []UsageBucket `json:"buckets"`
 	Models       []ModelUsage  `json:"models"`
+	// Kept is the part of Tokens and Cost from conversations that are gone
+	// from the agents' own records since: absent when there is none.
+	Kept *UsagePart `json:"kept,omitempty"`
 	// Skipped counts records that couldn't be read: usage may be short.
 	Skipped int `json:"skipped,omitempty"`
 }

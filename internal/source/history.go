@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -133,18 +134,16 @@ func underDirectory(cwd, dir string) bool {
 // model is the answer. Here the oldest lines are: a session is named by the
 // prompt that opened it, and it keeps that name however long it later ran.
 func scanHead(path string, extract func([]byte) bool) {
-	file, err := os.Open(path)
+	file, err := openTranscript(path)
 	if err != nil {
 		return
 	}
 	defer file.Close()
 
 	buffer := make([]byte, historyHeadBytes)
-	n, err := file.Read(buffer)
+	// A packed transcript comes out a piece at a time.
+	n, _ := io.ReadFull(file, buffer)
 	if n <= 0 {
-		if err != nil {
-			return
-		}
 		return
 	}
 	buffer = buffer[:n]

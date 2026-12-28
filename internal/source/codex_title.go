@@ -181,11 +181,12 @@ func (s *CodexSource) threadRollout(thread string, dirs []string) string {
 		}
 	}
 	if path, ok := s.pastRollout(string(protocol.KindCodex) + ":" + thread); ok {
-		return path
+		// Codex writes a compressed rollout out again before it adds to it.
+		return strings.TrimSuffix(path, packedSuffix)
 	}
 	for _, entry := range s.allRollouts() {
-		if strings.HasSuffix(entry.path, suffix) {
-			return entry.path
+		if path := strings.TrimSuffix(entry.path, packedSuffix); strings.HasSuffix(path, suffix) {
+			return path
 		}
 	}
 	return ""

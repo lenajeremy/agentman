@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,6 +215,8 @@ type CodexSource struct {
 
 	cacheMu      sync.Mutex
 	rolloutCache map[string]codexRolloutCacheEntry
+	// unpacked holds the compressed rollouts being read; see codex_packed.go.
+	unpacked unpackedLogs
 
 	mu       sync.RWMutex
 	sessions map[string]codexSession
@@ -546,6 +549,8 @@ func (s *CodexSource) Discover(ctx context.Context) ([]protocol.Session, error) 
 		if !ok {
 			path, ok = s.pastRollout(string(protocol.KindCodex) + ":" + thread)
 		}
+		// Codex writes a compressed rollout out again before it adds to it.
+		path = strings.TrimSuffix(path, packedSuffix)
 		if !ok || listed[path] {
 			continue
 		}
@@ -1028,7 +1033,7 @@ func (s *CodexSource) forgetCodexRollouts(live map[string]bool) {
 // session_meta record. Rollouts reach hundreds of megabytes, so this must
 // never read the whole file.
 func readCodexMeta(path string) (codexMeta, error) {
-	f, err := os.Open(path)
+	f, err := openTranscript(path)
 	if err != nil {
 		return codexMeta{}, err
 	}
@@ -1037,7 +1042,7 @@ func readCodexMeta(path string) (codexMeta, error) {
 	// The first record carries a full system prompt, so allow generous room
 	// while still bounding the read.
 	buf := make([]byte, 256*1024)
-	n, err := f.Read(buf)
+	n, err := io.ReadFull(f, buf)
 	if n == 0 && err != nil {
 		return codexMeta{}, err
 	}
@@ -1147,7 +1152,7 @@ func (s *CodexSource) Page(ctx context.Context, sessionID, before string, limit 
 		opts.Before = &offset
 	}
 
-	result, err := jsonl.CollectBackwardContext(ctx, transcript, opts)
+	result, err := s.collectRollout(ctx, transcript, opts)
 	if err != nil {
 		return protocol.Page{}, err
 	}
