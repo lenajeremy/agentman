@@ -105,7 +105,7 @@ type Daemon struct {
 	// tidyAgy deletes those Agentman's own runs left, once kept.
 	keptUsagePath string
 	tidyAgy       bool
-	// usageHistoryPath keeps what every agent spent, by the hour, for once
+	// usageHistoryPath keeps what every agent spent, hour by hour, for once
 	// their own records of it are gone.
 	usageHistoryPath string
 	// limits reads what is left of each agent's plan, for ReqLimits.

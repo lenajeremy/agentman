@@ -23,7 +23,9 @@ import (
 //
 // An hour is kept whole, not conversation by conversation. A call that several
 // logs hold is counted in one of them, and in another once that one is
-// deleted: kept by conversation, it would count twice.
+// deleted: kept by conversation, it would count twice. What that can't tell
+// is a conversation deleted within the hour it ran in from one that spends
+// after it in the same hour: the larger of the two is counted.
 //
 // Unlike the cache, the history is the only record of what it holds: it is
 // never thrown away or rebuilt. A file that can't be read is left as it is,
@@ -39,6 +41,10 @@ type agentHour struct {
 
 // share is what an hour's calls are told apart by.
 type share struct {
+	// at is when the slot they are summed in starts, in seconds since 1970:
+	// the hour itself, or a half or a quarter of it where local midnight
+	// falls inside one (see slot).
+	at                  int64
 	provider, model     string
 	long, fast, advisor bool
 }
@@ -70,6 +76,27 @@ func (h hourSums) holdsMore(o hourSums) bool {
 	return credits > otherCredits+1e-6
 }
 
+// slots counts the parts the hour is told apart in.
+func (h hourSums) slots() int {
+	at := map[int64]bool{}
+	for key := range h {
+		at[key.at] = true
+	}
+	return len(at)
+}
+
+// between is the part of h in the slots that start from from to to, in
+// seconds since 1970.
+func (h hourSums) between(from, to int64) hourSums {
+	part := hourSums{}
+	for key, s := range h {
+		if key.at >= from && key.at <= to {
+			part[key] = s
+		}
+	}
+	return part
+}
+
 func (h hourSums) same(o hourSums) bool {
 	if len(h) != len(o) || h.holdsMore(o) || o.holdsMore(h) {
 		return false
@@ -87,16 +114,18 @@ type sessionKey struct {
 	session string
 }
 
-type sessionHour struct {
+// sessionSlot is a conversation that spent something in the slot starting at
+// at, in seconds since 1970.
+type sessionSlot struct {
 	sessionKey
-	hour int64
+	at int64
 }
 
 type history struct {
 	mu       sync.Mutex
 	db       *sql.DB
 	hours    map[agentHour]hourSums
-	sessions map[sessionHour]bool
+	sessions map[sessionSlot]bool
 }
 
 const historyVersion = 1
@@ -104,7 +133,7 @@ const historyVersion = 1
 const historySchema = `
 CREATE TABLE spent (
 	agent TEXT NOT NULL,
-	hour INTEGER NOT NULL,
+	at INTEGER NOT NULL,
 	provider TEXT NOT NULL,
 	model TEXT NOT NULL,
 	long INTEGER NOT NULL,
@@ -116,13 +145,13 @@ CREATE TABLE spent (
 	cache_write_1h INTEGER NOT NULL,
 	output INTEGER NOT NULL,
 	credits REAL NOT NULL,
-	PRIMARY KEY (agent, hour, provider, model, long, fast, advisor)
+	PRIMARY KEY (agent, at, provider, model, long, fast, advisor)
 ) WITHOUT ROWID;
 CREATE TABLE sessions (
 	agent TEXT NOT NULL,
 	session TEXT NOT NULL,
-	hour INTEGER NOT NULL,
-	PRIMARY KEY (agent, session, hour)
+	at INTEGER NOT NULL,
+	PRIMARY KEY (agent, session, at)
 ) WITHOUT ROWID;
 PRAGMA user_version = 1;
 `
@@ -144,7 +173,7 @@ func openHistory(path string) (*history, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	h := &history{db: db, hours: map[agentHour]hourSums{}, sessions: map[sessionHour]bool{}}
+	h := &history{db: db, hours: map[agentHour]hourSums{}, sessions: map[sessionSlot]bool{}}
 	if err := h.load(); err != nil {
 		db.Close()
 		return nil, err
@@ -171,7 +200,7 @@ func (h *history) load() error {
 		}
 		return tx.Commit()
 	}
-	rows, err := h.db.Query(`SELECT agent, hour, provider, model, long, fast, advisor, input, cache_read, cache_write, cache_write_1h, output, credits FROM spent`)
+	rows, err := h.db.Query(`SELECT agent, at, provider, model, long, fast, advisor, input, cache_read, cache_write, cache_write_1h, output, credits FROM spent`)
 	if err != nil {
 		return err
 	}
@@ -180,10 +209,11 @@ func (h *history) load() error {
 		var at agentHour
 		var key share
 		var s shareSum
-		if err := rows.Scan(&at.agent, &at.hour, &key.provider, &key.model, &key.long, &key.fast, &key.advisor,
+		if err := rows.Scan(&at.agent, &key.at, &key.provider, &key.model, &key.long, &key.fast, &key.advisor,
 			&s.tokens.Input, &s.tokens.CacheRead, &s.tokens.CacheWrite, &s.write1h, &s.tokens.Output, &s.credits); err != nil {
 			return err
 		}
+		at.hour = floor(key.at, 3600)
 		if h.hours[at] == nil {
 			h.hours[at] = hourSums{}
 		}
@@ -193,14 +223,14 @@ func (h *history) load() error {
 		return err
 	}
 	rows.Close()
-	rows, err = h.db.Query(`SELECT agent, session, hour FROM sessions`)
+	rows, err = h.db.Query(`SELECT agent, session, at FROM sessions`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var s sessionHour
-		if err := rows.Scan(&s.kind, &s.session, &s.hour); err != nil {
+		var s sessionSlot
+		if err := rows.Scan(&s.kind, &s.session, &s.at); err != nil {
 			return err
 		}
 		h.sessions[s] = true
@@ -208,10 +238,14 @@ func (h *history) load() error {
 	return rows.Err()
 }
 
-func hourOf(at int64) int64 {
-	seconds := time.Unix(0, at).Unix()
-	return seconds - ((seconds%3600)+3600)%3600
-}
+// floor is the last multiple of width up to seconds, before 1970 too.
+func floor(seconds, width int64) int64 { return seconds - ((seconds%width)+width)%width }
+
+// slotAt is the quarter hour a call or a sum of them made at at, in
+// nanoseconds, is kept under: every kind of slot starts on one.
+func slotAt(at int64) int64 { return floor(time.Unix(0, at).Unix(), 15*60) }
+
+func hourOf(at int64) int64 { return floor(time.Unix(0, at).Unix(), 3600) }
 
 // byHour adds calls up by agent and hour.
 func byHour(calls []spend) map[agentHour]hourSums {
@@ -223,7 +257,7 @@ func byHour(calls []spend) map[agentHour]hourSums {
 			sums = hourSums{}
 			out[at] = sums
 		}
-		key := share{provider: c.label.provider, model: c.label.model, long: c.long, fast: c.fast, advisor: c.advisor}
+		key := share{at: slotAt(c.at), provider: c.label.provider, model: c.label.model, long: c.long, fast: c.fast, advisor: c.advisor}
 		s := sums[key]
 		s.tokens = s.tokens.Add(c.tokens)
 		s.write1h += c.write1h
@@ -235,19 +269,22 @@ func byHour(calls []spend) map[agentHour]hourSums {
 
 // keep takes in everything the agents' records hold now. An hour they hold as
 // much of as the history, or more, is written as they have it; one they hold
-// less of has lost something, and stays as it was.
+// less of has lost something, and stays as it was. So does one the history
+// tells apart in smaller parts, kept before the clock moved to another zone.
 func (h *history) keep(calls []spend) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	changed := map[agentHour]hourSums{}
 	for at, sums := range byHour(calls) {
-		if had := h.hours[at]; !had.holdsMore(sums) && !had.same(sums) {
-			changed[at] = sums
+		had := h.hours[at]
+		if had.holdsMore(sums) || had.same(sums) || !sums.holdsMore(had) && had.slots() > sums.slots() {
+			continue
 		}
+		changed[at] = sums
 	}
-	met := map[sessionHour]bool{}
+	met := map[sessionSlot]bool{}
 	for _, c := range calls {
-		s := sessionHour{sessionKey{c.label.agent, c.label.session}, hourOf(c.at)}
+		s := sessionSlot{sessionKey{c.label.agent, c.label.session}, slotAt(c.at)}
 		if c.label.session != "" && !h.sessions[s] {
 			met[s] = true
 		}
@@ -261,19 +298,19 @@ func (h *history) keep(calls []spend) error {
 	}
 	defer tx.Rollback()
 	for at, sums := range changed {
-		if _, err := tx.Exec(`DELETE FROM spent WHERE agent = ? AND hour = ?`, at.agent, at.hour); err != nil {
+		if _, err := tx.Exec(`DELETE FROM spent WHERE agent = ? AND at >= ? AND at < ?`, at.agent, at.hour, at.hour+3600); err != nil {
 			return err
 		}
 		for key, s := range sums {
 			if _, err := tx.Exec(`INSERT INTO spent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				at.agent, at.hour, key.provider, key.model, key.long, key.fast, key.advisor,
+				at.agent, key.at, key.provider, key.model, key.long, key.fast, key.advisor,
 				s.tokens.Input, s.tokens.CacheRead, s.tokens.CacheWrite, s.write1h, s.tokens.Output, s.credits); err != nil {
 				return err
 			}
 		}
 	}
 	for s := range met {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO sessions VALUES (?, ?, ?)`, s.kind, s.session, s.hour); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO sessions VALUES (?, ?, ?)`, s.kind, s.session, s.at); err != nil {
 			return err
 		}
 	}
@@ -289,48 +326,62 @@ func (h *history) keep(calls []spend) error {
 	return nil
 }
 
-// first is when the earliest hour kept begins, in nanoseconds: 0 for none.
+// first is when the earliest slot kept begins, in nanoseconds: 0 for none.
 func (h *history) first() int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var first int64
-	for at := range h.hours {
-		if ns := at.hour * int64(time.Second); first == 0 || ns < first {
-			first = ns
+	for _, sums := range h.hours {
+		for key := range sums {
+			if ns := key.at * int64(time.Second); first == 0 || ns < first {
+				first = ns
+			}
 		}
 	}
 	return first
 }
 
-// fill puts back what calls lack of the hours from from to now: each hour the
-// history holds more of is taken from it whole. It returns the calls, the
-// sessions of those hours, and the calls put back and taken out, whose
-// difference is what only the history still holds.
+// fill puts back what calls lack of the slots from from to now: each hour the
+// history holds more of is taken from it whole, or as much of it as the range
+// takes in. It returns the calls, the sessions of those slots, and the calls
+// put back and taken out, whose difference is what only the history still
+// holds.
 func (h *history) fill(calls []spend, from, now time.Time) (filled []spend, sessions map[sessionKey]bool, back, out []spend) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	start, end := from.UnixNano(), now.UnixNano()
-	within := func(hour int64) bool {
-		at := hour * int64(time.Second)
-		return at >= start && at <= end
+	// A range starts where a slot does.
+	first, last := from.Unix(), now.Unix()
+	inRange := func(c spend) bool { return c.at >= start && c.at <= end }
+	in := make([]spend, 0, len(calls))
+	for _, c := range calls {
+		if inRange(c) {
+			in = append(in, c)
+		}
 	}
-	have := byHour(calls)
+	have := byHour(in)
 	fuller := map[agentHour]bool{}
 	for at, sums := range h.hours {
-		if !within(at.hour) || !sums.holdsMore(have[at]) {
+		if at.hour+3600 <= first || at.hour > last {
+			continue
+		}
+		if at.hour < first || at.hour+3600 > last {
+			sums = sums.between(first, last)
+		}
+		if !sums.holdsMore(have[at]) {
 			continue
 		}
 		fuller[at] = true
 		for key, s := range sums {
 			back = append(back, spend{
-				at: at.hour * int64(time.Second), label: &label{agent: at.agent, provider: key.provider, model: key.model},
+				at: key.at * int64(time.Second), label: &label{agent: at.agent, provider: key.provider, model: key.model},
 				tokens: s.tokens, write1h: s.write1h, credits: s.credits, long: key.long, fast: key.fast, advisor: key.advisor,
 			})
 		}
 	}
 	sessions = map[sessionKey]bool{}
 	for s := range h.sessions {
-		if within(s.hour) {
+		if s.at >= first && s.at <= last {
 			sessions[s.sessionKey] = true
 		}
 	}
@@ -339,14 +390,14 @@ func (h *history) fill(calls []spend, from, now time.Time) (filled []spend, sess
 	}
 	filled = make([]spend, 0, len(calls)+len(back))
 	for _, c := range calls {
-		if fuller[agentHour{c.label.agent, hourOf(c.at)}] {
-			out = append(out, c)
-			if c.at >= start && c.at <= end && c.label.session != "" {
-				sessions[sessionKey{c.label.agent, c.label.session}] = true
-			}
+		if !inRange(c) || !fuller[agentHour{c.label.agent, hourOf(c.at)}] {
+			filled = append(filled, c)
 			continue
 		}
-		filled = append(filled, c)
+		out = append(out, c)
+		if c.label.session != "" {
+			sessions[sessionKey{c.label.agent, c.label.session}] = true
+		}
 	}
 	return append(filled, back...), sessions, back, out
 }

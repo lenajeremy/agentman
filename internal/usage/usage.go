@@ -295,7 +295,6 @@ func summarizeWith(h *history, calls []spend, catalog Catalog, days int, from ti
 	calls, sessions, back, out := h.fill(calls, from, now)
 	u := summarize(calls, sessions, catalog, days, from, unit, now, skipped)
 	if len(back) > 0 {
-		// Of the calls taken out, only those in the range were counted.
 		in := summarize(back, nil, catalog, days, from, unit, now, 0)
 		had := summarize(out, nil, catalog, days, from, unit, now, 0)
 		u.Kept = &protocol.UsagePart{

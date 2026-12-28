@@ -3,9 +3,11 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,6 +214,81 @@ func TestAnotherClockOrPriceListCountsTheSame(t *testing.T) {
 				t.Errorf("there %v, %d days: %+v", there, days, u.Tokens)
 			}
 		}
+	}
+}
+
+// Where the clock is set off UTC by part of an hour, local midnight falls
+// inside an hour of UTC: what was spent just before and after it stays on its
+// own day, and in the ranges that start there, once it is deleted.
+func TestMidnightInsideAnHourStaysOnItsDay(t *testing.T) {
+	for _, zone := range []string{"Asia/Kolkata", "Asia/Kathmandu", "America/St_Johns", "Africa/Lagos"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Skip(err)
+			}
+			l := newHistoryLab(t)
+			l.now = time.Date(2026, 12, 20, 15, 5, 0, 0, loc)
+			var logs []string
+			for i, days := range []int{1, 6, 29, 89} {
+				midnight := time.Date(2026, 12, 20-days, 0, 0, 0, 0, loc)
+				for j, at := range []time.Time{midnight.Add(-20 * time.Minute), midnight.Add(-time.Second), midnight, midnight.Add(10 * time.Minute)} {
+					n := i*4 + j
+					line := claudeLine(fmt.Sprintf("m%d", n), at.UTC().Format(time.RFC3339Nano), "claude-opus-5-5", 1<<n, 0, 0, 0, 1)
+					line = strings.Replace(line, `"sessionId":"s1"`, fmt.Sprintf(`"sessionId":"s%d"`, n), 1)
+					logs = append(logs, l.claude(fmt.Sprintf("s%d", n), line))
+				}
+			}
+			s := l.scanner()
+			before := ranges(t, s, l.now)
+			if u := s.Summary(context.Background(), 7, l.now); u.Tokens.Input != 1|2|4|8|1<<6|1<<7 || u.Sessions != 6 {
+				t.Fatalf("seven days: %b in %d sessions", u.Tokens.Input, u.Sessions)
+			}
+			// Some of an hour's calls go, then all of them.
+			for i, path := range logs {
+				if i%2 == 0 {
+					l.remove(path)
+				}
+			}
+			if got := ranges(t, l.scanner(), l.now); got != before {
+				t.Errorf("half deleted:\n%s\nbefore\n%s", got, before)
+			}
+			for i, path := range logs {
+				if i%2 == 1 {
+					l.remove(path)
+				}
+			}
+			if got := ranges(t, l.scanner(), l.now); got != before {
+				t.Errorf("all deleted:\n%s\nbefore\n%s", got, before)
+			}
+			// Read meanwhile by a clock that cuts whole hours, they are kept in
+			// the parts they were in.
+			l.scanner().Summary(context.Background(), 0, l.now.UTC())
+			if got := ranges(t, l.scanner(), l.now); got != before {
+				t.Errorf("after another clock:\n%s\nbefore\n%s", got, before)
+			}
+		})
+	}
+}
+
+// The clock moved while the logs were there, there and back: the smaller parts
+// are the ones kept.
+func TestTheSmallerPartsAreKept(t *testing.T) {
+	l := newHistoryLab(t)
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Skip(err)
+	}
+	l.now = time.Date(2026, 12, 20, 15, 5, 0, 0, loc)
+	midnight := time.Date(2026, 12, 14, 0, 0, 0, 0, loc)
+	path := l.claude("a",
+		claudeLine("m1", midnight.Add(-10*time.Minute).UTC().Format(time.RFC3339Nano), "claude-opus-5-5", 100, 0, 0, 0, 1),
+		claudeLine("m2", midnight.Add(10*time.Minute).UTC().Format(time.RFC3339Nano), "claude-opus-5-5", 300, 0, 0, 0, 1))
+	before := ranges(t, l.scanner(), l.now)
+	l.scanner().Summary(context.Background(), 0, l.now.UTC())
+	l.remove(path)
+	if got := ranges(t, l.scanner(), l.now); got != before {
+		t.Errorf("after\n%s\nbefore\n%s", got, before)
 	}
 }
 
