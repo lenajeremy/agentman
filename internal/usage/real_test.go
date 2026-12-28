@@ -16,7 +16,8 @@ import (
 // AGENTMAN_USAGE_REAL is set: what the scanner keeps once it has read all of
 // them, and how long a first read and a second take. Two runs compare alike
 // with AGENTMAN_USAGE_CATALOG naming a models.dev catalog to price with and
-// AGENTMAN_USAGE_NOW (RFC 3339) fixing the time; AGENTMAN_USAGE_DUMP names a
+// AGENTMAN_USAGE_NOW (RFC 3339) fixing the time; AGENTMAN_USAGE_HISTORY names a
+// history to sum with, which is written to, so a copy; AGENTMAN_USAGE_DUMP names a
 // file to write every range's summary to.
 func TestThisMacsRecords(t *testing.T) {
 	if os.Getenv("AGENTMAN_USAGE_REAL") == "" {
@@ -52,7 +53,11 @@ func TestThisMacsRecords(t *testing.T) {
 		return float64(m.HeapAlloc) / (1 << 20), float64(m.HeapInuse) / (1 << 20)
 	}
 	baseAlloc, baseInUse := heap()
-	s := NewScanner(home, WithCatalog(catalog))
+	var options []ScannerOption
+	if path := os.Getenv("AGENTMAN_USAGE_HISTORY"); path != "" {
+		options = append(options, WithHistory(path))
+	}
+	s := NewScanner(home, WithCatalog(catalog), options...)
 	start := time.Now()
 	all := s.Summary(ctx, 0, now)
 	first := time.Since(start)
@@ -61,6 +66,12 @@ func TestThisMacsRecords(t *testing.T) {
 	s.Summary(ctx, 0, now)
 	again := time.Since(start)
 	t.Logf("all of it: %d sessions, %d tokens, $%.2f, %d skipped", all.Sessions, all.Tokens.Total(), all.Cost.Total(), all.Skipped)
+	if all.Kept != nil {
+		t.Logf("of it, only in the history: %d tokens, $%.2f", all.Kept.Tokens.Total(), all.Kept.Cost)
+	}
+	if s.historyErr != nil {
+		t.Errorf("the history: %v", s.historyErr)
+	}
 	t.Logf("first read %v, again %v; the scanner keeps %.1f MB live (%.1f MB of heap in use)",
 		first.Round(time.Millisecond), again.Round(time.Millisecond), alloc-baseAlloc, inUse-baseInUse)
 

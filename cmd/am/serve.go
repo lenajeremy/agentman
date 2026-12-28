@@ -398,6 +398,9 @@ func runServe(ctx context.Context, args []string) error {
 		agent.SetAlertsFile(filepath.Join(dir, "alerts.json"))
 		// Every conversation's words, for search in the apps.
 		agent.SetSearchFile(filepath.Join(dir, "search.db"))
+		// What every agent spent, hour by hour, for Usage to go by once a
+		// conversation is deleted.
+		agent.SetUsageHistoryFile(filepath.Join(dir, "usage-history.db"))
 		// What Agentman's own Antigravity runs cost, kept as their
 		// conversations are deleted. Only the login service deletes those
 		// left before: a daemon with a home of its own, or one started in a

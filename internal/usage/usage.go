@@ -55,6 +55,12 @@ type Scanner struct {
 	keptOnce sync.Once
 	kept     *keptUsage
 
+	// historyPath, set by WithHistory, is the file of what was spent that
+	// outlasts the agents' own records; historyErr is why it can't be used.
+	historyPath string
+	history     *history
+	historyErr  error
+
 	// flightMu coalesces concurrent Summary calls for the same range so
 	// simultaneous requests from multiple views or devices share one scan.
 	flightMu sync.Mutex
@@ -254,22 +260,53 @@ func (s *Scanner) computeSummary(ctx context.Context, days int, now time.Time) p
 	defer s.mu.Unlock()
 	s.loadCacheLocked(now.Location())
 	catalog := s.prices.Catalog(ctx)
+	history := s.openHistoryLocked()
 	var out protocol.Usage
 	if days == 0 {
 		sums, earliest, skipped := s.read(ctx, time.Time{}, catalog, now.Location())
+		calls := onceEach(sums)
+		if history != nil {
+			s.historyErr = history.keep(calls)
+			if kept := history.first(); kept != 0 && (earliest.IsZero() || kept < earliest.UnixNano()) {
+				earliest = time.Unix(0, kept)
+			}
+		}
 		first := now
 		if !earliest.IsZero() && earliest.Before(first) {
 			first = earliest
 		}
 		from, unit := AllTime(first, now)
-		out = summarize(sums, catalog, days, from, unit, now, skipped)
+		out = summarizeWith(history, calls, catalog, days, from, unit, now, skipped)
 	} else {
 		from, unit := Window(days, now)
 		sums, _, skipped := s.read(ctx, from, catalog, now.Location())
-		out = summarize(sums, catalog, days, from, unit, now, skipped)
+		out = summarizeWith(history, onceEach(sums), catalog, days, from, unit, now, skipped)
 	}
 	s.maybeSaveCacheLocked(now.Location())
 	return out
+}
+
+// summarizeWith sums the calls from from to now, and what the history holds
+// that they no longer do.
+func summarizeWith(h *history, calls []spend, catalog Catalog, days int, from time.Time, unit Unit, now time.Time, skipped int) protocol.Usage {
+	if h == nil {
+		return summarize(calls, nil, catalog, days, from, unit, now, skipped)
+	}
+	calls, sessions, back, out := h.fill(calls, from, now)
+	u := summarize(calls, sessions, catalog, days, from, unit, now, skipped)
+	if len(back) > 0 {
+		// Of the calls taken out, only those in the range were counted.
+		in := summarize(back, nil, catalog, days, from, unit, now, 0)
+		had := summarize(out, nil, catalog, days, from, unit, now, 0)
+		u.Kept = &protocol.UsagePart{
+			Tokens: protocol.Tokens{
+				Input: in.Tokens.Input - had.Tokens.Input, CacheRead: in.Tokens.CacheRead - had.Tokens.CacheRead,
+				CacheWrite: in.Tokens.CacheWrite - had.Tokens.CacheWrite, Output: in.Tokens.Output - had.Tokens.Output,
+			},
+			Cost: in.Cost.Total() - had.Cost.Total(),
+		}
+	}
+	return u
 }
 
 // Unit is how wide a range's buckets are.
@@ -485,14 +522,52 @@ func cost(tokens protocol.Tokens, write1h int64, long bool, p Price) protocol.Us
 
 // Summarize sums the records from from to now in buckets a unit wide.
 func Summarize(records []Record, catalog Catalog, days int, from time.Time, unit Unit, now time.Time, skipped int) protocol.Usage {
-	return summarize([][]spend{spends(records, catalog)}, catalog, days, from, unit, now, skipped)
+	return summarize(onceEach([][]spend{spends(records, catalog)}), nil, catalog, days, from, unit, now, skipped)
 }
 
-// summarize sums what was spent from from to now in buckets a unit wide. A
-// call more than one log holds is counted once, where it is first found,
-// with the largest counts any of them holds: one may hold only a reply's
-// first lines, written before its output was all counted.
-func summarize(sums [][]spend, catalog Catalog, days int, from time.Time, unit Unit, now time.Time, skipped int) protocol.Usage {
+// onceEach is every sum and call in one list. A call more than one log holds
+// is in it once, where it is first found, with the largest counts any of them
+// holds: one may hold only a reply's first lines, written before its output
+// was all counted.
+func onceEach(sums [][]spend) []spend {
+	n := 0
+	largest := map[uint64]spend{}
+	for _, part := range sums {
+		n += len(part)
+		for _, s := range part {
+			if s.key == 0 {
+				continue
+			}
+			if most, ok := largest[s.key]; ok {
+				most.grow(s)
+				largest[s.key] = most
+			} else {
+				largest[s.key] = s
+			}
+		}
+	}
+	out := make([]spend, 0, n)
+	counted := map[uint64]bool{}
+	for _, part := range sums {
+		for _, s := range part {
+			if s.key != 0 {
+				if counted[s.key] {
+					continue
+				}
+				counted[s.key] = true
+				most := largest[s.key]
+				s.tokens, s.write1h, s.long, s.fast, s.credits = most.tokens, most.write1h, most.long, most.fast, most.credits
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// summarize sums what was spent from from to now in buckets a unit wide.
+// also are sessions of that time known from elsewhere, counted with those of
+// the calls.
+func summarize(calls []spend, also map[sessionKey]bool, catalog Catalog, days int, from time.Time, unit Unit, now time.Time, skipped int) protocol.Usage {
 	u := protocol.Usage{Days: days, Hourly: unit == Hour, Unit: string(unit), Skipped: skipped}
 	var starts []int64
 	for t := from; !t.After(now); t = next(t, unit) {
@@ -511,10 +586,6 @@ func summarize(sums [][]spend, catalog Catalog, days int, from time.Time, unit U
 		kind  protocol.Kind
 		model string
 	}
-	type sessionKey struct {
-		kind    protocol.Kind
-		session string
-	}
 	type priced struct {
 		Price
 		ok bool
@@ -527,90 +598,73 @@ func summarize(sums [][]spend, catalog Catalog, days int, from time.Time, unit U
 	models := map[modelKey]*protocol.ModelUsage{}
 	sessions := map[sessionKey]bool{}
 	prices := map[priceKey]priced{}
-	largest := map[uint64]spend{}
-	for _, part := range sums {
-		for _, s := range part {
-			if s.key == 0 {
-				continue
+	start, end := from.UnixNano(), now.UnixNano()
+	for _, s := range calls {
+		if s.at < start || s.at > end {
+			continue
+		}
+		l := s.label
+		price, found := prices[priceKey{l, s.fast}]
+		if !found {
+			price.Price, price.ok = catalog.Lookup(l.provider, l.model)
+			if s.fast {
+				price.Price = price.fast(l.model)
 			}
-			if most, ok := largest[s.key]; ok {
-				most.grow(s)
-				largest[s.key] = most
-			} else {
-				largest[s.key] = s
+			prices[priceKey{l, s.fast}] = price
+		}
+		var spent protocol.UsageCost
+		if price.ok {
+			spent = cost(s.tokens, s.write1h, s.long, price.Price)
+			u.CacheSavings += float64(s.tokens.CacheRead) * (price.Input - price.CacheRead) / 1e6
+		}
+		a := agents[l.agent]
+		if a == nil {
+			a = &protocol.AgentUsage{Kind: l.agent}
+			agents[l.agent] = a
+		}
+		a.Tokens = a.Tokens.Add(s.tokens)
+		a.Cost += spent.Total()
+		a.Credits += s.credits
+		// What the history put back names no session: its own are in also.
+		if l.session != "" || also == nil {
+			sessions[sessionKey{l.agent, l.session}] = true
+		}
+
+		key := modelKey{l.agent, l.model}
+		m := models[key]
+		if m == nil {
+			m = &protocol.ModelUsage{Model: l.model, Kind: l.agent, Priced: price.ok}
+			models[key] = m
+		}
+		m.Tokens = m.Tokens.Add(s.tokens)
+		m.Cost += spent.Total()
+		m.Credits += s.credits
+		if part := modePart(m, s); part != nil {
+			part.Tokens = part.Tokens.Add(s.tokens)
+			part.Cost += spent.Total()
+		}
+
+		u.Tokens = u.Tokens.Add(s.tokens)
+		u.Credits += s.credits
+		u.Cost.Input += spent.Input
+		u.Cost.CacheRead += spent.CacheRead
+		u.Cost.CacheWrite += spent.CacheWrite
+		u.Cost.Output += spent.Output
+
+		if i := bucket(s.at); i >= 0 {
+			u.Buckets[i].Cost[l.agent] += spent.Total()
+			u.Buckets[i].Tokens[l.agent] += s.tokens.Total()
+			if s.credits > 0 {
+				if u.Buckets[i].Credits == nil {
+					u.Buckets[i].Credits = map[protocol.Kind]float64{}
+				}
+				u.Buckets[i].Credits[l.agent] += s.credits
 			}
 		}
 	}
-	counted := map[uint64]bool{}
-	start, end := from.UnixNano(), now.UnixNano()
-	for _, part := range sums {
-		for _, s := range part {
-			if s.key != 0 {
-				if counted[s.key] {
-					continue
-				}
-				counted[s.key] = true
-				most := largest[s.key]
-				s.tokens, s.write1h, s.long, s.fast, s.credits = most.tokens, most.write1h, most.long, most.fast, most.credits
-			}
-			if s.at < start || s.at > end {
-				continue
-			}
-			l := s.label
-			price, found := prices[priceKey{l, s.fast}]
-			if !found {
-				price.Price, price.ok = catalog.Lookup(l.provider, l.model)
-				if s.fast {
-					price.Price = price.fast(l.model)
-				}
-				prices[priceKey{l, s.fast}] = price
-			}
-			var spent protocol.UsageCost
-			if price.ok {
-				spent = cost(s.tokens, s.write1h, s.long, price.Price)
-				u.CacheSavings += float64(s.tokens.CacheRead) * (price.Input - price.CacheRead) / 1e6
-			}
-			a := agents[l.agent]
-			if a == nil {
-				a = &protocol.AgentUsage{Kind: l.agent}
-				agents[l.agent] = a
-			}
-			a.Tokens = a.Tokens.Add(s.tokens)
-			a.Cost += spent.Total()
-			a.Credits += s.credits
-			sessions[sessionKey{l.agent, l.session}] = true
-
-			key := modelKey{l.agent, l.model}
-			m := models[key]
-			if m == nil {
-				m = &protocol.ModelUsage{Model: l.model, Kind: l.agent, Priced: price.ok}
-				models[key] = m
-			}
-			m.Tokens = m.Tokens.Add(s.tokens)
-			m.Cost += spent.Total()
-			m.Credits += s.credits
-			if part := modePart(m, s); part != nil {
-				part.Tokens = part.Tokens.Add(s.tokens)
-				part.Cost += spent.Total()
-			}
-
-			u.Tokens = u.Tokens.Add(s.tokens)
-			u.Credits += s.credits
-			u.Cost.Input += spent.Input
-			u.Cost.CacheRead += spent.CacheRead
-			u.Cost.CacheWrite += spent.CacheWrite
-			u.Cost.Output += spent.Output
-
-			if i := bucket(s.at); i >= 0 {
-				u.Buckets[i].Cost[l.agent] += spent.Total()
-				u.Buckets[i].Tokens[l.agent] += s.tokens.Total()
-				if s.credits > 0 {
-					if u.Buckets[i].Credits == nil {
-						u.Buckets[i].Credits = map[protocol.Kind]float64{}
-					}
-					u.Buckets[i].Credits[l.agent] += s.credits
-				}
-			}
+	for session := range also {
+		if agents[session.kind] != nil {
+			sessions[session] = true
 		}
 	}
 	for session := range sessions {

@@ -42,6 +42,9 @@ func (d *Daemon) usageScanner() *usage.Scanner {
 			if d.keptUsagePath != "" {
 				opts = append(opts, usage.WithKept(d.keptUsagePath))
 			}
+			if d.usageHistoryPath != "" {
+				opts = append(opts, usage.WithHistory(d.usageHistoryPath))
+			}
 			d.usage = usage.NewScanner(home, usage.NewPrices(home), opts...)
 		}
 	})
@@ -49,7 +52,8 @@ func (d *Daemon) usageScanner() *usage.Scanner {
 }
 
 // warmUsage warms the usage scanner soon after the daemon starts so the first
-// click on Usage is already cached in memory and persisted on disk.
+// click on Usage is already cached in memory and persisted on disk, then takes
+// what was spent into the history every hour.
 func (d *Daemon) warmUsage(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -61,11 +65,41 @@ func (d *Daemon) warmUsage(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	scanner.Summary(ctx, 0, time.Now())
+	trouble := ""
+	keep := func() {
+		// Said once, not every hour.
+		was := trouble
+		trouble = ""
+		if err := scanner.Keep(ctx, time.Now()); err != nil {
+			if trouble = err.Error(); trouble != was {
+				logf("%v", err)
+			}
+		}
+	}
+	keep()
 	if d.tidyAgy {
 		d.tidyAgyRuns(ctx, scanner)
 	}
+	// Agents delete their old conversations by the day: read within the hour,
+	// all of what one cost is in the history before it goes. A read takes only
+	// what was added since the last.
+	hourly := time.NewTicker(usageKeepEvery)
+	defer hourly.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-hourly.C:
+			keep()
+		}
+	}
 }
+
+const usageKeepEvery = time.Hour
+
+// SetUsageHistoryFile names the file of what was spent, by agent and hour,
+// that Usage goes by once an agent's own records of it are gone.
+func (d *Daemon) SetUsageHistoryFile(path string) { d.usageHistoryPath = path }
 
 // SetKeptUsageFile names the file that keeps what deleted Antigravity
 // conversations cost. With it, each conversation Agentman's own agy runs
