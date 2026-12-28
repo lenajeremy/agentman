@@ -14,6 +14,30 @@
     <description>Updates to Agentman for Mac.</description>
     <language>en</language>
     <item>
+      <title>Agentman 0.55.0</title>
+      <link>https://github.com/lenajeremy/agentman/releases/tag/v0.55.0</link>
+      <pubDate>Mon, 28 Dec 2026 17:38:39 GMT</pubDate>
+      <sparkle:version>66</sparkle:version>
+      <sparkle:shortVersionString>0.55.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/lenajeremy/agentman/releases/tag/v0.55.0</sparkle:fullReleaseNotesLink>
+      <description sparkle:format="markdown"><![CDATA[### What's new in Agentman 0.55.0
+
+- **Usage remembers:** what your agents spent stays in your totals after a conversation is deleted, by you or by the agent. Codex conversations that Codex compressed are counted, listed and searched again.
+- **Spaces:** sort your projects into spaces such as Work and Personal, and switch between them at the foot of the sidebar (⌃1 to ⌃9, ⌃0 for All). Notifications come only from the space you're in, unless you turn on every space.
+- **Run your project:** the editor shows your project's main commands in a box at the top, and each runs in its own terminal tab with a stop button. Run the open file with ⌘R and see what it printed under the code.
+- **Autosave:** files save themselves a second after you stop typing. You can turn it off in Settings.
+- **Find your way around code:** Find a Name in the Project (⌘T), Find Callers (⌥⇧H) and Go to Type. Go to Definition and Find References now work from the menus.
+- **Kraken:** full support for the Kraken language, with colours, formatting, fixes and tests you run from beside the code.
+- **Diagrams:** Mermaid diagrams are drawn in replies and in Markdown previews.
+- **The folded sidebar** does everything the open one does.
+- **Clearer permissions:** every question macOS asks for Agentman now says why.
+- **Terminal:** Home, End, ⌘← and ⌘→ move along the line, and ⌘⌫ deletes it. A shell that exits can no longer close the app.
+- **Fewer false alarms:** an agent is called stuck only when it really is.
+- **Long threads** can be handed to Claude Code, and a conversation opens at its newest message.]]></description>
+      <enclosure url="https://github.com/lenajeremy/agentman/releases/download/v0.55.0/Agentman.dmg" length="56200302" type="application/octet-stream" sparkle:edSignature="QT03tMBHQQ44DibHOgtiMfMhWkSK2tvT6z44OkMLVYsM5H4j5R4gVS6SV9AiHWhCx3sc5eNN1Up+gRt2Zy9NBg=="/>
+    </item>
+    <item>
       <title>Agentman 0.54.0</title>
       <link>https://github.com/lenajeremy/agentman/releases/tag/v0.54.0</link>
       <pubDate>Fri, 18 Dec 2026 00:16:17 GMT</pubDate>
