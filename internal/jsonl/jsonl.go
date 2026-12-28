@@ -145,6 +145,23 @@ func CollectBackward(path string, opts BackwardOptions) (BackwardResult, error) 
 // cancellation. File reads themselves are local and bounded; the context is
 // checked before and after each read and each mapped line.
 func CollectBackwardContext(ctx context.Context, path string, opts BackwardOptions) (BackwardResult, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return BackwardResult{NextCursor: NoCursor}, err
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return BackwardResult{NextCursor: NoCursor}, err
+	}
+	return CollectBackwardIn(ctx, f, info.Size(), path, opts)
+}
+
+// CollectBackwardIn is CollectBackwardContext for a transcript that is not a
+// plain file on disk, such as an unpacked copy: size bytes in f, called path
+// in errors.
+func CollectBackwardIn(ctx context.Context, f io.ReaderAt, size int64, path string, opts BackwardOptions) (BackwardResult, error) {
 	if opts.Want <= 0 || opts.Want > maxCollectMessages {
 		return BackwardResult{NextCursor: NoCursor}, fmt.Errorf(
 			"jsonl: message count must be between 1 and %d", maxCollectMessages)
@@ -173,20 +190,9 @@ func CollectBackwardContext(ctx context.Context, path string, opts BackwardOptio
 		chunk = maxBackwardChunk
 	}
 
-	f, err := os.Open(path)
-	if err != nil {
-		return BackwardResult{NextCursor: NoCursor}, err
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return BackwardResult{NextCursor: NoCursor}, err
-	}
-
 	// Clamp rather than fail: a cursor can outlive a rotated or truncated
 	// transcript, and an empty page is a better answer than an error.
-	pos := info.Size()
+	pos := size
 	if opts.Before != nil && *opts.Before < pos {
 		pos = *opts.Before
 	}
