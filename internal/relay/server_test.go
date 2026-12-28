@@ -282,6 +282,82 @@ func TestAppTokenIsRequired(t *testing.T) {
 	}
 }
 
+// A browser cannot set an Authorization header on a websocket, so the web
+// build offers its device token as a subprotocol instead of in the URL.
+func TestAppTokenSubprotocolAuthenticates(t *testing.T) {
+	server, ts := newTestServer(t)
+	const daemonToken = "daemon-token"
+	dialDaemon(t, server, ts.URL, daemonToken)
+	deviceToken, _ := redeem(t, ts.URL, requestPairCode(t, ts.URL, daemonToken))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	app, resp, err := websocket.Dial(ctx, wsAddr(ts.URL)+"/ws/app", &websocket.DialOptions{
+		Subprotocols: []string{AppSubprotocol, AppTokenSubprotocolPrefix + deviceToken},
+	})
+	if err != nil {
+		t.Fatalf("app dial with a token subprotocol: %v", err)
+	}
+	defer app.CloseNow()
+
+	// The browser requires one of its offers back; it must never be the token.
+	if got := app.Subprotocol(); got != AppSubprotocol {
+		t.Errorf("selected subprotocol = %q, want %q", got, AppSubprotocol)
+	}
+	if echoed := resp.Header.Get("Sec-WebSocket-Protocol"); strings.Contains(echoed, deviceToken) {
+		t.Errorf("handshake echoed the device token: %q", echoed)
+	}
+
+	_, data, err := app.Read(ctx)
+	if err != nil {
+		t.Fatalf("no hello over a subprotocol-authenticated socket: %v", err)
+	}
+	var env protocol.Envelope
+	if err := json.Unmarshal(data, &env); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAppTokenSubprotocolMustBeValid(t *testing.T) {
+	_, ts := newTestServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	for _, offered := range [][]string{
+		{AppSubprotocol},
+		{AppSubprotocol, AppTokenSubprotocolPrefix},
+		{AppSubprotocol, AppTokenSubprotocolPrefix + "garbage"},
+		{AppSubprotocol, AppTokenSubprotocolPrefix + "a.b"},
+	} {
+		if _, _, err := websocket.Dial(ctx, wsAddr(ts.URL)+"/ws/app",
+			&websocket.DialOptions{Subprotocols: offered}); err == nil {
+			t.Errorf("app connected offering %q", offered)
+		}
+	}
+}
+
+func TestSubprotocolToken(t *testing.T) {
+	for _, tc := range []struct {
+		headers []string
+		want    string
+	}{
+		{nil, ""},
+		{[]string{"agentman.v1"}, ""},
+		{[]string{"agentman.v1, agentman.token.abc.def"}, "abc.def"},
+		{[]string{"agentman.v1", "agentman.token.abc"}, "abc"},
+		{[]string{"agentman.token."}, ""},
+		{[]string{"other.token.abc"}, ""},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/ws/app", nil)
+		for _, h := range tc.headers {
+			r.Header.Add("Sec-WebSocket-Protocol", h)
+		}
+		if got := subprotocolToken(r); got != tc.want {
+			t.Errorf("subprotocolToken(%q) = %q, want %q", tc.headers, got, tc.want)
+		}
+	}
+}
+
 func TestPairCodeRequiresDaemonToken(t *testing.T) {
 	_, ts := newTestServer(t)
 	resp, err := http.Post(ts.URL+"/pair/code", "application/json", nil)
